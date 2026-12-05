@@ -30,13 +30,220 @@ local function __require(name)
     return result
 end
 
+-- Module: Core/Navigation
+__modules["Core/Navigation"] = function()
+    
+    -- AstralFlow UI | Core/Navigation.lua
+    
+    local UI = __require("Utilities/Instance")
+    local Animation = __require("Utilities/Tween")
+    local Theme = __require("Core/Theme")
+    local Tab = __require("Core/Tab")
+    
+    local Navigation = {}
+    Navigation.__index = Navigation
+    
+    export type TabConfig = Tab.Config
+    export type TabObject = Tab.TabObject
+    
+    export type NavigationObject = typeof(setmetatable({} :: {
+        Container: ScrollingFrame,
+    
+        _content: Frame,
+        _palette: Theme.Palette,
+        _tabs: { TabObject },
+        _activeTab: TabObject?,
+        _connections: { RBXScriptConnection },
+        _destroyed: boolean,
+    }, Navigation))
+    
+    function Navigation.new(
+        Sidebar: Frame,
+        Content: Frame,
+        Palette: Theme.Palette
+    ): NavigationObject
+    
+        local Container = UI.Create("ScrollingFrame", {
+            Name = "TabContainer",
+    
+            Position = UDim2.fromOffset(8, 12),
+            Size = UDim2.new(1, -16, 1, -24),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            CanvasSize = UDim2.fromOffset(0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+    
+            ScrollBarThickness = 2,
+            ScrollBarImageColor3 = Palette.Accent,
+            ClipsDescendants = true,
+        }, Sidebar) :: ScrollingFrame
+    
+        UI.Padding(Container, 2, 4, 2, 2)
+    
+        UI.List(Container, {
+            Padding = UDim.new(0, 5),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        })
+    
+        local Self = setmetatable({
+            Container = Container,
+    
+            _content = Content,
+            _palette = Palette,
+            _tabs = {} :: { TabObject },
+            _activeTab = nil :: TabObject?,
+            _connections = {} :: { RBXScriptConnection },
+            _destroyed = false,
+        }, Navigation)
+    
+        return Self
+    end
+    
+    function Navigation:CreateTab(
+        Config: TabConfig
+    ): TabObject
+    
+        assert(
+            not self._destroyed,
+            "[AstralFlow] Navigation has been destroyed"
+        )
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Tab requires a valid name"
+        )
+    
+        assert(
+            self:GetTab(Config.Name) == nil,
+            "[AstralFlow] Tab already exists: " .. Config.Name
+        )
+    
+        local Object = Tab.new(
+            Config,
+            self.Container,
+            self._content,
+            self._palette,
+            #self._tabs + 1
+        )
+    
+        table.insert(self._tabs, Object)
+    
+        table.insert(
+            self._connections,
+            Object.Button.Activated:Connect(function()
+                self:SelectTab(Object)
+            end)
+        )
+    
+        if self._activeTab == nil then
+            self:SelectTab(Object)
+        end
+    
+        return Object
+    end
+    
+    function Navigation:GetTab(Name: string): TabObject?
+        for _, Object in self._tabs do
+            if Object.Name == Name then
+                return Object
+            end
+        end
+    
+        return nil
+    end
+    
+    function Navigation:GetTabs(): { TabObject }
+        return table.clone(self._tabs)
+    end
+    
+    function Navigation:GetActiveTab(): TabObject?
+        return self._activeTab
+    end
+    
+    function Navigation:SelectTab(Target: string | TabObject)
+        if self._destroyed then return end
+    
+        local Object: TabObject?
+    
+        if type(Target) == "string" then
+            Object = self:GetTab(Target)
+        else
+            Object = Target
+        end
+    
+        assert(
+            Object ~= nil
+                and table.find(self._tabs, Object) ~= nil,
+            "[AstralFlow] Invalid tab for this window"
+        )
+    
+        if self._activeTab == Object then
+            return
+        end
+    
+        for _, Current in self._tabs do
+            Current:_setSelected(
+                Current == Object,
+                self._palette
+            )
+        end
+    
+        self._activeTab = Object
+    end
+    
+    function Navigation:SetPalette(Palette: Theme.Palette)
+        if self._destroyed then return end
+    
+        self._palette = Palette
+    
+        Animation.Play(self.Container, {
+            ScrollBarImageColor3 = Palette.Accent,
+        }, "Normal")
+    
+        for _, Object in self._tabs do
+            Object:_applyTheme(Palette)
+        end
+    end
+    
+    function Navigation:Destroy()
+        if self._destroyed then return end
+    
+        self._destroyed = true
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+    
+        for _, Object in self._tabs do
+            Object:Destroy()
+        end
+    
+        table.clear(self._tabs)
+        self._activeTab = nil
+    
+        Animation.Cancel(self.Container)
+        self.Container:Destroy()
+    end
+    
+    return Navigation
+end
+
 -- Module: Core/Tab
 __modules["Core/Tab"] = function()
     
     -- AstralFlow UI | Core/Tab.lua
     
     local UI = __require("Utilities/Instance")
+    local Animation = __require("Utilities/Tween")
     local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
     
     local Tab = {}
     Tab.__index = Tab
@@ -46,14 +253,38 @@ __modules["Core/Tab"] = function()
         Icon: string?,
     }
     
-    type TabObject = typeof(setmetatable({} :: {
+    export type TabObject = typeof(setmetatable({} :: {
         Name: string,
         Icon: string?,
         Button: TextButton,
         Page: Frame,
         IsSelected: boolean,
+    
+        _label: TextLabel,
+        _icon: ImageLabel,
         _indicator: Frame,
+        _hovered: boolean,
+        _destroyed: boolean,
+        _palette: Theme.Palette,
+        _connections: { RBXScriptConnection },
     }, Tab))
+    
+    local function ResolveIcon(Icon: string?): string
+        if not Icon or Icon == "" then
+            return ""
+        end
+    
+        if string.match(Icon, "^%d+$") then
+            return "rbxassetid://" .. Icon
+        end
+    
+        if string.match(Icon, "^rbxassetid://%d+$")
+            or string.match(Icon, "^rbxasset://") then
+            return Icon
+        end
+    
+        return ""
+    end
     
     function Tab.new(
         Config: Config,
@@ -69,36 +300,30 @@ __modules["Core/Tab"] = function()
             "[AstralFlow] Tab requires a valid name"
         )
     
+        local Image = Icons.Get(Config.Icon) or ""
+        local HasIcon = Image ~= ""
+    
         local Button = UI.Create("TextButton", {
             Name = Config.Name .. "Tab",
             LayoutOrder = Order,
     
             Size = UDim2.new(1, 0, 0, 38),
-    
             BackgroundColor3 = Palette.Hover,
             BackgroundTransparency = 1,
     
-            Text = Config.Name,
-            TextColor3 = Palette.Muted,
-            TextSize = 13,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-    
-            Font = Enum.Font.GothamMedium,
-            TextXAlignment = Enum.TextXAlignment.Left,
-    
+            Text = "",
             AutoButtonColor = false,
             BorderSizePixel = 0,
         }, Sidebar) :: TextButton
     
         UI.Corner(Button, 7)
-        UI.Padding(Button, 15, 8, 0, 0)
     
         local Indicator = UI.Create("Frame", {
             Name = "ActiveIndicator",
     
             AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, -12, 0.5, 0),
-            Size = UDim2.fromOffset(3, 20),
+            Position = UDim2.new(0, 3, 0.5, 0),
+            Size = UDim2.fromOffset(3, 0),
     
             BackgroundColor3 = Palette.Accent,
             BackgroundTransparency = 1,
@@ -107,15 +332,45 @@ __modules["Core/Tab"] = function()
     
         UI.Corner(Indicator, 2)
     
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 14, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+            Image = Image,
+            ImageColor3 = Palette.Muted,
+            ScaleType = Enum.ScaleType.Fit,
+            Visible = HasIcon,
+        }, Button) :: ImageLabel
+    
+        local TextOffset = if HasIcon then 42 else 15
+    
+        local Label = UI.Create("TextLabel", {
+            Name = "Label",
+    
+            Position = UDim2.fromOffset(TextOffset, 0),
+            Size = UDim2.new(1, -TextOffset - 8, 1, 0),
+    
+            BackgroundTransparency = 1,
+            Text = Config.Name,
+            TextColor3 = Palette.Muted,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, Button) :: TextLabel
+    
         local Page = UI.Create("Frame", {
             Name = Config.Name .. "Page",
     
             Size = UDim2.fromScale(1, 1),
-    
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             ClipsDescendants = true,
-    
             Visible = false,
         }, Content) :: Frame
     
@@ -125,40 +380,142 @@ __modules["Core/Tab"] = function()
     
             Button = Button,
             Page = Page,
-    
             IsSelected = false,
     
+            _label = Label,
+            _icon = Icon,
             _indicator = Indicator,
+            _hovered = false,
+            _destroyed = false,
+            _palette = Palette,
+            _connections = {} :: { RBXScriptConnection },
         }, Tab)
+    
+        table.insert(
+            Self._connections,
+            Button.MouseEnter:Connect(function()
+                if Self._destroyed then return end
+    
+                Self._hovered = true
+                Self:_updateVisual(true)
+            end)
+        )
+    
+        table.insert(
+            Self._connections,
+            Button.MouseLeave:Connect(function()
+                if Self._destroyed then return end
+    
+                Self._hovered = false
+                Self:_updateVisual(true)
+            end)
+        )
+    
+        Self:_updateVisual(false)
     
         return Self
     end
     
-    function Tab:_applyTheme(Palette: Theme.Palette)
-        self.Button.BackgroundColor3 = Palette.Hover
+    function Tab:_updateVisual(Animated: boolean)
+        if self._destroyed then return end
     
-        self.Button.BackgroundTransparency =
-            if self.IsSelected then 0 else 1
+        local Palette = self._palette
+        local Selected = self.IsSelected
+        local Hovered = self._hovered
     
-        self.Button.TextColor3 =
-            if self.IsSelected
+        local BackgroundColor = if Selected
+            then Palette.Hover:Lerp(Palette.Accent, 0.08)
+            else Palette.Hover
+    
+        local BackgroundTransparency = if Selected
+            then 0
+            elseif Hovered then 0.35
+            else 1
+    
+        local TextColor = if Selected or Hovered
             then Palette.Text
             else Palette.Muted
     
-        self._indicator.BackgroundColor3 = Palette.Accent
+        local IconColor = if Selected
+            then Palette.Accent
+            elseif Hovered then Palette.Text
+            else Palette.Muted
     
-        self._indicator.BackgroundTransparency =
-            if self.IsSelected then 0 else 1
+        local function Apply(
+            Object: Instance,
+            Properties: Animation.Properties
+        )
+            if Animated then
+                Animation.Play(Object, Properties, "Fast")
+            else
+                Animation.Cancel(Object)
+    
+                for Property, Value in pairs(Properties) do
+                    (Object :: any)[Property] = Value
+                end
+            end
+        end
+    
+        Apply(self.Button, {
+            BackgroundColor3 = BackgroundColor,
+            BackgroundTransparency = BackgroundTransparency,
+        })
+    
+        Apply(self._label, {
+            TextColor3 = TextColor,
+        })
+    
+        Apply(self._icon, {
+            ImageColor3 = IconColor,
+        })
+    
+        Apply(self._indicator, {
+            BackgroundColor3 = Palette.Accent,
+            BackgroundTransparency = if Selected then 0 else 1,
+            Size = UDim2.fromOffset(
+                3,
+                if Selected then 20 else 0
+            ),
+        })
+    end
+    
+    function Tab:_applyTheme(Palette: Theme.Palette)
+        self._palette = Palette
+        self:_updateVisual(true)
     end
     
     function Tab:_setSelected(
         Selected: boolean,
         Palette: Theme.Palette
     )
+        if self._destroyed then return end
+    
         self.IsSelected = Selected
         self.Page.Visible = Selected
+        self._palette = Palette
     
-        self:_applyTheme(Palette)
+        self:_updateVisual(true)
+    end
+    
+    function Tab:Destroy()
+        if self._destroyed then return end
+    
+        self._destroyed = true
+        self.IsSelected = false
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+    
+        Animation.Cancel(self.Button)
+        Animation.Cancel(self._label)
+        Animation.Cancel(self._icon)
+        Animation.Cancel(self._indicator)
+    
+        self.Button:Destroy()
+        self.Page:Destroy()
     end
     
     return Tab
@@ -284,7 +641,7 @@ __modules["Core/Window"] = function()
     local Animation = __require("Utilities/Tween")
     local UI = __require("Utilities/Instance")
     local Theme = __require("Core/Theme")
-    local Tab = __require("Core/Tab")
+    local Navigation = __require("Core/Navigation")
     
     local Window = {}
     Window.__index = Window
@@ -299,17 +656,10 @@ __modules["Core/Window"] = function()
     	Theme: string?,
     }
     
-    export type TabConfig = Tab.Config
+    export type TabConfig = Navigation.TabConfig
     
-    type TabObject = typeof(
-    	Tab.new(
-    		{} :: Tab.Config,
-    		{} :: Instance,
-    		{} :: Instance,
-    		{} :: Theme.Palette,
-    		0
-    	)
-    )
+    type TabObject = Navigation.TabObject
+    type NavigationObject = Navigation.NavigationObject
     
     type WindowObject = typeof(setmetatable({} :: {
     	Gui: ScreenGui,
@@ -342,9 +692,7 @@ __modules["Core/Window"] = function()
     	_controls: { TextButton },
     	_hovered: { [TextButton]: boolean },
     	_body: Frame,
-    	_tabs: { TabObject },
-    	_activeTab: TabObject?,
-    	_tabContainer: ScrollingFrame,
+    	_navigation: NavigationObject,
     }, Window))
     
     local HEADER_HEIGHT = 54
@@ -383,7 +731,6 @@ __modules["Core/Window"] = function()
     
     	return button
     end
-    
     
     local function clampToViewport(position: Vector2, size: Vector2, viewport: Vector2): Vector2
     	return Vector2.new(
@@ -429,97 +776,32 @@ __modules["Core/Window"] = function()
     	end
     end
     
-    
     function Window:CreateTab(Config: TabConfig): TabObject
-    	assert(
-    		not self.IsClosed,
-    		"[AstralFlow] Cannot create a tab in a closed window"
-    	)
+        assert(
+            not self.IsClosed,
+            "[AstralFlow] Cannot create a tab in a closed window"
+        )
     
-    	assert(
-    		type(Config) == "table"
-    			and type(Config.Name) == "string"
-    			and #Config.Name > 0,
-    		"[AstralFlow] Tab requires a valid name"
-    	)
-    
-    	assert(
-    		self:GetTab(Config.Name) == nil,
-    		"[AstralFlow] Tab already exists: " .. Config.Name
-    	)
-    
-    	local Object = Tab.new(
-    		Config,
-    		self._tabContainer,
-    		self.Content,
-    		self._palette,
-    		#self._tabs + 1
-    	)
-    
-    	table.insert(self._tabs, Object)
-    
-    	self:_connect(Object.Button.Activated, function()
-    		self:SelectTab(Object)
-    	end)
-    
-    	if self._activeTab == nil then
-    		self:SelectTab(Object)
-    	end
-    
-    	return Object
+        return self._navigation:CreateTab(Config)
     end
     
     function Window:GetTab(Name: string): TabObject?
-    	for _, Object in self._tabs do
-    		if Object.Name == Name then
-    			return Object
-    		end
-    	end
-    
-    	return nil
+        return self._navigation:GetTab(Name)
     end
     
     function Window:GetTabs(): { TabObject }
-    	return table.clone(self._tabs)
+        return self._navigation:GetTabs()
     end
     
     function Window:GetActiveTab(): TabObject?
-    	return self._activeTab
+        return self._navigation:GetActiveTab()
     end
     
     function Window:SelectTab(Target: string | TabObject)
-    	if self.IsClosed then
-    		return
-    	end
+        if self.IsClosed then return end
     
-    	local Object: TabObject?
-    
-    	if type(Target) == "string" then
-    		Object = self:GetTab(Target)
-    	else
-    		Object = Target
-    	end
-    
-    	assert(
-    		Object ~= nil
-    			and table.find(self._tabs, Object) ~= nil,
-    		"[AstralFlow] Invalid tab for this window"
-    	)
-    
-    	if self._activeTab == Object then
-    		return
-    	end
-    
-    	for _, Current in self._tabs do
-    		Current:_setSelected(
-    			Current == Object,
-    			self._palette
-    		)
-    	end
-    
-    	self._activeTab = Object
+        self._navigation:SelectTab(Target)
     end
-    
     
     function Window:SetTitle(title: string)
     	assert(type(title) == "string", "Window:SetTitle expects a string")
@@ -601,13 +883,7 @@ __modules["Core/Window"] = function()
     	for _, button in self._controls do
     		self:_updateControl(button, true)
     	end
-    	Animation.Play(self._tabContainer, {
-    		ScrollBarImageColor3 = palette.Accent,
-    	}, "Normal")
-    
-    	for _, Object in self._tabs do
-    		Object:_applyTheme(palette)
-    	end
+    	self._navigation:SetPalette(palette)
     end
     
     function Window:SetTheme(name: string)
@@ -709,25 +985,36 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Close()
-    	if self.IsClosed then
-    		return
-    	end
+        if self.IsClosed then
+            return
+        end
     
-    	self.IsClosed = true
+        self.IsClosed = true
     
-    	for _, connection in self._connections do
-    		connection:Disconnect()
-    	end
+        for _, connection in self._connections do
+            connection:Disconnect()
+        end
     
-    	table.clear(self._connections)
+        table.clear(self._connections)
     
-    	Animation.Cancel(self.Root)
+        local Success, Error = pcall(function()
+            self._navigation:Destroy()
+        end)
     
-    	for _, descendant in self.Root:GetDescendants() do
-    		Animation.Cancel(descendant)
-    	end
+        if not Success then
+            warn(
+                "[AstralFlow] Navigation cleanup failed:",
+                Error
+            )
+        end
     
-    	self.Gui:Destroy()
+        Animation.Cancel(self.Root)
+    
+        for _, descendant in self.Root:GetDescendants() do
+            Animation.Cancel(descendant)
+        end
+    
+        self.Gui:Destroy()
     end
     
     Window.Destroy = Window.Close
@@ -848,31 +1135,6 @@ __modules["Core/Window"] = function()
     		Position = UDim2.new(1, -1, 0, 0),
     		Size = UDim2.new(0, 1, 1, 0),
     	}, sidebar) :: Frame
-    	local tabContainer = make("ScrollingFrame", {
-    		Name = "TabContainer",
-    
-    		Position = UDim2.fromOffset(8, 12),
-    		Size = UDim2.new(1, -16, 1, -24),
-    
-    		BackgroundTransparency = 1,
-    		BorderSizePixel = 0,
-    
-    		CanvasSize = UDim2.fromOffset(0, 0),
-    		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    
-    		ScrollingDirection = Enum.ScrollingDirection.Y,
-    		ScrollBarThickness = 2,
-    		ScrollBarImageColor3 = palette.Accent,
-    
-    		ClipsDescendants = true,
-    	}, sidebar) :: ScrollingFrame
-    
-    	UI.Padding(tabContainer, 2, 4, 2, 2)
-    
-    	UI.List(tabContainer, {
-    		Padding = UDim.new(0, 5),
-    		SortOrder = Enum.SortOrder.LayoutOrder,
-    	})
     	local content = make("Frame", {
     		Name = "Content",
     		BackgroundTransparency = 1,
@@ -880,6 +1142,11 @@ __modules["Core/Window"] = function()
     		Size = UDim2.new(1, -180, 1, 0),
     		ClipsDescendants = true,
     	}, body) :: Frame
+    	local navigation = Navigation.new(
+        sidebar,
+        content,
+        palette
+    )
     	local grip = make("TextButton", {
     		Name = "ResizeHandle",
     		AnchorPoint = Vector2.new(1, 1),
@@ -924,9 +1191,7 @@ __modules["Core/Window"] = function()
     		_controls = { minimize, maximize, close },
     		_hovered = {} :: { [TextButton]: boolean },
     		_body = body,
-    		_tabs = {} :: { TabObject },
-    		_activeTab = nil :: TabObject?,
-    		_tabContainer = tabContainer,
+    		_navigation = navigation,
     	}, Window)
     
     	local dragStart: Vector2? = nil
@@ -1094,6 +1359,78 @@ __modules["Themes/Light"] = function()
         Warning = Color3.fromRGB(211, 154, 0),
         Error = Color3.fromRGB(192, 57, 43),
     })
+end
+
+-- Module: Utilities/Icons
+__modules["Utilities/Icons"] = function()
+    
+    -- AstralFlow UI | Utilities/Icons.lua
+    -- Icons based on the Lucide icon set.
+    -- https://lucide.dev
+    
+    local Icons = {}
+    
+    local Registry: { [string]: string } = {
+        ["house"] = "rbxassetid://10723407389",
+        ["home"] = "rbxassetid://10723407389",
+        ["layers"] = "rbxassetid://10723424505",
+        ["settings"] = "rbxassetid://10734950309",
+        ["info"] = "rbxassetid://10723415903",
+        ["users"] = "rbxassetid://10747373426",
+        ["user"] = "rbxassetid://10747373176",
+        ["shield"] = "rbxassetid://10734951847",
+        ["palette"] = "rbxassetid://10734910430",
+        ["search"] = "rbxassetid://10734943674",
+        ["star"] = "rbxassetid://10734966248",
+        ["sun"] = "rbxassetid://10734974297",
+        ["terminal"] = "rbxassetid://10734982144",
+        ["rocket"] = "rbxassetid://10734934585",
+    }
+    
+    function Icons.Get(Name: string?): string?
+        if type(Name) ~= "string" or Name == "" then
+            return nil
+        end
+    
+        local Key = string.lower(Name)
+        Key = string.gsub(Key, "^lucide%-", "")
+    
+        if Registry[Key] then
+            return Registry[Key]
+        end
+    
+        if string.match(Name, "^%d+$") then
+            return "rbxassetid://" .. Name
+        end
+    
+        if string.match(Name, "^rbxassetid://%d+$")
+            or string.match(Name, "^rbxasset://") then
+            return Name
+        end
+    
+        return nil
+    end
+    
+    function Icons.Exists(Name: string): boolean
+        local Key = string.lower(Name)
+        Key = string.gsub(Key, "^lucide%-", "")
+    
+        return Registry[Key] ~= nil
+    end
+    
+    function Icons.GetNames(): { string }
+        local Names = {}
+    
+        for Name in pairs(Registry) do
+            table.insert(Names, Name)
+        end
+    
+        table.sort(Names)
+    
+        return Names
+    end
+    
+    return Icons
 end
 
 -- Module: Utilities/Instance
@@ -1401,6 +1738,7 @@ __modules["init"] = function()
     
     local Window = __require("Core/Window")
     local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
     
     local Library = {}
     
@@ -1523,6 +1861,18 @@ __modules["init"] = function()
     
     function Library:GetVersion(): string
         return Library.Version
+    end
+    
+    function Library:GetIcon(Name: string): string?
+        return Icons.Get(Name)
+    end
+    
+    function Library:GetIcons(): { string }
+        return Icons.GetNames()
+    end
+    
+    function Library:HasIcon(Name: string): boolean
+        return Icons.Exists(Name)
     end
     
     return Library
