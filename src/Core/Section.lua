@@ -11,6 +11,7 @@ local Button = require(script.Parent.Parent.Components.Button)
 local Toggle = require(script.Parent.Parent.Components.Toggle)
 local Slider = require(script.Parent.Parent.Components.Slider)
 local Input = require(script.Parent.Parent.Components.Input)
+local Dropdown = require(script.Parent.Parent.Components.Dropdown)
 
 local Section = {}
 Section.__index = Section
@@ -48,6 +49,8 @@ export type SliderConfig = Slider.Config
 export type SliderObject = Slider.SliderObject
 export type InputConfig = Input.Config
 export type InputObject = Input.InputObject
+export type DropdownConfig = Dropdown.Config
+export type DropdownObject = Dropdown.DropdownObject
 
 function Section.new(
     Config: Config,
@@ -330,6 +333,26 @@ function Section:CreateInput(
     )
 
     local Object = Input.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateDropdown(
+    Config: DropdownConfig
+): DropdownObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Dropdown in a destroyed section"
+    )
+
+    local Object = Dropdown.new(
         Config,
         self.Content,
         self._palette
