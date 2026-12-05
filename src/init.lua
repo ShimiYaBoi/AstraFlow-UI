@@ -130,7 +130,7 @@ function Library:GetVersion(): string
     return Library.Version
 end
 
-function Library:GetIcon(Name: string): string?
+function Library:GetIcon(Name: string): Icons.IconData?
     return Icons.Get(Name)
 end
 

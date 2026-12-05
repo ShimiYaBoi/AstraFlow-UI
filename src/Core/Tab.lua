@@ -62,8 +62,8 @@ function Tab.new(
         "[AstralFlow] Tab requires a valid name"
     )
 
-    local Image = Icons.Get(Config.Icon) or ""
-    local HasIcon = Image ~= ""
+    local IconData = Icons.Get(Config.Icon)
+    local HasIcon = IconData ~= nil
 
     local Button = UI.Create("TextButton", {
         Name = Config.Name .. "Tab",
@@ -94,6 +94,7 @@ function Tab.new(
 
     UI.Corner(Indicator, 2)
 
+    
     local Icon = UI.Create("ImageLabel", {
         Name = "Icon",
 
@@ -102,7 +103,19 @@ function Tab.new(
         Size = UDim2.fromOffset(18, 18),
 
         BackgroundTransparency = 1,
-        Image = Image,
+
+        Image = if IconData
+            then IconData.Image
+            else "",
+
+        ImageRectSize = if IconData
+            then IconData.ImageRectSize
+            else Vector2.zero,
+
+        ImageRectOffset = if IconData
+            then IconData.ImageRectOffset
+            else Vector2.zero,
+
         ImageColor3 = Palette.Muted,
         ScaleType = Enum.ScaleType.Fit,
         Visible = HasIcon,

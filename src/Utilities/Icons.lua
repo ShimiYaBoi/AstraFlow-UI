@@ -1,69 +1,90 @@
 
 --!strict
 -- AstralFlow UI | Utilities/Icons.lua
--- Icons based on the Lucide icon set.
--- https://lucide.dev
+
+local Lucide = require(script.Parent.Parent.Vendor.Lucide)
 
 local Icons = {}
 
-local Registry: { [string]: string } = {
-    ["house"] = "rbxassetid://10723407389",
-    ["home"] = "rbxassetid://10723407389",
-    ["layers"] = "rbxassetid://10723424505",
-    ["settings"] = "rbxassetid://10734950309",
-    ["info"] = "rbxassetid://10723415903",
-    ["users"] = "rbxassetid://10747373426",
-    ["user"] = "rbxassetid://10747373176",
-    ["shield"] = "rbxassetid://10734951847",
-    ["palette"] = "rbxassetid://10734910430",
-    ["search"] = "rbxassetid://10734943674",
-    ["star"] = "rbxassetid://10734966248",
-    ["sun"] = "rbxassetid://10734974297",
-    ["terminal"] = "rbxassetid://10734982144",
-    ["rocket"] = "rbxassetid://10734934585",
+export type IconData = {
+    Image: string,
+    ImageRectSize: Vector2,
+    ImageRectOffset: Vector2,
 }
 
-function Icons.Get(Name: string?): string?
+local function Normalize(Name: string): string
+    Name = string.lower(Name)
+    Name = string.gsub(Name, "^lucide%-", "")
+
+    return Name
+end
+
+function Icons.Get(Name: string?): IconData?
     if type(Name) ~= "string" or Name == "" then
         return nil
     end
 
-    local Key = string.lower(Name)
-    Key = string.gsub(Key, "^lucide%-", "")
+    -- Custom Roblox image assets
 
-    if Registry[Key] then
-        return Registry[Key]
-    end
+    local CustomImage: string? = nil
 
     if string.match(Name, "^%d+$") then
-        return "rbxassetid://" .. Name
-    end
+        CustomImage = "rbxassetid://" .. Name
 
-    if string.match(Name, "^rbxassetid://%d+$")
+    elseif string.match(Name, "^rbxassetid://%d+$")
         or string.match(Name, "^rbxasset://") then
-        return Name
+        CustomImage = Name
     end
 
-    return nil
+    if CustomImage then
+        return {
+            Image = CustomImage,
+            ImageRectSize = Vector2.zero,
+            ImageRectOffset = Vector2.zero,
+        }
+    end
+
+    -- Lucide icons
+
+    local Key = Normalize(Name)
+
+    local Success, Asset = pcall(function()
+        return Lucide.GetAsset(Key, 48)
+    end)
+
+    -- Support the newer "house" name with older
+    -- Lucide versions that use "home".
+
+    if not Success and Key == "house" then
+        Success, Asset = pcall(function()
+            return Lucide.GetAsset("home", 48)
+        end)
+    end
+
+    if not Success or not Asset then
+        return nil
+    end
+
+    return {
+        Image = Asset.Url,
+        ImageRectSize = Asset.ImageRectSize,
+        ImageRectOffset = Asset.ImageRectOffset,
+    }
 end
 
 function Icons.Exists(Name: string): boolean
-    local Key = string.lower(Name)
-    Key = string.gsub(Key, "^lucide%-", "")
+    local Key = Normalize(Name)
 
-    return Registry[Key] ~= nil
+    if table.find(Lucide.IconNames, Key) then
+        return true
+    end
+
+    return Key == "house"
+        and table.find(Lucide.IconNames, "home") ~= nil
 end
 
 function Icons.GetNames(): { string }
-    local Names = {}
-
-    for Name in pairs(Registry) do
-        table.insert(Names, Name)
-    end
-
-    table.sort(Names)
-
-    return Names
+    return table.clone(Lucide.IconNames)
 end
 
 return Icons
