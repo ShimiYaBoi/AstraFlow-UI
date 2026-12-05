@@ -4,7 +4,7 @@
 -- Navigation, components, and theme controllers are integrated in later milestones.
 
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
+local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 
 
@@ -29,7 +29,6 @@ type WindowObject = typeof(setmetatable({} :: {
 	IsMaximized: boolean,
 	IsClosed: boolean,
 	_connections: { RBXScriptConnection },
-	_tweens: { Tween },
 	_normalPosition: UDim2,
 	_normalSize: UDim2,
 	_minimumSize: Vector2,
@@ -59,7 +58,6 @@ local COLORS = {
 local HEADER_HEIGHT = 54
 local DEFAULT_SIZE = Vector2.new(680, 440)
 local DEFAULT_MIN = Vector2.new(430, 300)
-local ANIMATION = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
 local make = UI.Create
 local corner = UI.Corner
@@ -99,10 +97,7 @@ function Window:_connect(signal: RBXScriptSignal, fn: (...any) -> ())
 end
 
 function Window:_tween(instance: Instance, properties: { [string]: any })
-	local tween = TweenService:Create(instance, ANIMATION, properties)
-	table.insert(self._tweens, tween)
-	tween:Play()
-	return tween
+	return Animation.Play(instance, properties, "Normal")
 end
 
 function Window:_viewport(): Vector2
@@ -199,22 +194,29 @@ function Window:Restore()
 	self:_tween(self.Root, { Position = self._normalPosition, Size = self._normalSize })
 end
 
+
 function Window:Close()
 	if self.IsClosed then
 		return
 	end
+
 	self.IsClosed = true
+
 	for _, connection in self._connections do
 		connection:Disconnect()
 	end
+
 	table.clear(self._connections)
-	for _, tween in self._tweens do
-		tween:Cancel()
-		tween:Destroy()
+
+	Animation.Cancel(self.Root)
+
+	for _, descendant in self.Root:GetDescendants() do
+		Animation.Cancel(descendant)
 	end
-	table.clear(self._tweens)
+
 	self.Gui:Destroy()
 end
+
 
 Window.Destroy = Window.Close
 
@@ -356,7 +358,6 @@ function Window.new(config: Config): WindowObject
 		IsMaximized = false,
 		IsClosed = false,
 		_connections = {} :: { RBXScriptConnection },
-		_tweens = {} :: { Tween },
 		_normalPosition = root.Position,
 		_normalSize = root.Size,
 		_minimumSize = minimum,
@@ -456,17 +457,24 @@ function Window.new(config: Config): WindowObject
 	self:_connect(close.MouseButton1Click, function()
 		self:Close()
 	end)
+
 	for _, button in { minimize, maximize, close } do
 		self:_connect(button.MouseEnter, function()
-			button.BackgroundTransparency = 0
-			button.BackgroundColor3 = COLORS.Hover
-			button.TextColor3 = COLORS.Text
+			Animation.Play(button, {
+				BackgroundTransparency = 0,
+				BackgroundColor3 = COLORS.Hover,
+				TextColor3 = COLORS.Text,
+			}, "Fast")
 		end)
+
 		self:_connect(button.MouseLeave, function()
-			button.BackgroundTransparency = 1
-			button.TextColor3 = COLORS.Muted
+			Animation.Play(button, {
+				BackgroundTransparency = 1,
+				TextColor3 = COLORS.Muted,
+			}, "Fast")
 		end)
 	end
+
 	return (self :: any) :: WindowObject
 end
 
