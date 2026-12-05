@@ -9,6 +9,7 @@ local Theme = require(script.Parent.Theme)
 local BaseComponent = require(script.Parent.Parent.Components.BaseComponent)
 local Button = require(script.Parent.Parent.Components.Button)
 local Toggle = require(script.Parent.Parent.Components.Toggle)
+local Slider = require(script.Parent.Parent.Components.Slider)
 
 local Section = {}
 Section.__index = Section
@@ -42,6 +43,8 @@ export type ButtonConfig = Button.Config
 export type ButtonObject = Button.ButtonObject
 export type ToggleConfig = Toggle.Config
 export type ToggleObject = Toggle.ToggleObject
+export type SliderConfig = Slider.Config
+export type SliderObject = Slider.SliderObject
 
 function Section.new(
     Config: Config,
@@ -294,6 +297,25 @@ function Section:CreateToggle(
     return Object
 end
 
+function Section:CreateSlider(
+    Config: SliderConfig
+): SliderObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a slider in a destroyed section"
+    )
+
+    local Object = Slider.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
 
 -- Component management
 
