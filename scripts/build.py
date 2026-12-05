@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 DIST = ROOT / "dist"
 OUTPUT = DIST / "AstralFlow.lua"
+LICENSES = ROOT / "licenses"
 
 REQUIRE_PATTERN = re.compile(
     r"require\s*\(\s*(script(?:\.\w+)+)\s*\)"
@@ -111,6 +112,34 @@ output = [
     "end",
     "",
 ]
+
+
+# Include third-party license notices.
+
+lucide_license = LICENSES / "Lucide.md"
+
+if not lucide_license.is_file():
+    raise RuntimeError(
+        "Missing third-party license: licenses/Lucide.md"
+    )
+
+license_text = lucide_license.read_text(
+    encoding="utf-8-sig"
+)
+
+license_header = [
+    "-- Third-party license notices",
+    "-- Source: https://github.com/latte-soft/lucide-roblox",
+    "--",
+]
+
+for line in license_text.splitlines():
+    license_header.append("-- " + line)
+
+license_header.append("")
+
+output[4:4] = license_header
+
 
 for name, path in modules.items():
     source = path.read_text(encoding="utf-8-sig")

@@ -35,6 +35,7 @@ export type TabObject = typeof(setmetatable({} :: {
     _connections: { RBXScriptConnection },
     _sections: { SectionObject },
     _nextSectionOrder: number,
+    _onDestroyed: (() -> ())?,
 }, Tab))
 
 function Tab.new(
@@ -176,6 +177,7 @@ function Tab.new(
         _connections = {} :: { RBXScriptConnection },
         _sections = {} :: { SectionObject },
         _nextSectionOrder = 0,
+        _onDestroyed = nil :: (() -> ())?,
     }, Tab)
 
     table.insert(
@@ -410,6 +412,9 @@ function Tab:ClearSections()
     self._nextSectionOrder = 0
 end
 
+function Tab:IsDestroyed(): boolean
+    return self._destroyed
+end
 
 
 function Tab:Destroy()
@@ -424,11 +429,7 @@ function Tab:Destroy()
 
     table.clear(self._connections)
 
-    -- Destroy all owned sections
-
     self:ClearSections()
-
-    -- Cancel active animations
 
     Animation.Cancel(self.Button)
     Animation.Cancel(self._label)
@@ -436,11 +437,15 @@ function Tab:Destroy()
     Animation.Cancel(self._indicator)
     Animation.Cancel(self.Page)
 
-    -- Destroy tab instances
-
     self.Button:Destroy()
     self.Page:Destroy()
-end
 
+    local OnDestroyed = self._onDestroyed
+    self._onDestroyed = nil
+
+    if OnDestroyed then
+        OnDestroyed()
+    end
+end
 
 return Tab

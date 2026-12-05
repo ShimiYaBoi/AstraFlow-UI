@@ -170,6 +170,27 @@ function Window:SelectTab(Target: string | TabObject)
     self._navigation:SelectTab(Target)
 end
 
+function Window:GetTabCount(): number
+    return self._navigation:GetTabCount()
+end
+
+function Window:RemoveTab(
+    Target: string | TabObject
+): boolean
+
+    if self.IsClosed then
+        return false
+    end
+
+    return self._navigation:RemoveTab(Target)
+end
+
+function Window:ClearTabs()
+    if self.IsClosed then return end
+
+    self._navigation:ClearTabs()
+end
+
 function Window:SetTitle(title: string)
 	assert(type(title) == "string", "Window:SetTitle expects a string")
 	if not self.IsClosed then

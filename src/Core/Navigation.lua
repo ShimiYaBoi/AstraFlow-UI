@@ -18,9 +18,15 @@ export type NavigationObject = typeof(setmetatable({} :: {
 
     _content: Frame,
     _palette: Theme.Palette,
+
     _tabs: { TabObject },
     _activeTab: TabObject?,
-    _connections: { RBXScriptConnection },
+    _nextTabOrder: number,
+
+    _connections: {
+        [TabObject]: RBXScriptConnection
+    },
+
     _destroyed: boolean,
 }, Navigation))
 
@@ -41,10 +47,12 @@ function Navigation.new(
 
         CanvasSize = UDim2.fromOffset(0, 0),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
+
         ScrollingDirection = Enum.ScrollingDirection.Y,
 
         ScrollBarThickness = 2,
         ScrollBarImageColor3 = Palette.Accent,
+
         ClipsDescendants = true,
     }, Sidebar) :: ScrollingFrame
 
@@ -60,9 +68,15 @@ function Navigation.new(
 
         _content = Content,
         _palette = Palette,
+
         _tabs = {} :: { TabObject },
         _activeTab = nil :: TabObject?,
-        _connections = {} :: { RBXScriptConnection },
+        _nextTabOrder = 0,
+
+        _connections = {} :: {
+            [TabObject]: RBXScriptConnection
+        },
+
         _destroyed = false,
     }, Navigation)
 
@@ -90,28 +104,67 @@ function Navigation:CreateTab(
         "[AstralFlow] Tab already exists: " .. Config.Name
     )
 
+    self._nextTabOrder += 1
+
     local Object = Tab.new(
         Config,
         self.Container,
         self._content,
         self._palette,
-        #self._tabs + 1
+        self._nextTabOrder
     )
 
     table.insert(self._tabs, Object)
 
-    table.insert(
-        self._connections,
+    self._connections[Object] =
         Object.Button.Activated:Connect(function()
-            self:SelectTab(Object)
+            if not Object:IsDestroyed() then
+                self:SelectTab(Object)
+            end
         end)
-    )
+
+    Object._onDestroyed = function()
+        self:_detachTab(Object)
+    end
 
     if self._activeTab == nil then
         self:SelectTab(Object)
     end
 
     return Object
+end
+
+function Navigation:_detachTab(Object: TabObject)
+    local Index = table.find(self._tabs, Object)
+
+    if not Index then
+        return
+    end
+
+    local Connection = self._connections[Object]
+
+    if Connection then
+        Connection:Disconnect()
+        self._connections[Object] = nil
+    end
+
+    table.remove(self._tabs, Index)
+
+    Object._onDestroyed = nil
+
+    if self._activeTab == Object then
+        self._activeTab = nil
+
+        if not self._destroyed then
+            local Replacement =
+                self._tabs[Index]
+                or self._tabs[Index - 1]
+
+            if Replacement then
+                self:SelectTab(Replacement)
+            end
+        end
+    end
 end
 
 function Navigation:GetTab(Name: string): TabObject?
@@ -128,11 +181,17 @@ function Navigation:GetTabs(): { TabObject }
     return table.clone(self._tabs)
 end
 
+function Navigation:GetTabCount(): number
+    return #self._tabs
+end
+
 function Navigation:GetActiveTab(): TabObject?
     return self._activeTab
 end
 
-function Navigation:SelectTab(Target: string | TabObject)
+function Navigation:SelectTab(
+    Target: string | TabObject
+)
     if self._destroyed then return end
 
     local Object: TabObject?
@@ -145,7 +204,8 @@ function Navigation:SelectTab(Target: string | TabObject)
 
     assert(
         Object ~= nil
-            and table.find(self._tabs, Object) ~= nil,
+            and table.find(self._tabs, Object) ~= nil
+            and not Object:IsDestroyed(),
         "[AstralFlow] Invalid tab for this window"
     )
 
@@ -163,7 +223,56 @@ function Navigation:SelectTab(Target: string | TabObject)
     self._activeTab = Object
 end
 
-function Navigation:SetPalette(Palette: Theme.Palette)
+function Navigation:RemoveTab(
+    Target: string | TabObject
+): boolean
+
+    if self._destroyed then
+        return false
+    end
+
+    local Object: TabObject?
+
+    if type(Target) == "string" then
+        Object = self:GetTab(Target)
+    else
+        Object = Target
+    end
+
+    if not Object
+        or not table.find(self._tabs, Object)
+    then
+        return false
+    end
+
+    Object:Destroy()
+
+    return true
+end
+
+function Navigation:ClearTabs()
+    local Snapshot = table.clone(self._tabs)
+
+    self._activeTab = nil
+
+    for _, Connection in self._connections do
+        Connection:Disconnect()
+    end
+
+    table.clear(self._connections)
+    table.clear(self._tabs)
+
+    for _, Object in Snapshot do
+        Object._onDestroyed = nil
+        Object:Destroy()
+    end
+
+    self._nextTabOrder = 0
+end
+
+function Navigation:SetPalette(
+    Palette: Theme.Palette
+)
     if self._destroyed then return end
 
     self._palette = Palette
@@ -182,20 +291,10 @@ function Navigation:Destroy()
 
     self._destroyed = true
 
-    for _, Connection in self._connections do
-        Connection:Disconnect()
-    end
-
-    table.clear(self._connections)
-
-    for _, Object in self._tabs do
-        Object:Destroy()
-    end
-
-    table.clear(self._tabs)
-    self._activeTab = nil
+    self:ClearTabs()
 
     Animation.Cancel(self.Container)
+
     self.Container:Destroy()
 end
 
