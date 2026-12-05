@@ -380,6 +380,68 @@ function Section:CreateDropdown(
     return Object
 end
 
+
+function Section:CreateLabel(
+    Config: LabelConfig
+): LabelObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Label in a destroyed section"
+    )
+
+    local Object = Label.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateParagraph(
+    Config: ParagraphConfig
+): ParagraphObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Paragraph in a destroyed section"
+    )
+
+    local Object = Paragraph.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateDivider(
+    Config: DividerConfig?
+): DividerObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Divider in a destroyed section"
+    )
+
+    local Object = Divider.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+
 -- Component management
 
 function Section:_registerComponent(

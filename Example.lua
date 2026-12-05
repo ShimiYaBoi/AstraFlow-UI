@@ -13,7 +13,7 @@ local Window = Library:CreateWindow({
     Title = "AstralFlow UI",
     Subtitle = "PUBLIC API EXAMPLE",
     Theme = "Dark",
-    Size = UDim2.fromOffset(680, 440),
+    Size = Vector2.new(680, 440),
     Accent = Color3.fromRGB(151, 105, 255),
 })
 
