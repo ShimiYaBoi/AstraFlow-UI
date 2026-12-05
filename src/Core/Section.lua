@@ -12,6 +12,9 @@ local Toggle = require(script.Parent.Parent.Components.Toggle)
 local Slider = require(script.Parent.Parent.Components.Slider)
 local Input = require(script.Parent.Parent.Components.Input)
 local Dropdown = require(script.Parent.Parent.Components.Dropdown)
+local Label = require(script.Parent.Parent.Components.Label)
+local Paragraph = require(script.Parent.Parent.Components.Paragraph)
+local Divider = require(script.Parent.Parent.Components.Divider)
 
 local Section = {}
 Section.__index = Section
@@ -41,16 +44,30 @@ export type SectionObject = typeof(setmetatable({} :: {
 }, Section))
 
 export type ComponentObject = BaseComponent.ComponentObject
+
 export type ButtonConfig = Button.Config
 export type ButtonObject = Button.ButtonObject
+
 export type ToggleConfig = Toggle.Config
 export type ToggleObject = Toggle.ToggleObject
+
 export type SliderConfig = Slider.Config
 export type SliderObject = Slider.SliderObject
+
 export type InputConfig = Input.Config
 export type InputObject = Input.InputObject
+
 export type DropdownConfig = Dropdown.Config
 export type DropdownObject = Dropdown.DropdownObject
+
+export type LabelConfig = Label.Config
+export type LabelObject = Label.LabelObject
+
+export type ParagraphConfig = Paragraph.Config
+export type ParagraphObject = Paragraph.ParagraphObject
+
+export type DividerConfig = Divider.Config
+export type DividerObject = Divider.DividerObject
 
 function Section.new(
     Config: Config,
