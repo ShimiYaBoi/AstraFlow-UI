@@ -4,12 +4,25 @@ local Suites = script.Parent.Suites
 local Mode = 'Both'
 assert(Mode == 'Both' or Mode == 'Modular' or Mode == 'Standalone')
 for _, Entry in {
-	{'Navigation',14}, {'BaseComponent',20,true}, {'Button',25},
-	{'Toggle',32}, {'Slider',39}, {'Input',43}, {'Dropdown',50},
-	{'Information',48}, {'PublicAPI',13}, {'PublicAnimation',16},
+	{'Navigation',14},
+	{'BaseComponent',20,true},
+	{'Button',25},
+	{'Toggle',32},
+	{'Slider',39},
+	{'Input',43},
+	{'Dropdown',50},
+	{'Information',48},
+	{'PublicAPI',13},
+	{'PublicAnimation',16},
 	{'AnimationDiagnostics',24,true},
-	} do
-	Runner:RegisterSuite({Name=Entry[1], ExpectedTests=Entry[2], ModularOnly=Entry[3], Run=require(Suites[Entry[1]])})
+	{'MixedIntegration',30},
+} do
+	Runner:RegisterSuite({
+		Name = Entry[1],
+		ExpectedTests = Entry[2],
+		ModularOnly = Entry[3],
+		Run = require(Suites[Entry[1]])
+	})
 end
 local Distributions = {}
 if Mode ~= 'Standalone' then
