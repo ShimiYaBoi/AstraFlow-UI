@@ -8,7 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
-local Tab = require(script.Parent.Tab)
+local Navigation = require(script.Parent.Navigation)
 
 local Window = {}
 Window.__index = Window
@@ -23,17 +23,10 @@ export type Config = {
 	Theme: string?,
 }
 
-export type TabConfig = Tab.Config
+export type TabConfig = Navigation.TabConfig
 
-type TabObject = typeof(
-	Tab.new(
-		{} :: Tab.Config,
-		{} :: Instance,
-		{} :: Instance,
-		{} :: Theme.Palette,
-		0
-	)
-)
+type TabObject = Navigation.TabObject
+type NavigationObject = Navigation.NavigationObject
 
 type WindowObject = typeof(setmetatable({} :: {
 	Gui: ScreenGui,
@@ -66,9 +59,7 @@ type WindowObject = typeof(setmetatable({} :: {
 	_controls: { TextButton },
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
-	_tabs: { TabObject },
-	_activeTab: TabObject?,
-	_tabContainer: ScrollingFrame,
+	_navigation: NavigationObject,
 }, Window))
 
 local HEADER_HEIGHT = 54
