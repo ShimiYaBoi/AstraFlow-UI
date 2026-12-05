@@ -118,12 +118,12 @@ end
 
 -- Protected callback execution
 
-function BaseComponent:_invoke(
+function BaseComponent:_invokeCallback(
     Callback: ((...any) -> ())?,
     ...: any
 ): boolean
 
-    if self._destroyed or not self._enabled then
+    if self._destroyed then
         return false
     end
 
@@ -144,6 +144,19 @@ function BaseComponent:_invoke(
 
     return Success
 end
+
+function BaseComponent:_invoke(
+    Callback: ((...any) -> ())?,
+    ...: any
+): boolean
+
+    if not self:IsEnabled() then
+        return false
+    end
+
+    return self:_invokeCallback(Callback, ...)
+end
+
 
 -- Theme management
 

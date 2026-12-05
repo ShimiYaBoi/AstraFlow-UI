@@ -8,6 +8,7 @@ local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Theme = require(script.Parent.Theme)
 local BaseComponent = require(script.Parent.Parent.Components.BaseComponent)
 local Button = require(script.Parent.Parent.Components.Button)
+local Toggle = require(script.Parent.Parent.Components.Toggle)
 
 local Section = {}
 Section.__index = Section
@@ -39,6 +40,8 @@ export type SectionObject = typeof(setmetatable({} :: {
 export type ComponentObject = BaseComponent.ComponentObject
 export type ButtonConfig = Button.Config
 export type ButtonObject = Button.ButtonObject
+export type ToggleConfig = Toggle.Config
+export type ToggleObject = Toggle.ToggleObject
 
 function Section.new(
     Config: Config,
@@ -251,7 +254,6 @@ function Section:GetPalette(): Theme.Palette
     return table.clone(self._palette)
 end
 
-
 function Section:CreateButton(
     Config: ButtonConfig
 ): ButtonObject
@@ -262,6 +264,26 @@ function Section:CreateButton(
     )
 
     local Object = Button.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateToggle(
+    Config: ToggleConfig
+): ToggleObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a toggle in a destroyed section"
+    )
+
+    local Object = Toggle.new(
         Config,
         self.Content,
         self._palette
