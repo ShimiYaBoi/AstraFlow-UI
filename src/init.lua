@@ -5,6 +5,7 @@
 
 local Window = require(script.Core.Window)
 local Theme = require(script.Core.Theme)
+local Icons = require(script.Utilities.Icons)
 
 local Library = {}
 
@@ -127,6 +128,18 @@ end
 
 function Library:GetVersion(): string
     return Library.Version
+end
+
+function Library:GetIcon(Name: string): Icons.IconData?
+    return Icons.Get(Name)
+end
+
+function Library:GetIcons(): { string }
+    return Icons.GetNames()
+end
+
+function Library:HasIcon(Name: string): boolean
+    return Icons.Exists(Name)
 end
 
 return Library

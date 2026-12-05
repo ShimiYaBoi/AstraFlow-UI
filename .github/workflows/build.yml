@@ -11,6 +11,7 @@ on:
       - "src/**"
       - "scripts/build.py"
       - ".github/workflows/build.yml"
+      - "licenses/**"
 
   workflow_dispatch:
 

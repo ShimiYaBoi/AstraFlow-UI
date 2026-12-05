@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
+local Navigation = require(script.Parent.Navigation)
 
 local Window = {}
 Window.__index = Window
@@ -21,6 +22,11 @@ export type Config = {
 	Accent: Color3?,
 	Theme: string?,
 }
+
+export type TabConfig = Navigation.TabConfig
+
+type TabObject = Navigation.TabObject
+type NavigationObject = Navigation.NavigationObject
 
 type WindowObject = typeof(setmetatable({} :: {
 	Gui: ScreenGui,
@@ -53,6 +59,7 @@ type WindowObject = typeof(setmetatable({} :: {
 	_controls: { TextButton },
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
+	_navigation: NavigationObject,
 }, Window))
 
 local HEADER_HEIGHT = 54
@@ -91,7 +98,6 @@ local function controlButton(
 
 	return button
 end
-
 
 local function clampToViewport(position: Vector2, size: Vector2, viewport: Vector2): Vector2
 	return Vector2.new(
@@ -137,6 +143,54 @@ function Window:_rememberNormal()
 	end
 end
 
+function Window:CreateTab(Config: TabConfig): TabObject
+    assert(
+        not self.IsClosed,
+        "[AstralFlow] Cannot create a tab in a closed window"
+    )
+
+    return self._navigation:CreateTab(Config)
+end
+
+function Window:GetTab(Name: string): TabObject?
+    return self._navigation:GetTab(Name)
+end
+
+function Window:GetTabs(): { TabObject }
+    return self._navigation:GetTabs()
+end
+
+function Window:GetActiveTab(): TabObject?
+    return self._navigation:GetActiveTab()
+end
+
+function Window:SelectTab(Target: string | TabObject)
+    if self.IsClosed then return end
+
+    self._navigation:SelectTab(Target)
+end
+
+function Window:GetTabCount(): number
+    return self._navigation:GetTabCount()
+end
+
+function Window:RemoveTab(
+    Target: string | TabObject
+): boolean
+
+    if self.IsClosed then
+        return false
+    end
+
+    return self._navigation:RemoveTab(Target)
+end
+
+function Window:ClearTabs()
+    if self.IsClosed then return end
+
+    self._navigation:ClearTabs()
+end
+
 function Window:SetTitle(title: string)
 	assert(type(title) == "string", "Window:SetTitle expects a string")
 	if not self.IsClosed then
@@ -146,128 +200,129 @@ end
 
 
 function Window:_updateControl(
-    button: TextButton,
-    animated: boolean
+	button: TextButton,
+	animated: boolean
 )
-    local palette = self._palette
-    local hovered = self._hovered[button] == true
+	local palette = self._palette
+	local hovered = self._hovered[button] == true
 
-    local properties = {
-        BackgroundColor3 = palette.Hover,
-        BackgroundTransparency = if hovered then 0 else 1,
-        TextColor3 = if hovered
-            then palette.Text
-            else palette.Muted,
-    }
+	local properties = {
+		BackgroundColor3 = palette.Hover,
+		BackgroundTransparency = if hovered then 0 else 1,
+		TextColor3 = if hovered
+			then palette.Text
+			else palette.Muted,
+	}
 
-    if animated then
-        Animation.Play(button, properties, "Fast")
-    else
-        Animation.Cancel(button)
+	if animated then
+		Animation.Play(button, properties, "Fast")
+	else
+		Animation.Cancel(button)
 
-        button.BackgroundColor3 = properties.BackgroundColor3
-        button.BackgroundTransparency = properties.BackgroundTransparency
-        button.TextColor3 = properties.TextColor3
-    end
+		button.BackgroundColor3 = properties.BackgroundColor3
+		button.BackgroundTransparency = properties.BackgroundTransparency
+		button.TextColor3 = properties.TextColor3
+	end
 end
 
 function Window:_applyTheme()
-    if self.IsClosed then
-        return
-    end
+	if self.IsClosed then
+		return
+	end
 
-    local palette = self._palette
+	local palette = self._palette
 
-    Animation.Play(self.Root, {
-        BackgroundColor3 = palette.Background,
-    }, "Normal")
+	Animation.Play(self.Root, {
+		BackgroundColor3 = palette.Background,
+	}, "Normal")
 
-    Animation.Play(self._titleBar, {
-        BackgroundColor3 = palette.Header,
-    }, "Normal")
+	Animation.Play(self._titleBar, {
+		BackgroundColor3 = palette.Header,
+	}, "Normal")
 
-    Animation.Play(self._headerBottom, {
-        BackgroundColor3 = palette.Header,
-    }, "Normal")
+	Animation.Play(self._headerBottom, {
+		BackgroundColor3 = palette.Header,
+	}, "Normal")
 
-    Animation.Play(self.Sidebar, {
-        BackgroundColor3 = palette.Surface,
-    }, "Normal")
+	Animation.Play(self.Sidebar, {
+		BackgroundColor3 = palette.Surface,
+	}, "Normal")
 
-    Animation.Play(self._separator, {
-        BackgroundColor3 = palette.Border,
-    }, "Normal")
+	Animation.Play(self._separator, {
+		BackgroundColor3 = palette.Border,
+	}, "Normal")
 
-    Animation.Play(self._title, {
-        TextColor3 = palette.Text,
-    }, "Normal")
+	Animation.Play(self._title, {
+		TextColor3 = palette.Text,
+	}, "Normal")
 
-    Animation.Play(self._subtitle, {
-        TextColor3 = palette.Muted,
-    }, "Normal")
+	Animation.Play(self._subtitle, {
+		TextColor3 = palette.Muted,
+	}, "Normal")
 
-    Animation.Play(self._resizeHandle, {
-        TextColor3 = palette.Muted,
-    }, "Normal")
+	Animation.Play(self._resizeHandle, {
+		TextColor3 = palette.Muted,
+	}, "Normal")
 
-    Animation.Play(self._rootStroke, {
-        Color = palette.Accent:Lerp(palette.Border, 0.7),
-    }, "Normal")
+	Animation.Play(self._rootStroke, {
+		Color = palette.Accent:Lerp(palette.Border, 0.7),
+	}, "Normal")
 
-    for _, button in self._controls do
-        self:_updateControl(button, true)
-    end
+	for _, button in self._controls do
+		self:_updateControl(button, true)
+	end
+	self._navigation:SetPalette(palette)
 end
 
 function Window:SetTheme(name: string)
-    if self.IsClosed then
-        return
-    end
+	if self.IsClosed then
+		return
+	end
 
-    local palette = Theme.Resolve(
-        name,
-        self._accentOverride
-    )
+	local palette = Theme.Resolve(
+		name,
+		self._accentOverride
+	)
 
-    self._themeName = name
-    self._palette = palette
+	self._themeName = name
+	self._palette = palette
 
-    self:_applyTheme()
+	self:_applyTheme()
 end
 
 function Window:GetTheme(): string
-    return self._themeName
+	return self._themeName
 end
 
 function Window:GetPalette(): Theme.Palette
-    return table.clone(self._palette)
+	return table.clone(self._palette)
 end
 
 function Window:SetAccent(accent: Color3)
-    assert(
-        typeof(accent) == "Color3",
-        "Window:SetAccent expects a Color3"
-    )
+	assert(
+		typeof(accent) == "Color3",
+		"Window:SetAccent expects a Color3"
+	)
 
-    if self.IsClosed then
-        return
-    end
+	if self.IsClosed then
+		return
+	end
 
-    self._accentOverride = accent
-    self._palette.Accent = accent
+	self._accentOverride = accent
+	self._palette.Accent = accent
 
-    self:_applyTheme()
+	self:_applyTheme()
 end
 
 function Window:ResetAccent()
-    if self.IsClosed then
-        return
-    end
+	if self.IsClosed then
+		return
+	end
 
-    self._accentOverride = nil
-    self._palette = Theme.Get(self._themeName)
+	self._accentOverride = nil
+	self._palette = Theme.Get(self._themeName)
 
-    self:_applyTheme()
+	self:_applyTheme()
 end
 
 
@@ -317,29 +372,38 @@ function Window:Restore()
 	self:_tween(self.Root, { Position = self._normalPosition, Size = self._normalSize })
 end
 
-
 function Window:Close()
-	if self.IsClosed then
-		return
-	end
+    if self.IsClosed then
+        return
+    end
 
-	self.IsClosed = true
+    self.IsClosed = true
 
-	for _, connection in self._connections do
-		connection:Disconnect()
-	end
+    for _, connection in self._connections do
+        connection:Disconnect()
+    end
 
-	table.clear(self._connections)
+    table.clear(self._connections)
 
-	Animation.Cancel(self.Root)
+    local Success, Error = pcall(function()
+        self._navigation:Destroy()
+    end)
 
-	for _, descendant in self.Root:GetDescendants() do
-		Animation.Cancel(descendant)
-	end
+    if not Success then
+        warn(
+            "[AstralFlow] Navigation cleanup failed:",
+            Error
+        )
+    end
 
-	self.Gui:Destroy()
+    Animation.Cancel(self.Root)
+
+    for _, descendant in self.Root:GetDescendants() do
+        Animation.Cancel(descendant)
+    end
+
+    self.Gui:Destroy()
 end
-
 
 Window.Destroy = Window.Close
 
@@ -375,11 +439,11 @@ function Window.new(config: Config): WindowObject
 	}, gui) :: Frame
 	corner(root, 12)
 	local rootStroke = UI.Stroke(
-    root,
-    palette.Accent:Lerp(palette.Border, 0.7),
-    1,
-    0.24
-)
+		root,
+		palette.Accent:Lerp(palette.Border, 0.7),
+		1,
+		0.24
+	)
 
 	local header = make("Frame", {
 		Name = "TitleBar",
@@ -391,7 +455,7 @@ function Window.new(config: Config): WindowObject
 	}, root) :: Frame
 	corner(header, 12)
 	local headerBottom = make("Frame", {
-    Name = "FlatBottom",
+		Name = "FlatBottom",
 		BackgroundColor3 = palette.Header,
 		BorderSizePixel = 0,
 		Position = UDim2.new(0, 0, 1, -12),
@@ -452,7 +516,7 @@ function Window.new(config: Config): WindowObject
 		Size = UDim2.new(0, 180, 1, 0),
 	}, body) :: Frame
 	local separator = make("Frame", {
-    Name = "Separator",
+		Name = "Separator",
 		BackgroundColor3 = palette.Border,
 		BackgroundTransparency = 0.45,
 		BorderSizePixel = 0,
@@ -466,6 +530,11 @@ function Window.new(config: Config): WindowObject
 		Size = UDim2.new(1, -180, 1, 0),
 		ClipsDescendants = true,
 	}, body) :: Frame
+	local navigation = Navigation.new(
+    sidebar,
+    content,
+    palette
+)
 	local grip = make("TextButton", {
 		Name = "ResizeHandle",
 		AnchorPoint = Vector2.new(1, 1),
@@ -510,6 +579,7 @@ function Window.new(config: Config): WindowObject
 		_controls = { minimize, maximize, close },
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
+		_navigation = navigation,
 	}, Window)
 
 	local dragStart: Vector2? = nil
@@ -598,25 +668,25 @@ function Window.new(config: Config): WindowObject
 	end)
 
 
-for _, button in self._controls do
-    self:_connect(button.MouseEnter, function()
-        if self.IsClosed then
-            return
-        end
+	for _, button in self._controls do
+		self:_connect(button.MouseEnter, function()
+			if self.IsClosed then
+				return
+			end
 
-        self._hovered[button] = true
-        self:_updateControl(button, true)
-    end)
+			self._hovered[button] = true
+			self:_updateControl(button, true)
+		end)
 
-    self:_connect(button.MouseLeave, function()
-        if self.IsClosed then
-            return
-        end
+		self:_connect(button.MouseLeave, function()
+			if self.IsClosed then
+				return
+			end
 
-        self._hovered[button] = false
-        self:_updateControl(button, true)
-    end)
-end
+			self._hovered[button] = false
+			self:_updateControl(button, true)
+		end)
+	end
 
 
 	return (self :: any) :: WindowObject
