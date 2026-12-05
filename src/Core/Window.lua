@@ -4,9 +4,10 @@
 -- Navigation, components, and theme controllers are integrated in later milestones.
 
 local UserInputService = game:GetService("UserInputService")
+
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
-
+local Theme = require(script.Parent.Theme)
 
 local Window = {}
 Window.__index = Window
@@ -18,6 +19,7 @@ export type Config = {
 	Size: Vector2?,
 	MinSize: Vector2?,
 	Accent: Color3?,
+	Theme: string?,
 }
 
 type WindowObject = typeof(setmetatable({} :: {
@@ -40,20 +42,18 @@ type WindowObject = typeof(setmetatable({} :: {
 	_titleBar: Frame,
 	_title: TextLabel,
 	_subtitle: TextLabel,
-	_accent: Color3,
+	_themeName: string,
+	_palette: Theme.Palette,
+	_accentOverride: Color3?,
+
+	_rootStroke: UIStroke,
+	_headerBottom: Frame,
+	_separator: Frame,
+
+	_controls: { TextButton },
+	_hovered: { [TextButton]: boolean },
 	_body: Frame,
 }, Window))
-
-local COLORS = {
-	Background = Color3.fromRGB(17, 16, 25),
-	Surface = Color3.fromRGB(23, 22, 34),
-	Header = Color3.fromRGB(27, 25, 40),
-	Border = Color3.fromRGB(56, 51, 78),
-	Text = Color3.fromRGB(242, 240, 250),
-	Muted = Color3.fromRGB(156, 150, 177),
-	Accent = Color3.fromRGB(151, 105, 255),
-	Hover = Color3.fromRGB(50, 45, 72),
-}
 
 local HEADER_HEIGHT = 54
 local DEFAULT_SIZE = Vector2.new(680, 440)
@@ -62,28 +62,36 @@ local DEFAULT_MIN = Vector2.new(430, 300)
 local make = UI.Create
 local corner = UI.Corner
 
-local function border(parent: Instance, color: Color3)
-	UI.Stroke(parent, color, 1, 0.24)
-end
+local function controlButton(
+	parent: Instance,
+	symbol: string,
+	order: number,
+	palette: Theme.Palette
+): TextButton
 
-local function controlButton(parent: Instance, symbol: string, order: number): TextButton
 	local button = make("TextButton", {
 		Name = "WindowControl" .. order,
 		LayoutOrder = order,
 		Size = UDim2.fromOffset(30, 30),
-		BackgroundColor3 = COLORS.Header,
+
+		BackgroundColor3 = palette.Hover,
 		BackgroundTransparency = 1,
+
 		Text = symbol,
-		TextColor3 = COLORS.Muted,
+		TextColor3 = palette.Muted,
 		TextSize = 18,
+
 		Font = Enum.Font.GothamMedium,
 		AutoButtonColor = false,
 		BorderSizePixel = 0,
 		ZIndex = 12,
 	}, parent) :: TextButton
+
 	corner(button, 7)
+
 	return button
 end
+
 
 local function clampToViewport(position: Vector2, size: Vector2, viewport: Vector2): Vector2
 	return Vector2.new(
@@ -136,17 +144,132 @@ function Window:SetTitle(title: string)
 	end
 end
 
-function Window:SetAccent(accent: Color3)
-	assert(typeof(accent) == "Color3", "Window:SetAccent expects a Color3")
-	if self.IsClosed then
-		return
-	end
-	self._accent = accent
-	local stroke = self.Root:FindFirstChildOfClass("UIStroke")
-	if stroke then
-		stroke.Color = accent:Lerp(COLORS.Border, 0.7)
-	end
+
+function Window:_updateControl(
+    button: TextButton,
+    animated: boolean
+)
+    local palette = self._palette
+    local hovered = self._hovered[button] == true
+
+    local properties = {
+        BackgroundColor3 = palette.Hover,
+        BackgroundTransparency = if hovered then 0 else 1,
+        TextColor3 = if hovered
+            then palette.Text
+            else palette.Muted,
+    }
+
+    if animated then
+        Animation.Play(button, properties, "Fast")
+    else
+        Animation.Cancel(button)
+
+        button.BackgroundColor3 = properties.BackgroundColor3
+        button.BackgroundTransparency = properties.BackgroundTransparency
+        button.TextColor3 = properties.TextColor3
+    end
 end
+
+function Window:_applyTheme()
+    if self.IsClosed then
+        return
+    end
+
+    local palette = self._palette
+
+    Animation.Play(self.Root, {
+        BackgroundColor3 = palette.Background,
+    }, "Normal")
+
+    Animation.Play(self._titleBar, {
+        BackgroundColor3 = palette.Header,
+    }, "Normal")
+
+    Animation.Play(self._headerBottom, {
+        BackgroundColor3 = palette.Header,
+    }, "Normal")
+
+    Animation.Play(self.Sidebar, {
+        BackgroundColor3 = palette.Surface,
+    }, "Normal")
+
+    Animation.Play(self._separator, {
+        BackgroundColor3 = palette.Border,
+    }, "Normal")
+
+    Animation.Play(self._title, {
+        TextColor3 = palette.Text,
+    }, "Normal")
+
+    Animation.Play(self._subtitle, {
+        TextColor3 = palette.Muted,
+    }, "Normal")
+
+    Animation.Play(self._resizeHandle, {
+        TextColor3 = palette.Muted,
+    }, "Normal")
+
+    Animation.Play(self._rootStroke, {
+        Color = palette.Accent:Lerp(palette.Border, 0.7),
+    }, "Normal")
+
+    for _, button in self._controls do
+        self:_updateControl(button, true)
+    end
+end
+
+function Window:SetTheme(name: string)
+    if self.IsClosed then
+        return
+    end
+
+    local palette = Theme.Resolve(
+        name,
+        self._accentOverride
+    )
+
+    self._themeName = name
+    self._palette = palette
+
+    self:_applyTheme()
+end
+
+function Window:GetTheme(): string
+    return self._themeName
+end
+
+function Window:GetPalette(): Theme.Palette
+    return table.clone(self._palette)
+end
+
+function Window:SetAccent(accent: Color3)
+    assert(
+        typeof(accent) == "Color3",
+        "Window:SetAccent expects a Color3"
+    )
+
+    if self.IsClosed then
+        return
+    end
+
+    self._accentOverride = accent
+    self._palette.Accent = accent
+
+    self:_applyTheme()
+end
+
+function Window:ResetAccent()
+    if self.IsClosed then
+        return
+    end
+
+    self._accentOverride = nil
+    self._palette = Theme.Get(self._themeName)
+
+    self:_applyTheme()
+end
+
 
 function Window:Minimize()
 	if self.IsClosed or self.IsMinimized then
@@ -222,6 +345,8 @@ Window.Destroy = Window.Close
 
 function Window.new(config: Config): WindowObject
 	config = config or {}
+	local themeName = config.Theme or "Dark"
+	local palette = Theme.Resolve(themeName, config.Accent)
 	local requestedParent = config.Parent
 	if requestedParent == nil then
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -244,35 +369,40 @@ function Window.new(config: Config): WindowObject
 		AnchorPoint = Vector2.zero,
 		Position = UDim2.fromOffset(centered.X, centered.Y),
 		Size = UDim2.fromOffset(size.X, size.Y),
-		BackgroundColor3 = COLORS.Background,
+		BackgroundColor3 = palette.Background,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 	}, gui) :: Frame
 	corner(root, 12)
-	border(root, config.Accent or COLORS.Border)
+	local rootStroke = UI.Stroke(
+    root,
+    palette.Accent:Lerp(palette.Border, 0.7),
+    1,
+    0.24
+)
 
 	local header = make("Frame", {
 		Name = "TitleBar",
-		BackgroundColor3 = COLORS.Header,
+		BackgroundColor3 = palette.Header,
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
 		Active = true,
 		ZIndex = 10,
 	}, root) :: Frame
 	corner(header, 12)
-	make("Frame", {
-		Name = "FlatBottom",
-		BackgroundColor3 = COLORS.Header,
+	local headerBottom = make("Frame", {
+    Name = "FlatBottom",
+		BackgroundColor3 = palette.Header,
 		BorderSizePixel = 0,
 		Position = UDim2.new(0, 0, 1, -12),
 		Size = UDim2.new(1, 0, 0, 12),
 		ZIndex = 10,
-	}, header)
+	}, header) :: Frame
 	local title = make("TextLabel", {
 		Name = "Title",
 		BackgroundTransparency = 1,
 		Text = config.Title or "AstralFlow UI",
-		TextColor3 = COLORS.Text,
+		TextColor3 = palette.Text,
 		TextSize = 16,
 		Font = Enum.Font.GothamBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -284,7 +414,7 @@ function Window.new(config: Config): WindowObject
 		Name = "Subtitle",
 		BackgroundTransparency = 1,
 		Text = config.Subtitle or "YOUR WORKSPACE",
-		TextColor3 = COLORS.Muted,
+		TextColor3 = palette.Muted,
 		TextSize = 10,
 		Font = Enum.Font.GothamMedium,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -306,9 +436,9 @@ function Window.new(config: Config): WindowObject
 		Padding = UDim.new(0, 6),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, controls)
-	local minimize = controlButton(controls, "−", 1)
-	local maximize = controlButton(controls, "□", 2)
-	local close = controlButton(controls, "×", 3)
+	local minimize = controlButton(controls, "−", 1, palette)
+	local maximize = controlButton(controls, "□", 2, palette)
+	local close = controlButton(controls, "×", 3, palette)
 	local body = make("Frame", {
 		Name = "Body",
 		BackgroundTransparency = 1,
@@ -317,18 +447,18 @@ function Window.new(config: Config): WindowObject
 	}, root) :: Frame
 	local sidebar = make("Frame", {
 		Name = "Sidebar",
-		BackgroundColor3 = COLORS.Surface,
+		BackgroundColor3 = palette.Surface,
 		BorderSizePixel = 0,
 		Size = UDim2.new(0, 180, 1, 0),
 	}, body) :: Frame
-	make("Frame", {
-		Name = "Separator",
-		BackgroundColor3 = COLORS.Border,
+	local separator = make("Frame", {
+    Name = "Separator",
+		BackgroundColor3 = palette.Border,
 		BackgroundTransparency = 0.45,
 		BorderSizePixel = 0,
 		Position = UDim2.new(1, -1, 0, 0),
 		Size = UDim2.new(0, 1, 1, 0),
-	}, sidebar)
+	}, sidebar) :: Frame
 	local content = make("Frame", {
 		Name = "Content",
 		BackgroundTransparency = 1,
@@ -344,7 +474,7 @@ function Window.new(config: Config): WindowObject
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "◢",
-		TextColor3 = COLORS.Muted,
+		TextColor3 = palette.Muted,
 		TextSize = 18,
 		ZIndex = 14,
 	}, root) :: TextButton
@@ -369,7 +499,16 @@ function Window.new(config: Config): WindowObject
 		_titleBar = header,
 		_title = title,
 		_subtitle = subtitle,
-		_accent = config.Accent or COLORS.Accent,
+		_themeName = themeName,
+		_palette = palette,
+		_accentOverride = config.Accent,
+
+		_rootStroke = rootStroke,
+		_headerBottom = headerBottom,
+		_separator = separator,
+
+		_controls = { minimize, maximize, close },
+		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
 	}, Window)
 
@@ -458,22 +597,27 @@ function Window.new(config: Config): WindowObject
 		self:Close()
 	end)
 
-	for _, button in { minimize, maximize, close } do
-		self:_connect(button.MouseEnter, function()
-			Animation.Play(button, {
-				BackgroundTransparency = 0,
-				BackgroundColor3 = COLORS.Hover,
-				TextColor3 = COLORS.Text,
-			}, "Fast")
-		end)
 
-		self:_connect(button.MouseLeave, function()
-			Animation.Play(button, {
-				BackgroundTransparency = 1,
-				TextColor3 = COLORS.Muted,
-			}, "Fast")
-		end)
-	end
+for _, button in self._controls do
+    self:_connect(button.MouseEnter, function()
+        if self.IsClosed then
+            return
+        end
+
+        self._hovered[button] = true
+        self:_updateControl(button, true)
+    end)
+
+    self:_connect(button.MouseLeave, function()
+        if self.IsClosed then
+            return
+        end
+
+        self._hovered[button] = false
+        self:_updateControl(button, true)
+    end)
+end
+
 
 	return (self :: any) :: WindowObject
 end
