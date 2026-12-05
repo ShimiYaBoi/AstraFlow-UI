@@ -6,6 +6,15 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Theme = require(script.Parent.Theme)
+local BaseComponent = require(script.Parent.Parent.Components.BaseComponent)
+local Button = require(script.Parent.Parent.Components.Button)
+local Toggle = require(script.Parent.Parent.Components.Toggle)
+local Slider = require(script.Parent.Parent.Components.Slider)
+local Input = require(script.Parent.Parent.Components.Input)
+local Dropdown = require(script.Parent.Parent.Components.Dropdown)
+local Label = require(script.Parent.Parent.Components.Label)
+local Paragraph = require(script.Parent.Parent.Components.Paragraph)
+local Divider = require(script.Parent.Parent.Components.Divider)
 
 local Section = {}
 Section.__index = Section
@@ -30,7 +39,35 @@ export type SectionObject = typeof(setmetatable({} :: {
     _stroke: UIStroke,
 
     _palette: Theme.Palette,
+    _components: { ComponentObject },
+    _nextComponentOrder: number,
 }, Section))
+
+export type ComponentObject = BaseComponent.ComponentObject
+
+export type ButtonConfig = Button.Config
+export type ButtonObject = Button.ButtonObject
+
+export type ToggleConfig = Toggle.Config
+export type ToggleObject = Toggle.ToggleObject
+
+export type SliderConfig = Slider.Config
+export type SliderObject = Slider.SliderObject
+
+export type InputConfig = Input.Config
+export type InputObject = Input.InputObject
+
+export type DropdownConfig = Dropdown.Config
+export type DropdownObject = Dropdown.DropdownObject
+
+export type LabelConfig = Label.Config
+export type LabelObject = Label.LabelObject
+
+export type ParagraphConfig = Paragraph.Config
+export type ParagraphObject = Paragraph.ParagraphObject
+
+export type DividerConfig = Divider.Config
+export type DividerObject = Divider.DividerObject
 
 function Section.new(
     Config: Config,
@@ -186,10 +223,13 @@ function Section.new(
         _stroke = Stroke,
 
         _palette = Palette,
+        _components = {} :: { ComponentObject },
+        _nextComponentOrder = 0,
     }, Section)
 
     return Self
 end
+
 
 function Section:_applyTheme(Palette: Theme.Palette)
     if self.IsDestroyed then return end
@@ -215,6 +255,14 @@ function Section:_applyTheme(Palette: Theme.Palette)
     Animation.Play(self._stroke, {
         Color = Palette.Border,
     }, "Normal")
+
+    -- Propagate the palette to registered components.
+
+    for _, Object in table.clone(self._components) do
+        if not Object:IsDestroyed() then
+            Object:_applyTheme(Palette)
+        end
+    end
 end
 
 function Section:SetVisible(Visible: boolean)
@@ -232,10 +280,305 @@ function Section:GetPalette(): Theme.Palette
     return table.clone(self._palette)
 end
 
+function Section:CreateButton(
+    Config: ButtonConfig
+): ButtonObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a button in a destroyed section"
+    )
+
+    local Object = Button.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateToggle(
+    Config: ToggleConfig
+): ToggleObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a toggle in a destroyed section"
+    )
+
+    local Object = Toggle.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateSlider(
+    Config: SliderConfig
+): SliderObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a slider in a destroyed section"
+    )
+
+    local Object = Slider.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateInput(
+    Config: InputConfig
+): InputObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create an input in a destroyed section"
+    )
+
+    local Object = Input.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateDropdown(
+    Config: DropdownConfig
+): DropdownObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Dropdown in a destroyed section"
+    )
+
+    local Object = Dropdown.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+
+function Section:CreateLabel(
+    Config: LabelConfig
+): LabelObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Label in a destroyed section"
+    )
+
+    local Object = Label.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateParagraph(
+    Config: ParagraphConfig
+): ParagraphObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Paragraph in a destroyed section"
+    )
+
+    local Object = Paragraph.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateDivider(
+    Config: DividerConfig?
+): DividerObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a Divider in a destroyed section"
+    )
+
+    local Object = Divider.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+
+-- Component management
+
+function Section:_registerComponent(
+    Object: ComponentObject
+): ComponentObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot add a component to a destroyed section"
+    )
+
+    assert(
+        not Object:IsDestroyed(),
+        "[AstralFlow] Cannot register a destroyed component"
+    )
+
+    assert(
+        Object._onDestroyed == nil,
+        "[AstralFlow] Component is already registered"
+    )
+
+    assert(
+        Object.Root.Parent == self.Content,
+        "[AstralFlow] Invalid component parent"
+    )
+
+    self._nextComponentOrder += 1
+
+    Object.Root.LayoutOrder =
+        self._nextComponentOrder
+
+    table.insert(self._components, Object)
+
+    Object._onDestroyed = function()
+        self:_detachComponent(Object)
+    end
+
+    Object:_applyTheme(self._palette)
+
+    return Object
+end
+
+function Section:_detachComponent(
+    Object: ComponentObject
+)
+    local Index = table.find(
+        self._components,
+        Object
+    )
+
+    if Index then
+        table.remove(self._components, Index)
+    end
+
+    Object._onDestroyed = nil
+end
+
+function Section:GetComponent(
+    Name: string
+): ComponentObject?
+
+    for _, Object in self._components do
+        if not Object:IsDestroyed()
+            and Object:GetName() == Name
+        then
+            return Object
+        end
+    end
+
+    return nil
+end
+
+function Section:GetComponents(): { ComponentObject }
+    local Components: { ComponentObject } = {}
+
+    for _, Object in self._components do
+        if not Object:IsDestroyed() then
+            table.insert(Components, Object)
+        end
+    end
+
+    return Components
+end
+
+function Section:GetComponentCount(): number
+    return #self:GetComponents()
+end
+
+function Section:RemoveComponent(
+    Target: string | ComponentObject
+): boolean
+
+    if self.IsDestroyed then
+        return false
+    end
+
+    local Object: ComponentObject?
+
+    if type(Target) == "string" then
+        Object = self:GetComponent(Target)
+    else
+        Object = Target
+    end
+
+    if not Object
+        or Object:IsDestroyed()
+        or not table.find(self._components, Object)
+    then
+        return false
+    end
+
+    Object:Destroy()
+
+    return true
+end
+
+function Section:ClearComponents()
+    local Snapshot = table.clone(self._components)
+
+    table.clear(self._components)
+
+    for _, Object in Snapshot do
+        Object._onDestroyed = nil
+        Object:Destroy()
+    end
+
+    self._nextComponentOrder = 0
+end
+
 function Section:Destroy()
     if self.IsDestroyed then return end
 
     self.IsDestroyed = true
+
+    -- Destroy registered component objects first.
+
+    self:ClearComponents()
 
     Animation.Cancel(self.Root)
 

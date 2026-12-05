@@ -67,6 +67,6217 @@ local function __require(name)
     return result
 end
 
+-- Module: Components/BaseComponent
+__modules["Components/BaseComponent"] = function()
+    
+    -- AstralFlow UI | Components/BaseComponent.lua
+    
+    local Animation = __require("Utilities/Tween")
+    
+    local Theme = __require("Core/Theme")
+    
+    local BaseComponent = {}
+    BaseComponent.__index = BaseComponent
+    
+    export type Config = {
+        Name: string,
+        Visible: boolean?,
+        Enabled: boolean?,
+    }
+    
+    export type ComponentObject = typeof(setmetatable({} :: {
+        Name: string,
+        Type: string,
+        Root: GuiObject,
+    
+        _enabled: boolean,
+        _destroyed: boolean,
+        _palette: Theme.Palette,
+    
+        _connections: { RBXScriptConnection },
+    
+        _themeHandler: ((Theme.Palette) -> ())?,
+        _enabledHandler: ((boolean) -> ())?,
+        _onDestroyed: (() -> ())?,
+    }, BaseComponent))
+    
+    function BaseComponent.new(
+        Config: Config,
+        ComponentType: string,
+        Root: GuiObject,
+        Palette: Theme.Palette
+    ): ComponentObject
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Component requires a valid name"
+        )
+    
+        assert(
+            type(ComponentType) == "string"
+                and #ComponentType > 0,
+            "[AstralFlow] Invalid component type"
+        )
+    
+        assert(
+            typeof(Root) == "Instance"
+                and Root:IsA("GuiObject"),
+            "[AstralFlow] Component requires a GuiObject"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        local Self = setmetatable({
+            Name = Config.Name,
+            Type = ComponentType,
+            Root = Root,
+    
+            _enabled = Config.Enabled ~= false,
+            _destroyed = false,
+            _palette = Palette,
+    
+            _connections = {} :: { RBXScriptConnection },
+    
+            _themeHandler = nil :: ((Theme.Palette) -> ())?,
+            _enabledHandler = nil :: ((boolean) -> ())?,
+            _onDestroyed = nil :: (() -> ())?,
+        }, BaseComponent)
+    
+        Root.Visible = Config.Visible ~= false
+    
+        Self:_trackConnection(
+            Root.Destroying:Connect(function()
+                Self:_dispose(false)
+            end)
+        )
+    
+        return Self
+    end
+    
+    -- Connection management
+    
+    function BaseComponent:_trackConnection(
+        Connection: RBXScriptConnection
+    ): RBXScriptConnection
+    
+        if self._destroyed then
+            Connection:Disconnect()
+            return Connection
+        end
+    
+        table.insert(self._connections, Connection)
+    
+        return Connection
+    end
+    
+    -- Protected callback execution
+    
+    function BaseComponent:_invokeCallback(
+        Callback: ((...any) -> ())?,
+        ...: any
+    ): boolean
+    
+        if self._destroyed then
+            return false
+        end
+    
+        if Callback == nil then
+            return true
+        end
+    
+        local Success, Error = pcall(Callback, ...)
+    
+        if not Success then
+            warn(string.format(
+                "[AstralFlow] %s '%s' callback failed: %s",
+                self.Type,
+                self.Name,
+                tostring(Error)
+            ))
+        end
+    
+        return Success
+    end
+    
+    function BaseComponent:_invoke(
+        Callback: ((...any) -> ())?,
+        ...: any
+    ): boolean
+    
+        if not self:IsEnabled() then
+            return false
+        end
+    
+        return self:_invokeCallback(Callback, ...)
+    end
+    
+    
+    -- Theme management
+    
+    function BaseComponent:_setThemeHandler(
+        Handler: (Theme.Palette) -> ()
+    )
+        if self._destroyed then return end
+    
+        self._themeHandler = Handler
+    
+        Handler(self._palette)
+    end
+    
+    function BaseComponent:_applyTheme(
+        Palette: Theme.Palette
+    )
+        if self._destroyed then return end
+    
+        self._palette = Palette
+    
+        if self._themeHandler then
+            self._themeHandler(Palette)
+        end
+    end
+    
+    function BaseComponent:GetPalette(): Theme.Palette
+        return table.clone(self._palette)
+    end
+    
+    -- Component information
+    
+    function BaseComponent:GetName(): string
+        return self.Name
+    end
+    
+    function BaseComponent:GetType(): string
+        return self.Type
+    end
+    
+    -- Visibility management
+    
+    function BaseComponent:SetVisible(
+        Visible: boolean
+    )
+        if self._destroyed then return end
+    
+        assert(
+            type(Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        self.Root.Visible = Visible
+    end
+    
+    function BaseComponent:IsVisible(): boolean
+        return not self._destroyed
+            and self.Root.Visible
+    end
+    
+    -- Enabled state management
+    
+    function BaseComponent:_setEnabledHandler(
+        Handler: (boolean) -> ()
+    )
+        if self._destroyed then return end
+    
+        self._enabledHandler = Handler
+    
+        Handler(self._enabled)
+    end
+    
+    function BaseComponent:SetEnabled(
+        Enabled: boolean
+    )
+        if self._destroyed then return end
+    
+        assert(
+            type(Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        if self._enabled == Enabled then
+            return
+        end
+    
+        self._enabled = Enabled
+    
+        if self._enabledHandler then
+            self._enabledHandler(Enabled)
+        end
+    end
+    
+    function BaseComponent:IsEnabled(): boolean
+        return not self._destroyed
+            and self._enabled
+    end
+    
+    -- Lifecycle management
+    
+    function BaseComponent:IsDestroyed(): boolean
+        return self._destroyed
+    end
+    
+    function BaseComponent:_dispose(
+        DestroyRoot: boolean
+    )
+        if self._destroyed then return end
+    
+        self._destroyed = true
+        self._enabled = false
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+    
+        Animation.Cancel(self.Root)
+    
+        for _, Descendant in self.Root:GetDescendants() do
+            Animation.Cancel(Descendant)
+        end
+    
+        self._themeHandler = nil
+        self._enabledHandler = nil
+    
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+    
+        if DestroyRoot then
+            self.Root:Destroy()
+        end
+    
+        if OnDestroyed then
+            OnDestroyed()
+        end
+    end
+    
+    function BaseComponent:Destroy()
+        self:_dispose(true)
+    end
+    
+    return BaseComponent
+end
+
+-- Module: Components/Button
+__modules["Components/Button"] = function()
+    
+    -- AstralFlow UI | Components/Button.lua
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Animation = __require("Utilities/Tween")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local UserInputService = game:GetService("UserInputService")
+    
+    local Button = {}
+    
+    export type Config = BaseComponent.Config & {
+        Description: string?,
+        Icon: string?,
+        Callback: (() -> ())?,
+    }
+    
+    export type ButtonObject = BaseComponent.ComponentObject & {
+        Description: string?,
+        Icon: string?,
+    
+        SetName: (ButtonObject, string) -> (),
+        SetDescription: (ButtonObject, string?) -> (),
+        SetIcon: (ButtonObject, string?) -> (),
+        SetCallback: (ButtonObject, (() -> ())?) -> (),
+        Fire: (ButtonObject) -> boolean,
+    }
+    
+    function Button.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): ButtonObject
+    
+        -- Validate configuration before creating instances.
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Button requires a valid name"
+        )
+    
+        assert(
+            Config.Description == nil
+                or type(Config.Description) == "string",
+            "[AstralFlow] Description must be a string"
+        )
+    
+        assert(
+            Config.Icon == nil
+                or type(Config.Icon) == "string",
+            "[AstralFlow] Icon must be a string"
+        )
+    
+        assert(
+            Config.Callback == nil
+                or type(Config.Callback) == "function",
+            "[AstralFlow] Callback must be a function"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        -- Root button
+    
+        local Root = UI.Create("TextButton", {
+            Name = Config.Name .. "Button",
+    
+            Size = UDim2.new(1, 0, 0, 42),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Text = "",
+            AutoButtonColor = false,
+    
+            ClipsDescendants = true,
+            Selectable = true,
+        }, Parent) :: TextButton
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        -- Left icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 12, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        -- Text container
+    
+        local TextContainer = UI.Create("Frame", {
+            Name = "TextContainer",
+    
+            Position = UDim2.fromOffset(12, 0),
+            Size = UDim2.new(1, -44, 1, 0),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = false,
+        }, Root) :: Frame
+    
+        -- Title
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Size = UDim2.fromScale(1, 1),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Active = false,
+        }, TextContainer) :: TextLabel
+    
+        -- Description
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+    
+            Position = UDim2.fromOffset(0, 29),
+            Size = UDim2.new(1, 0, 0, 16),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Description or "",
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Visible = false,
+            Active = false,
+        }, TextContainer) :: TextLabel
+    
+        -- Right arrow
+    
+        local ArrowData = Icons.Get("chevron-right")
+    
+        local Arrow = UI.Create("ImageLabel", {
+            Name = "Arrow",
+    
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.fromOffset(16, 16),
+    
+            BackgroundTransparency = 1,
+    
+            Image = if ArrowData
+                then ArrowData.Image
+                else "",
+    
+            ImageRectSize = if ArrowData
+                then ArrowData.ImageRectSize
+                else Vector2.zero,
+    
+            ImageRectOffset = if ArrowData
+                then ArrowData.ImageRectOffset
+                else Vector2.zero,
+    
+            ImageColor3 = Palette.Muted,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = ArrowData ~= nil,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        -- Shared component foundation
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Button",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Description = Config.Description
+        Object.Icon = Config.Icon
+    
+        local Callback = Config.Callback
+    
+        local Hovered = false
+        local Pressed = false
+    
+        local PressInput: InputObject? = nil
+    
+        -- Layout management
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local HasDescription =
+                Object.Description ~= nil
+                and Object.Description ~= ""
+    
+            local HasIcon = Icon.Visible
+    
+            local TextOffset = if HasIcon
+                then 38
+                else 12
+    
+            Root.Size = UDim2.new(
+                1, 0, 0,
+                if HasDescription then 58 else 42
+            )
+    
+            TextContainer.Position =
+                UDim2.fromOffset(TextOffset, 0)
+    
+            TextContainer.Size = UDim2.new(
+                1, -TextOffset - 32,
+                1, 0
+            )
+    
+            Title.Position = if HasDescription
+                then UDim2.fromOffset(0, 10)
+                else UDim2.fromOffset(0, 0)
+    
+            Title.Size = if HasDescription
+                then UDim2.new(1, 0, 0, 18)
+                else UDim2.fromScale(1, 1)
+    
+            Description.Visible = HasDescription
+        end
+    
+        -- Visual state management
+    
+        local function UpdateVisual(Animated: boolean)
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            local BackgroundColor = if not Enabled
+                then Colors.Input
+                elseif Pressed
+                    then Colors.Hover:Lerp(Colors.Accent, 0.16)
+                elseif Hovered
+                    then Colors.Hover
+                else Colors.Input
+    
+            local BorderColor = if Enabled
+                and (Hovered or Pressed)
+                then Colors.Accent:Lerp(Colors.Border, 0.45)
+                else Colors.Border
+    
+            local function Apply(
+                Target: Instance,
+                Properties: Animation.Properties
+            )
+                if Animated then
+                    Animation.Play(
+                        Target,
+                        Properties,
+                        "Fast"
+                    )
+                else
+                    Animation.Cancel(Target)
+    
+                    for Property, Value in pairs(Properties) do
+                        (Target :: any)[Property] = Value
+                    end
+                end
+            end
+    
+            Apply(Root, {
+                BackgroundColor3 = BackgroundColor,
+            })
+    
+            Apply(Stroke, {
+                Color = BorderColor,
+            })
+    
+            Apply(Title, {
+                TextColor3 = if Enabled
+                    then Colors.Text
+                    else Colors.Muted,
+            })
+    
+            Apply(Description, {
+                TextColor3 = Colors.Muted,
+                TextTransparency = if Enabled
+                    then 0
+                    else 0.35,
+            })
+    
+            Apply(Icon, {
+                ImageColor3 = if Enabled
+                    then Colors.Accent
+                    else Colors.Muted,
+            })
+    
+            Apply(Arrow, {
+                ImageColor3 = if Enabled and Hovered
+                    then Colors.Accent
+                    else Colors.Muted,
+    
+                ImageTransparency = if Enabled
+                    then 0
+                    else 0.35,
+            })
+        end
+    
+        -- Button-specific public methods
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string" and #Name > 0,
+                "[AstralFlow] Invalid button name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Button"
+            Title.Text = Name
+        end
+    
+        function Object:SetDescription(Value: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                Value == nil or type(Value) == "string",
+                "[AstralFlow] Description must be a string"
+            )
+    
+            self.Description = Value
+    
+            Description.Text = Value or ""
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetIcon(Value: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                Value == nil or type(Value) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = Value
+    
+            local Data = Icons.Get(Value)
+    
+            Icon.Image = if Data
+                then Data.Image
+                else ""
+    
+            Icon.ImageRectSize = if Data
+                then Data.ImageRectSize
+                else Vector2.zero
+    
+            Icon.ImageRectOffset = if Data
+                then Data.ImageRectOffset
+                else Vector2.zero
+    
+            Icon.Visible = Data ~= nil
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetCallback(Value: (() -> ())?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                Value == nil or type(Value) == "function",
+                "[AstralFlow] Callback must be a function"
+            )
+    
+            Callback = Value
+        end
+    
+        function Object:Fire(): boolean
+            return self:_invoke(Callback)
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateVisual(false)
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function(Enabled: boolean)
+            Root.Interactable = Enabled
+            Root.Selectable = Enabled
+    
+            if not Enabled then
+                Hovered = false
+                Pressed = false
+                PressInput = nil
+            end
+    
+            UpdateVisual(true)
+        end)
+    
+        -- Hover events
+    
+        Object:_trackConnection(
+            Root.MouseEnter:Connect(function()
+                if not Object:IsEnabled() then return end
+    
+                Hovered = true
+    
+                UpdateVisual(true)
+            end)
+        )
+    
+        Object:_trackConnection(
+            Root.MouseLeave:Connect(function()
+                Hovered = false
+                Pressed = false
+    
+                UpdateVisual(true)
+            end)
+        )
+    
+        -- Mouse and touch press feedback
+    
+        Object:_trackConnection(
+            Root.InputBegan:Connect(function(Input)
+                if not Object:IsEnabled() then return end
+    
+                if Input.UserInputType
+                    == Enum.UserInputType.MouseButton1
+                    or Input.UserInputType
+                    == Enum.UserInputType.Touch
+                then
+                    PressInput = Input
+                    Pressed = true
+    
+                    UpdateVisual(true)
+                end
+            end)
+        )
+    
+        -- Release even when the pointer leaves the button.
+    
+        Object:_trackConnection(
+            UserInputService.InputEnded:Connect(function(Input)
+                if PressInput == nil then return end
+    
+                if Input == PressInput
+                    or (
+                        PressInput.UserInputType
+                            == Enum.UserInputType.MouseButton1
+                        and Input.UserInputType
+                            == Enum.UserInputType.MouseButton1
+                    )
+                then
+                    PressInput = nil
+                    Pressed = false
+    
+                    UpdateVisual(true)
+                end
+            end)
+        )
+    
+        -- Activated supports mouse, touch and gamepad.
+    
+        Object:_trackConnection(
+            Root.Activated:Connect(function()
+                if not Object:IsEnabled() then return end
+    
+                Pressed = false
+                PressInput = nil
+    
+                UpdateVisual(true)
+    
+                Object:Fire()
+            end)
+        )
+    
+        -- Release the user callback during destruction.
+    
+        local BaseDestroy = Object._dispose
+    
+        function Object:_dispose(DestroyRoot: boolean)
+            Callback = nil
+            PressInput = nil
+    
+            BaseDestroy(self, DestroyRoot)
+        end
+    
+        -- Initial layout and appearance
+    
+        Object:SetIcon(Config.Icon)
+        Object:SetDescription(Config.Description)
+    
+        UpdateVisual(false)
+    
+        return Object :: ButtonObject
+    end
+    
+    return Button
+end
+
+-- Module: Components/Divider
+__modules["Components/Divider"] = function()
+    
+    -- AstralFlow UI | Components/Divider.lua
+    
+    local TextService = game:GetService("TextService")
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Divider = {}
+    
+    export type Config = {
+        Name: string?,
+        Text: string?,
+        Color: Color3?,
+    
+        Visible: boolean?,
+        Enabled: boolean?,
+    }
+    
+    export type DividerObject = BaseComponent.ComponentObject & {
+        GetText: (DividerObject) -> string,
+        SetText: (DividerObject, string) -> (),
+    
+        GetColor: (DividerObject) -> Color3,
+        SetColor: (DividerObject, Color3?) -> (),
+        ResetColor: (DividerObject) -> (),
+    
+        SetName: (DividerObject, string) -> (),
+    }
+    
+    function Divider.new(
+        Config: Config?,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): DividerObject
+    
+        assert(
+            Config == nil
+                or type(Config) == "table",
+            "[AstralFlow] Divider requires a configuration table"
+        )
+    
+        local Settings: Config = Config or {}
+    
+        -- Configuration validation
+    
+        assert(
+            Settings.Name == nil
+                or (
+                    type(Settings.Name) == "string"
+                    and #Settings.Name > 0
+                ),
+            "[AstralFlow] Invalid Divider name"
+        )
+    
+        assert(
+            Settings.Text == nil
+                or type(Settings.Text) == "string",
+            "[AstralFlow] Text must be a string"
+        )
+    
+        assert(
+            Settings.Color == nil
+                or typeof(Settings.Color) == "Color3",
+            "[AstralFlow] Color must be a Color3"
+        )
+    
+        assert(
+            Settings.Visible == nil
+                or type(Settings.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        assert(
+            Settings.Enabled == nil
+                or type(Settings.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        -- Private state
+    
+        local Name = Settings.Name or "Divider"
+    
+        local Text =
+            if Settings.Text ~= nil
+            then Settings.Text
+            else Settings.Name or ""
+    
+        local ColorOverride = Settings.Color
+    
+        -- Root
+    
+        local Root = UI.Create("Frame", {
+            Name = Name .. "Divider",
+    
+            Size = UDim2.new(1, 0, 0, 12),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            ClipsDescendants = true,
+            Active = false,
+        }, Parent) :: Frame
+    
+        -- Plain line
+    
+        local Line = UI.Create("Frame", {
+            Name = "Line",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            Size = UDim2.new(1, 0, 0, 1),
+    
+            BackgroundColor3 = Palette.Border,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Root) :: Frame
+    
+        -- Left line
+    
+        local LeftLine = UI.Create("Frame", {
+            Name = "LeftLine",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+    
+            Size = UDim2.new(0.5, 0, 0, 1),
+    
+            BackgroundColor3 = Palette.Border,
+            BorderSizePixel = 0,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: Frame
+    
+        -- Right line
+    
+        local RightLine = UI.Create("Frame", {
+            Name = "RightLine",
+    
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.fromScale(1, 0.5),
+    
+            Size = UDim2.new(0.5, 0, 0, 1),
+    
+            BackgroundColor3 = Palette.Border,
+            BorderSizePixel = 0,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: Frame
+    
+        -- Centered text
+    
+        local TextLabel = UI.Create("TextLabel", {
+            Name = "TextLabel",
+    
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+    
+            Size = UDim2.fromOffset(0, 20),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Text,
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: TextLabel
+    
+        -- Base component
+    
+        local Object = BaseComponent.new({
+            Name = Name,
+            Visible = Settings.Visible,
+            Enabled = Settings.Enabled,
+        }, "Divider", Root, Palette) :: any
+    
+        -- Layout
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local HasText = Text ~= ""
+    
+            Root.Size = UDim2.new(
+                1, 0, 0,
+                if HasText then 24 else 12
+            )
+    
+            Line.Visible = not HasText
+    
+            LeftLine.Visible = HasText
+            RightLine.Visible = HasText
+            TextLabel.Visible = HasText
+    
+            if not HasText then return end
+    
+            local AvailableWidth =
+                Root.AbsoluteSize.X
+    
+            local TextBounds = TextService:GetTextSize(
+                Text,
+                TextLabel.TextSize,
+                TextLabel.Font,
+                Vector2.new(100000, 20)
+            )
+    
+            -- Keep enough room for the side lines.
+    
+            local TextWidth = math.min(
+                math.ceil(TextBounds.X),
+                math.max(0, AvailableWidth - 48)
+            )
+    
+            TextLabel.Size = UDim2.fromOffset(
+                TextWidth,
+                20
+            )
+    
+            local LineWidth = math.max(
+                0,
+                (AvailableWidth - TextWidth) / 2 - 8
+            )
+    
+            LeftLine.Size = UDim2.fromOffset(
+                LineWidth,
+                1
+            )
+    
+            RightLine.Size = UDim2.fromOffset(
+                LineWidth,
+                1
+            )
+        end
+    
+        -- Appearance
+    
+        local function UpdateColors()
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            local LineColor =
+                if Enabled
+                then ColorOverride or Colors.Border
+                else Colors.Border
+    
+            local TextColor =
+                if Enabled
+                then ColorOverride or Colors.Muted
+                else Colors.Muted
+    
+            Line.BackgroundColor3 = LineColor
+            LeftLine.BackgroundColor3 = LineColor
+            RightLine.BackgroundColor3 = LineColor
+    
+            TextLabel.TextColor3 = TextColor
+    
+            local Transparency =
+                if Enabled then 0 else 0.45
+    
+            Line.BackgroundTransparency = Transparency
+            LeftLine.BackgroundTransparency = Transparency
+            RightLine.BackgroundTransparency = Transparency
+    
+            TextLabel.TextTransparency = Transparency
+        end
+    
+        -- Text management
+    
+        function Object:GetText(): string
+            return Text
+        end
+    
+        function Object:SetText(NewText: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewText) == "string",
+                "[AstralFlow] Text must be a string"
+            )
+    
+            Text = NewText
+    
+            TextLabel.Text = NewText
+    
+            UpdateLayout()
+        end
+    
+        -- Color management
+    
+        function Object:GetColor(): Color3
+            return ColorOverride
+                or self:GetPalette().Border
+        end
+    
+        function Object:SetColor(Color: Color3?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                Color == nil
+                    or typeof(Color) == "Color3",
+                "[AstralFlow] Color must be a Color3"
+            )
+    
+            ColorOverride = Color
+    
+            UpdateColors()
+        end
+    
+        function Object:ResetColor()
+            self:SetColor(nil)
+        end
+    
+        -- Registry name management
+    
+        function Object:SetName(NewName: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewName) == "string"
+                    and #NewName > 0,
+                "[AstralFlow] Invalid Divider name"
+            )
+    
+            self.Name = NewName
+    
+            Root.Name = NewName .. "Divider"
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Responsive layout
+    
+        Object:_trackConnection(
+            Root:GetPropertyChangedSignal(
+                "AbsoluteSize"
+            ):Connect(function()
+                UpdateLayout()
+            end)
+        )
+    
+        -- Initial appearance
+    
+        UpdateLayout()
+        UpdateColors()
+    
+        return Object :: DividerObject
+    end
+    
+    return Divider
+end
+
+-- Module: Components/Dropdown
+__modules["Components/Dropdown"] = function()
+    
+    -- AstralFlow UI | Components/Dropdown.lua
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Dropdown = {}
+    
+    local OPTION_HEIGHT = 30
+    local OPTION_GAP = 4
+    local SEARCH_HEIGHT = 36
+    
+    export type Value = string | {string} | nil
+    
+    export type Config = BaseComponent.Config & {
+        Description: string?,
+        Icon: string?,
+    
+        Options: {string}?,
+        Default: Value,
+    
+        Multi: boolean?,
+        Searchable: boolean?,
+    
+        Placeholder: string?,
+        MaxVisibleOptions: number?,
+        CloseOnSelect: boolean?,
+    
+        Callback: ((Value) -> ())?,
+    }
+    
+    export type DropdownObject = BaseComponent.ComponentObject & {
+        Description: string?,
+        Icon: string?,
+    
+        GetValue: (DropdownObject) -> Value,
+        SetValue: (DropdownObject, Value, boolean?) -> boolean,
+    
+        Clear: (DropdownObject, boolean?) -> boolean,
+        SelectAll: (DropdownObject, boolean?) -> boolean,
+    
+        GetOptions: (DropdownObject) -> {string},
+        SetOptions: (DropdownObject, {string}, boolean?) -> boolean,
+    
+        AddOption: (DropdownObject, string) -> boolean,
+        RemoveOption: (DropdownObject, string, boolean?) -> boolean,
+        HasOption: (DropdownObject, string) -> boolean,
+    
+        Open: (DropdownObject) -> boolean,
+        Close: (DropdownObject) -> boolean,
+        Toggle: (DropdownObject) -> boolean,
+        IsOpen: (DropdownObject) -> boolean,
+    
+        SetSearch: (DropdownObject, string) -> (),
+        SetPlaceholder: (DropdownObject, string) -> (),
+    
+        SetName: (DropdownObject, string) -> (),
+        SetDescription: (DropdownObject, string?) -> (),
+        SetIcon: (DropdownObject, string?) -> (),
+        SetCallback: (DropdownObject, ((Value) -> ())?) -> (),
+    }
+    
+    type OptionRow = {
+        Button: TextButton,
+        Label: TextLabel,
+        Check: TextLabel,
+    
+        Option: string,
+        Hovered: boolean,
+    }
+    
+    -- Validation utilities
+    
+    local function ValidateSilent(Silent: boolean?)
+        assert(
+            Silent == nil or type(Silent) == "boolean",
+            "[AstralFlow] Silent must be a boolean"
+        )
+    end
+    
+    local function NormalizeOptions(
+        Options: {string}
+    ): {string}
+    
+        assert(
+            type(Options) == "table",
+            "[AstralFlow] Options must be an array"
+        )
+    
+        local Result: {string} = {}
+        local Seen: {[string]: boolean} = {}
+    
+        local Count = 0
+    
+        for Key, Option in pairs(Options) do
+            assert(
+                type(Key) == "number"
+                    and Key >= 1
+                    and Key % 1 == 0
+                    and Key <= #Options,
+                "[AstralFlow] Options must be a dense array"
+            )
+    
+            assert(
+                type(Option) == "string"
+                    and #Option > 0,
+                "[AstralFlow] Options must be non-empty strings"
+            )
+    
+            Count += 1
+        end
+    
+        assert(
+            Count == #Options,
+            "[AstralFlow] Options must be a dense array"
+        )
+    
+        for _, Option in ipairs(Options) do
+            if not Seen[Option] then
+                Seen[Option] = true
+    
+                table.insert(Result, Option)
+            end
+        end
+    
+        return Result
+    end
+    
+    local function NormalizeSelection(
+        NewValue: Value,
+        Options: {string},
+        Multi: boolean
+    ): {string}?
+    
+        if NewValue == nil then
+            return {}
+        end
+    
+        if not Multi then
+            assert(
+                type(NewValue) == "string",
+                "[AstralFlow] Single Dropdown requires a string or nil"
+            )
+    
+            if not table.find(Options, NewValue) then
+                return nil
+            end
+    
+            return {NewValue}
+        end
+    
+        assert(
+            type(NewValue) == "table",
+            "[AstralFlow] Multi Dropdown requires an array or nil"
+        )
+    
+        local Requested = NormalizeOptions(NewValue)
+    
+        for _, Option in Requested do
+            if not table.find(Options, Option) then
+                return nil
+            end
+        end
+    
+        -- Store selections in option order.
+    
+        local Result: {string} = {}
+    
+        for _, Option in Options do
+            if table.find(Requested, Option) then
+                table.insert(Result, Option)
+            end
+        end
+    
+        return Result
+    end
+    
+    local function ArraysEqual(
+        A: {string},
+        B: {string}
+    ): boolean
+    
+        if #A ~= #B then
+            return false
+        end
+    
+        for Index, Item in A do
+            if B[Index] ~= Item then
+                return false
+            end
+        end
+    
+        return true
+    end
+    
+    local function ApplyIcon(
+        Image: ImageLabel,
+        Name: string?
+    )
+        local Data = Icons.Get(Name)
+    
+        Image.Image =
+            if Data then Data.Image else ""
+    
+        Image.ImageRectSize =
+            if Data then Data.ImageRectSize else Vector2.zero
+    
+        Image.ImageRectOffset =
+            if Data then Data.ImageRectOffset else Vector2.zero
+    
+        Image.Visible = Data ~= nil
+    end
+    
+    function Dropdown.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): DropdownObject
+    
+        -- Configuration validation
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Dropdown requires a valid name"
+        )
+    
+        for _, Key in {
+            "Description",
+            "Icon",
+            "Placeholder",
+        } do
+            local Property = (Config :: any)[Key]
+    
+            assert(
+                Property == nil
+                    or type(Property) == "string",
+                "[AstralFlow] " .. Key .. " must be a string"
+            )
+        end
+    
+        for _, Key in {
+            "Multi",
+            "Searchable",
+            "CloseOnSelect",
+            "Enabled",
+            "Visible",
+        } do
+            local Property = (Config :: any)[Key]
+    
+            assert(
+                Property == nil
+                    or type(Property) == "boolean",
+                "[AstralFlow] " .. Key .. " must be a boolean"
+            )
+        end
+    
+        assert(
+            Config.Callback == nil
+                or type(Config.Callback) == "function",
+            "[AstralFlow] Callback must be a function"
+        )
+    
+        local MaxVisibleOptions =
+            Config.MaxVisibleOptions or 5
+    
+        assert(
+            type(MaxVisibleOptions) == "number"
+                and MaxVisibleOptions >= 1
+                and MaxVisibleOptions <= 20
+                and MaxVisibleOptions % 1 == 0,
+            "[AstralFlow] MaxVisibleOptions must be an integer from 1 to 20"
+        )
+    
+        -- Private state
+    
+        local Multi = Config.Multi == true
+        local Searchable = Config.Searchable == true
+    
+        local CloseOnSelect =
+            if Config.CloseOnSelect ~= nil
+            then Config.CloseOnSelect
+            else not Multi
+    
+        local Options = NormalizeOptions(
+            if Config.Options == nil
+            then {}
+            else Config.Options
+        )
+    
+        local InitialSelection = NormalizeSelection(
+            Config.Default,
+            Options,
+            Multi
+        )
+    
+        assert(
+            InitialSelection ~= nil,
+            "[AstralFlow] Default contains an unknown option"
+        )
+    
+        local Selected: {string} = InitialSelection
+    
+        local Callback = Config.Callback
+    
+        local Placeholder =
+            Config.Placeholder or "Select an option..."
+    
+        local Opened = false
+        local Hovered = false
+        local Query = ""
+    
+        local Rows: {OptionRow} = {}
+        local RowConnections: {RBXScriptConnection} = {}
+    
+        -- Root
+    
+        local Root = UI.Create("Frame", {
+            Name = Config.Name .. "Dropdown",
+    
+            Size = UDim2.new(1, 0, 0, 76),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        -- Header icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            Position = UDim2.fromOffset(12, 12),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        local TextContainer = UI.Create("Frame", {
+            Name = "TextContainer",
+    
+            Position = UDim2.fromOffset(12, 10),
+            Size = UDim2.new(1, -24, 0, 36),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, Root) :: Frame
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Size = UDim2.new(1, 0, 0, 18),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, TextContainer) :: TextLabel
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+    
+            Position = UDim2.fromOffset(0, 19),
+            Size = UDim2.new(1, 0, 0, 16),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Description or "",
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Visible = false,
+        }, TextContainer) :: TextLabel
+    
+        -- Selection field
+    
+        local Field = UI.Create("TextButton", {
+            Name = "Field",
+    
+            Position = UDim2.fromOffset(12, 34),
+            Size = UDim2.new(1, -24, 0, 32),
+    
+            BackgroundColor3 = Palette.Background,
+            BorderSizePixel = 0,
+    
+            Text = "",
+            AutoButtonColor = false,
+    
+            Selectable = true,
+        }, Root) :: TextButton
+    
+        UI.Corner(Field, 5)
+    
+        local FieldStroke = UI.Stroke(
+            Field,
+            Palette.Border,
+            1,
+            0
+        )
+    
+        local ValueLabel = UI.Create("TextLabel", {
+            Name = "ValueLabel",
+    
+            Position = UDim2.fromOffset(10, 0),
+            Size = UDim2.new(1, -40, 1, 0),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Placeholder,
+            TextColor3 = Palette.Muted,
+            TextSize = 12,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, Field) :: TextLabel
+    
+        local Arrow = UI.Create("ImageLabel", {
+            Name = "Arrow",
+    
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            Size = UDim2.fromOffset(16, 16),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Muted,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Active = false,
+        }, Field) :: ImageLabel
+    
+        ApplyIcon(Arrow, "chevron-down")
+    
+        -- Expandable panel
+    
+        local Panel = UI.Create("Frame", {
+            Name = "Panel",
+    
+            Position = UDim2.fromOffset(12, 72),
+            Size = UDim2.new(1, -24, 0, 0),
+    
+            BackgroundColor3 = Palette.Background,
+            BorderSizePixel = 0,
+    
+            ClipsDescendants = true,
+            Visible = false,
+        }, Root) :: Frame
+    
+        UI.Corner(Panel, 5)
+    
+        local PanelStroke = UI.Stroke(
+            Panel,
+            Palette.Border,
+            1,
+            0
+        )
+    
+        -- Search field
+    
+        local SearchBox = UI.Create("TextBox", {
+            Name = "SearchBox",
+    
+            Position = UDim2.fromOffset(6, 6),
+            Size = UDim2.new(1, -12, 0, 28),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Text = "",
+            PlaceholderText = "Search options...",
+    
+            TextColor3 = Palette.Text,
+            PlaceholderColor3 = Palette.Muted,
+    
+            TextSize = 12,
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+    
+            ClearTextOnFocus = false,
+            MultiLine = false,
+    
+            Visible = Searchable,
+        }, Panel) :: TextBox
+    
+        UI.Corner(SearchBox, 4)
+        UI.Padding(SearchBox, 8, 8, 0, 0)
+    
+        -- Scrollable options list
+    
+        local List = UI.Create("ScrollingFrame", {
+            Name = "OptionsList",
+    
+            Position = UDim2.fromOffset(
+                6,
+                if Searchable then 42 else 6
+            ),
+    
+            Size = UDim2.new(1, -12, 0, 0),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            CanvasSize = UDim2.fromOffset(0, 0),
+    
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = Palette.Accent,
+    
+            VerticalScrollBarInset =
+                Enum.ScrollBarInset.ScrollBar,
+    
+            ClipsDescendants = true,
+        }, Panel) :: ScrollingFrame
+    
+        UI.List(List, {
+            Padding = UDim.new(0, OPTION_GAP),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        })
+    
+        local EmptyLabel = UI.Create("TextLabel", {
+            Name = "EmptyLabel",
+    
+            Size = UDim2.new(1, 0, 0, OPTION_HEIGHT),
+    
+            BackgroundTransparency = 1,
+    
+            Text = "No options available",
+            TextColor3 = Palette.Muted,
+            TextSize = 12,
+    
+            Font = Enum.Font.Gotham,
+    
+            Visible = false,
+        }, List) :: TextLabel
+    
+        -- Multi-selection controls
+    
+        local Footer = UI.Create("Frame", {
+            Name = "Footer",
+    
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 6, 1, -6),
+            Size = UDim2.new(1, -12, 0, 26),
+    
+            BackgroundTransparency = 1,
+    
+            Visible = Multi,
+        }, Panel) :: Frame
+    
+        local SelectAllButton = UI.Create("TextButton", {
+            Name = "SelectAll",
+    
+            Size = UDim2.new(0.5, -2, 1, 0),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Text = "Select all",
+            TextColor3 = Palette.Accent,
+            TextSize = 11,
+    
+            Font = Enum.Font.GothamMedium,
+            AutoButtonColor = false,
+        }, Footer) :: TextButton
+    
+        UI.Corner(SelectAllButton, 4)
+    
+        local ClearButton = UI.Create("TextButton", {
+            Name = "Clear",
+    
+            Position = UDim2.new(0.5, 2, 0, 0),
+            Size = UDim2.new(0.5, -2, 1, 0),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Text = "Clear",
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.GothamMedium,
+            AutoButtonColor = false,
+        }, Footer) :: TextButton
+    
+        UI.Corner(ClearButton, 4)
+    
+        -- Base component
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Dropdown",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Description = Config.Description
+        Object.Icon = Config.Icon
+    
+        -- Selection helpers
+    
+        local function IsSelected(Option: string): boolean
+            return table.find(Selected, Option) ~= nil
+        end
+    
+        local function GetPublicValue(): Value
+            if Multi then
+                return table.clone(Selected)
+            end
+    
+            return Selected[1]
+        end
+    
+        local function UpdateSelectionText()
+            if Object:IsDestroyed() then return end
+    
+            if #Selected == 0 then
+                ValueLabel.Text = Placeholder
+    
+            elseif #Selected == 1 then
+                ValueLabel.Text = Selected[1]
+    
+            else
+                ValueLabel.Text =
+                    tostring(#Selected) .. " selected"
+            end
+        end
+    
+        -- Appearance
+    
+        local function UpdateRow(
+            Row: OptionRow
+        )
+            local Colors = Object:GetPalette()
+    
+            local Chosen = IsSelected(Row.Option)
+            local Enabled = Object:IsEnabled()
+    
+            Row.Button.BackgroundColor3 =
+                if Chosen then
+                    Colors.Input:Lerp(Colors.Accent, 0.16)
+                elseif Row.Hovered and Enabled then
+                    Colors.Hover
+                else
+                    Colors.Background
+    
+            Row.Label.TextColor3 =
+                if not Enabled then Colors.Muted
+                elseif Chosen then Colors.Accent
+                else Colors.Text
+    
+            Row.Check.TextColor3 = Colors.Accent
+            Row.Check.Visible = Chosen
+    
+            Row.Button.Interactable = Enabled
+            Row.Button.Selectable = Enabled
+        end
+    
+        local function UpdateColors()
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            Root.BackgroundColor3 =
+                if Enabled and (Hovered or Opened)
+                then Colors.Hover
+                else Colors.Input
+    
+            Stroke.Color = Colors.Border
+    
+            Title.TextColor3 =
+                if Enabled then Colors.Text else Colors.Muted
+    
+            Description.TextColor3 = Colors.Muted
+    
+            Description.TextTransparency =
+                if Enabled then 0 else 0.35
+    
+            Icon.ImageColor3 =
+                if Enabled then Colors.Accent else Colors.Muted
+    
+            Field.BackgroundColor3 = Colors.Background
+    
+            FieldStroke.Color =
+                if Enabled and Opened
+                then Colors.Accent
+                else Colors.Border
+    
+            ValueLabel.TextColor3 =
+                if Enabled and #Selected > 0
+                then Colors.Text
+                else Colors.Muted
+    
+            Arrow.ImageColor3 =
+                if Enabled and Opened
+                then Colors.Accent
+                else Colors.Muted
+    
+            Panel.BackgroundColor3 = Colors.Background
+            PanelStroke.Color = Colors.Border
+    
+            SearchBox.BackgroundColor3 = Colors.Input
+            SearchBox.TextColor3 = Colors.Text
+            SearchBox.PlaceholderColor3 = Colors.Muted
+    
+            List.ScrollBarImageColor3 = Colors.Accent
+    
+            EmptyLabel.TextColor3 = Colors.Muted
+    
+            SelectAllButton.BackgroundColor3 = Colors.Input
+            SelectAllButton.TextColor3 = Colors.Accent
+    
+            ClearButton.BackgroundColor3 = Colors.Input
+            ClearButton.TextColor3 = Colors.Muted
+    
+            for _, Row in Rows do
+                UpdateRow(Row)
+            end
+        end
+    
+        -- Layout management
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local HasDescription =
+                Object.Description ~= nil
+                and Object.Description ~= ""
+    
+            local BaseHeight =
+                if HasDescription then 92 else 76
+    
+            local TextOffset =
+                if Icon.Visible then 38 else 12
+    
+            TextContainer.Position =
+                UDim2.fromOffset(TextOffset, 10)
+    
+            TextContainer.Size =
+                UDim2.new(1, -TextOffset - 12, 0, 36)
+    
+            Description.Visible = HasDescription
+    
+            Field.Position = UDim2.fromOffset(
+                12,
+                BaseHeight - 42
+            )
+    
+            Panel.Position = UDim2.fromOffset(
+                12,
+                BaseHeight - 4
+            )
+    
+            local VisibleCount = 0
+    
+            for _, Row in Rows do
+                if Row.Button.Visible then
+                    VisibleCount += 1
+                end
+            end
+    
+            EmptyLabel.Visible = VisibleCount == 0
+    
+            EmptyLabel.Text =
+                if #Options == 0
+                then "No options available"
+                else "No matching options"
+    
+            local DisplayCount = math.clamp(
+                VisibleCount,
+                1,
+                MaxVisibleOptions
+            )
+    
+            local ListHeight =
+                DisplayCount * OPTION_HEIGHT
+                + (DisplayCount - 1) * OPTION_GAP
+    
+            List.Size = UDim2.new(
+                1, -12,
+                0, ListHeight
+            )
+    
+            List.ScrollingEnabled =
+                VisibleCount > MaxVisibleOptions
+    
+            local PanelHeight =
+                12 + ListHeight
+                + (if Searchable then SEARCH_HEIGHT else 0)
+                + (if Multi then 32 else 0)
+    
+            Panel.Size = UDim2.new(
+                1, -24,
+                0, PanelHeight
+            )
+    
+            Panel.Visible = Opened
+    
+            Root.Size = UDim2.new(
+                1, 0, 0,
+                BaseHeight
+                    + (if Opened then PanelHeight + 6 else 0)
+            )
+    
+            Arrow.Rotation = if Opened then 180 else 0
+        end
+    
+        -- Search management
+    
+        local function ApplySearch()
+            if Object:IsDestroyed() then return end
+    
+            local LowerQuery = string.lower(Query)
+    
+            for _, Row in Rows do
+                Row.Button.Visible =
+                    LowerQuery == ""
+                    or string.find(
+                        string.lower(Row.Option),
+                        LowerQuery,
+                        1,
+                        true
+                    ) ~= nil
+            end
+    
+            List.CanvasPosition = Vector2.zero
+    
+            UpdateLayout()
+        end
+    
+        -- Dynamic option lifecycle
+    
+        local function ClearRows()
+            for _, Connection in RowConnections do
+                Connection:Disconnect()
+            end
+    
+            table.clear(RowConnections)
+    
+            for _, Row in Rows do
+                Row.Button:Destroy()
+            end
+    
+            table.clear(Rows)
+        end
+    
+        local function TrackRowConnection(
+            Connection: RBXScriptConnection
+        )
+            table.insert(RowConnections, Connection)
+        end
+    
+        local function RebuildRows()
+            if Object:IsDestroyed() then return end
+    
+            ClearRows()
+    
+            local Colors = Object:GetPalette()
+    
+            for Index, Option in Options do
+                local Button = UI.Create("TextButton", {
+                    Name = "Option_" .. tostring(Index),
+    
+                    LayoutOrder = Index,
+                    Size = UDim2.new(
+                        1, 0,
+                        0, OPTION_HEIGHT
+                    ),
+    
+                    BackgroundColor3 = Colors.Background,
+                    BorderSizePixel = 0,
+    
+                    Text = "",
+                    AutoButtonColor = false,
+    
+                    Selectable = true,
+                }, List) :: TextButton
+    
+                UI.Corner(Button, 4)
+    
+                local Label = UI.Create("TextLabel", {
+                    Name = "Label",
+    
+                    Position = UDim2.fromOffset(8, 0),
+                    Size = UDim2.new(1, -34, 1, 0),
+    
+                    BackgroundTransparency = 1,
+    
+                    Text = Option,
+                    TextColor3 = Colors.Text,
+                    TextSize = 12,
+    
+                    Font = Enum.Font.Gotham,
+    
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                }, Button) :: TextLabel
+    
+                local Check = UI.Create("TextLabel", {
+                    Name = "Check",
+    
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -8, 0.5, 0),
+                    Size = UDim2.fromOffset(18, 18),
+    
+                    BackgroundTransparency = 1,
+    
+                    Text = "✓",
+                    TextColor3 = Colors.Accent,
+                    TextSize = 15,
+    
+                    Font = Enum.Font.GothamBold,
+    
+                    Visible = false,
+                }, Button) :: TextLabel
+    
+                local Row: OptionRow = {
+                    Button = Button,
+                    Label = Label,
+                    Check = Check,
+    
+                    Option = Option,
+                    Hovered = false,
+                }
+    
+                table.insert(Rows, Row)
+    
+                TrackRowConnection(
+                    Button.MouseEnter:Connect(function()
+                        if not Object:IsEnabled() then
+                            return
+                        end
+    
+                        Row.Hovered = true
+    
+                        UpdateRow(Row)
+                    end)
+                )
+    
+                TrackRowConnection(
+                    Button.MouseLeave:Connect(function()
+                        if Object:IsDestroyed() then
+                            return
+                        end
+    
+                        Row.Hovered = false
+    
+                        UpdateRow(Row)
+                    end)
+                )
+    
+                TrackRowConnection(
+                    Button.Activated:Connect(function()
+                        if not Object:IsEnabled()
+                            or not Opened
+                            or not Row.Button.Visible
+                        then
+                            return
+                        end
+    
+                        if Multi then
+                            local NewSelection =
+                                table.clone(Selected)
+    
+                            local Existing =
+                                table.find(NewSelection, Option)
+    
+                            if Existing then
+                                table.remove(
+                                    NewSelection,
+                                    Existing
+                                )
+                            else
+                                table.insert(
+                                    NewSelection,
+                                    Option
+                                )
+                            end
+    
+                            Object:SetValue(NewSelection)
+                        else
+                            Object:SetValue(Option)
+                        end
+    
+                        if CloseOnSelect
+                            and not Object:IsDestroyed()
+                        then
+                            Object:Close()
+                        end
+                    end)
+                )
+    
+                UpdateRow(Row)
+            end
+    
+            ApplySearch()
+        end
+    
+        -- Value management
+    
+        function Object:GetValue(): Value
+            return GetPublicValue()
+        end
+    
+        function Object:SetValue(
+            NewValue: Value,
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            ValidateSilent(Silent)
+    
+            local NewSelection = NormalizeSelection(
+                NewValue,
+                Options,
+                Multi
+            )
+    
+            if not NewSelection then
+                return false
+            end
+    
+            if ArraysEqual(
+                Selected,
+                NewSelection
+            ) then
+                return false
+            end
+    
+            Selected = NewSelection
+    
+            UpdateSelectionText()
+            UpdateColors()
+    
+            if not Silent then
+                self:_invokeCallback(
+                    Callback,
+                    GetPublicValue()
+                )
+            end
+    
+            return true
+        end
+    
+        function Object:Clear(
+            Silent: boolean?
+        ): boolean
+    
+            return self:SetValue(nil, Silent)
+        end
+    
+        function Object:SelectAll(
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed()
+                or not Multi
+            then
+                return false
+            end
+    
+            return self:SetValue(
+                table.clone(Options),
+                Silent
+            )
+        end
+    
+        -- Option management
+    
+        function Object:GetOptions(): {string}
+            return table.clone(Options)
+        end
+    
+        function Object:HasOption(
+            Option: string
+        ): boolean
+    
+            return table.find(Options, Option) ~= nil
+        end
+    
+        function Object:SetOptions(
+            NewOptions: {string},
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            ValidateSilent(Silent)
+    
+            local Normalized =
+                NormalizeOptions(NewOptions)
+    
+            if ArraysEqual(Options, Normalized) then
+                return false
+            end
+    
+            local PreviousSelection =
+                table.clone(Selected)
+    
+            Options = Normalized
+    
+            local NewSelection: {string} = {}
+    
+            -- Preserve selections that still exist.
+    
+            for _, Option in Options do
+                if table.find(
+                    PreviousSelection,
+                    Option
+                ) then
+                    table.insert(
+                        NewSelection,
+                        Option
+                    )
+                end
+            end
+    
+            Selected = NewSelection
+    
+            RebuildRows()
+    
+            UpdateSelectionText()
+            UpdateColors()
+    
+            if not Silent
+                and not ArraysEqual(
+                    PreviousSelection,
+                    Selected
+                )
+            then
+                self:_invokeCallback(
+                    Callback,
+                    GetPublicValue()
+                )
+            end
+    
+            return true
+        end
+    
+        function Object:AddOption(
+            Option: string
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            assert(
+                type(Option) == "string"
+                    and #Option > 0,
+                "[AstralFlow] Option must be a non-empty string"
+            )
+    
+            if self:HasOption(Option) then
+                return false
+            end
+    
+            local NewOptions = table.clone(Options)
+    
+            table.insert(NewOptions, Option)
+    
+            return self:SetOptions(NewOptions)
+        end
+    
+        function Object:RemoveOption(
+            Option: string,
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            ValidateSilent(Silent)
+    
+            local Index = table.find(
+                Options,
+                Option
+            )
+    
+            if not Index then
+                return false
+            end
+    
+            local NewOptions = table.clone(Options)
+    
+            table.remove(NewOptions, Index)
+    
+            return self:SetOptions(
+                NewOptions,
+                Silent
+            )
+        end
+    
+        -- Expanded state management
+    
+        local function IsEffectivelyVisible(): boolean
+            local Current: Instance? = Root
+    
+            while Current do
+                if Current:IsA("GuiObject")
+                    and not Current.Visible
+                then
+                    return false
+                end
+    
+                if Current:IsA("ScreenGui")
+                    and not Current.Enabled
+                then
+                    return false
+                end
+    
+                Current = Current.Parent
+            end
+    
+            return Root:IsDescendantOf(game)
+        end
+    
+        function Object:Open(): boolean
+            if not self:IsEnabled()
+                or not IsEffectivelyVisible()
+                or Opened
+            then
+                return false
+            end
+    
+            Opened = true
+    
+            UpdateLayout()
+            UpdateColors()
+    
+            return true
+        end
+    
+        function Object:Close(): boolean
+            if self:IsDestroyed()
+                or not Opened
+            then
+                return false
+            end
+    
+            Opened = false
+    
+            if SearchBox:IsFocused() then
+                SearchBox:ReleaseFocus()
+            end
+    
+            Query = ""
+    
+            SearchBox.Text = ""
+    
+            ApplySearch()
+            UpdateColors()
+    
+            return true
+        end
+    
+        function Object:Toggle(): boolean
+            if Opened then
+                return self:Close()
+            end
+    
+            return self:Open()
+        end
+    
+        function Object:IsOpen(): boolean
+            return not self:IsDestroyed()
+                and Opened
+        end
+    
+        function Object:SetSearch(
+            NewQuery: string
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewQuery) == "string",
+                "[AstralFlow] Search query must be a string"
+            )
+    
+            if not Searchable then
+                return
+            end
+    
+            Query = NewQuery
+    
+            if SearchBox.Text ~= NewQuery then
+                SearchBox.Text = NewQuery
+            end
+    
+            ApplySearch()
+        end
+    
+        -- Dynamic configuration
+    
+        function Object:SetPlaceholder(
+            NewPlaceholder: string
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewPlaceholder) == "string",
+                "[AstralFlow] Placeholder must be a string"
+            )
+    
+            Placeholder = NewPlaceholder
+    
+            UpdateSelectionText()
+        end
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string"
+                    and #Name > 0,
+                "[AstralFlow] Invalid Dropdown name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Dropdown"
+            Title.Text = Name
+        end
+    
+        function Object:SetDescription(
+            NewDescription: string?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewDescription == nil
+                    or type(NewDescription) == "string",
+                "[AstralFlow] Description must be a string"
+            )
+    
+            self.Description = NewDescription
+    
+            Description.Text =
+                NewDescription or ""
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetIcon(
+            NewIcon: string?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewIcon == nil
+                    or type(NewIcon) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = NewIcon
+    
+            ApplyIcon(Icon, NewIcon)
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetCallback(
+            NewCallback: ((Value) -> ())?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewCallback == nil
+                    or type(NewCallback) == "function",
+                "[AstralFlow] Callback must be a function"
+            )
+    
+            Callback = NewCallback
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function(
+            Enabled: boolean
+        )
+            Field.Interactable = Enabled
+            Field.Selectable = Enabled
+    
+            SearchBox.Interactable = Enabled
+            SearchBox.TextEditable = Enabled
+    
+            SelectAllButton.Interactable = Enabled
+            ClearButton.Interactable = Enabled
+    
+            if not Enabled then
+                Hovered = false
+    
+                Object:Close()
+            end
+    
+            UpdateColors()
+        end)
+    
+        -- Visibility integration
+    
+        local BaseSetVisible = Object.SetVisible
+    
+        function Object:SetVisible(
+            Visible: boolean
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Visible) == "boolean",
+                "[AstralFlow] Visible must be a boolean"
+            )
+    
+            if not Visible then
+                self:Close()
+            end
+    
+            BaseSetVisible(self, Visible)
+        end
+    
+        -- User interaction
+    
+        Object:_trackConnection(
+            Root.MouseEnter:Connect(function()
+                if not Object:IsEnabled() then
+                    return
+                end
+    
+                Hovered = true
+    
+                UpdateColors()
+            end)
+        )
+    
+        Object:_trackConnection(
+            Root.MouseLeave:Connect(function()
+                Hovered = false
+    
+                UpdateColors()
+            end)
+        )
+    
+        Object:_trackConnection(
+            Field.Activated:Connect(function()
+                if Object:IsEnabled() then
+                    Object:Toggle()
+                end
+            end)
+        )
+    
+        Object:_trackConnection(
+            SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+                if Object:IsDestroyed() then
+                    return
+                end
+    
+                if Query == SearchBox.Text then
+                    return
+                end
+    
+                Query = SearchBox.Text
+    
+                ApplySearch()
+            end)
+        )
+    
+        Object:_trackConnection(
+            SelectAllButton.Activated:Connect(function()
+                if Object:IsEnabled() and Opened then
+                    Object:SelectAll()
+                end
+            end)
+        )
+    
+        Object:_trackConnection(
+            ClearButton.Activated:Connect(function()
+                if Object:IsEnabled() and Opened then
+                    Object:Clear()
+                end
+            end)
+        )
+    
+        -- Lifecycle cleanup
+    
+        local BaseDestroy = Object._dispose
+    
+        function Object:_dispose(
+            DestroyRoot: boolean
+        )
+            if self:IsDestroyed() then return end
+    
+            Callback = nil
+            Opened = false
+    
+            if DestroyRoot
+                and SearchBox:IsFocused()
+            then
+                SearchBox:ReleaseFocus()
+            end
+    
+            ClearRows()
+    
+            BaseDestroy(self, DestroyRoot)
+        end
+    
+        -- Initial appearance
+    
+        Object:SetIcon(Config.Icon)
+        Object:SetDescription(Config.Description)
+    
+        RebuildRows()
+    
+        UpdateSelectionText()
+        UpdateColors()
+        UpdateLayout()
+    
+        return Object :: DropdownObject
+    end
+    
+    return Dropdown
+end
+
+-- Module: Components/Input
+__modules["Components/Input"] = function()
+    
+    -- AstralFlow UI | Components/Input.lua
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Input = {}
+    
+    export type CallbackMode =
+        "Submit" | "FocusLost" | "Changed"
+    
+    export type Config = BaseComponent.Config & {
+        Description: string?,
+        Icon: string?,
+    
+        Default: string?,
+        Placeholder: string?,
+    
+        MaxLength: number?,
+        Numeric: boolean?,
+        AllowEmpty: boolean?,
+        ClearOnSubmit: boolean?,
+    
+        CallbackMode: CallbackMode?,
+        Callback: ((string) -> ())?,
+    }
+    
+    export type InputObject = BaseComponent.ComponentObject & {
+        Description: string?,
+        Icon: string?,
+    
+        GetValue: (InputObject) -> string,
+        SetValue: (InputObject, string, boolean?) -> boolean,
+        Clear: (InputObject, boolean?) -> boolean,
+    
+        Submit: (InputObject) -> boolean,
+    
+        Focus: (InputObject) -> boolean,
+        ReleaseFocus: (InputObject) -> (),
+        IsFocused: (InputObject) -> boolean,
+    
+        SetPlaceholder: (InputObject, string) -> (),
+        SetMaxLength: (InputObject, number?) -> (),
+    
+        SetName: (InputObject, string) -> (),
+        SetDescription: (InputObject, string?) -> (),
+        SetIcon: (InputObject, string?) -> (),
+        SetCallback: (InputObject, ((string) -> ())?) -> (),
+    }
+    
+    -- Validation utilities
+    
+    local function ValidateMaxLength(MaxLength: number?)
+        assert(
+            MaxLength == nil
+                or (
+                    type(MaxLength) == "number"
+                    and MaxLength >= 1
+                    and MaxLength < math.huge
+                    and MaxLength % 1 == 0
+                ),
+            "[AstralFlow] MaxLength must be a positive integer"
+        )
+    end
+    
+    local function ValidateSilent(Silent: boolean?)
+        assert(
+            Silent == nil or type(Silent) == "boolean",
+            "[AstralFlow] Silent must be a boolean"
+        )
+    end
+    
+    local function NormalizeText(
+        Text: string,
+        MaxLength: number?
+    ): string
+    
+        -- Input is single-line.
+    
+        Text = string.gsub(Text, "[\r\n]", "")
+    
+        if MaxLength then
+            local Length = utf8.len(Text)
+    
+            if Length and Length > MaxLength then
+                local Boundary = utf8.offset(
+                    Text,
+                    MaxLength + 1
+                )
+    
+                if Boundary then
+                    Text = string.sub(
+                        Text,
+                        1,
+                        Boundary - 1
+                    )
+                end
+            end
+        end
+    
+        return Text
+    end
+    
+    local function IsValidValue(
+        Text: string,
+        Numeric: boolean,
+        AllowEmpty: boolean
+    ): boolean
+    
+        if utf8.len(Text) == nil then
+            return false
+        end
+    
+        if Text == "" then
+            return AllowEmpty
+        end
+    
+        if not Numeric then
+            return true
+        end
+    
+        local Number = tonumber(Text)
+    
+        return Number ~= nil
+            and Number == Number
+            and math.abs(Number) < math.huge
+    end
+    
+    function Input.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): InputObject
+    
+        -- Configuration validation
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Input requires a valid name"
+        )
+    
+        assert(
+            Config.Description == nil
+                or type(Config.Description) == "string",
+            "[AstralFlow] Description must be a string"
+        )
+    
+        assert(
+            Config.Icon == nil
+                or type(Config.Icon) == "string",
+            "[AstralFlow] Icon must be a string"
+        )
+    
+        assert(
+            Config.Default == nil
+                or type(Config.Default) == "string",
+            "[AstralFlow] Default must be a string"
+        )
+    
+        assert(
+            Config.Placeholder == nil
+                or type(Config.Placeholder) == "string",
+            "[AstralFlow] Placeholder must be a string"
+        )
+    
+        assert(
+            Config.Callback == nil
+                or type(Config.Callback) == "function",
+            "[AstralFlow] Callback must be a function"
+        )
+    
+        for _, Key in {
+            "Numeric",
+            "AllowEmpty",
+            "ClearOnSubmit",
+            "Enabled",
+            "Visible",
+        } do
+            local Property = (Config :: any)[Key]
+    
+            assert(
+                Property == nil
+                    or type(Property) == "boolean",
+                "[AstralFlow] " .. Key .. " must be a boolean"
+            )
+        end
+    
+        ValidateMaxLength(Config.MaxLength)
+    
+        local Mode: CallbackMode =
+            Config.CallbackMode or "Submit"
+    
+        assert(
+            Mode == "Submit"
+                or Mode == "FocusLost"
+                or Mode == "Changed",
+            "[AstralFlow] Invalid Input callback mode"
+        )
+    
+        local Numeric = Config.Numeric == true
+        local AllowEmpty = Config.AllowEmpty ~= false
+        local ClearOnSubmit = Config.ClearOnSubmit == true
+    
+        assert(
+            not (Mode == "Changed" and ClearOnSubmit),
+            "[AstralFlow] ClearOnSubmit cannot be used with Changed mode"
+        )
+    
+        -- Private state
+    
+        local MaxLength = Config.MaxLength
+        local Callback = Config.Callback
+    
+        local Value = NormalizeText(
+            Config.Default or "",
+            MaxLength
+        )
+    
+        assert(
+            utf8.len(Value) ~= nil,
+            "[AstralFlow] Default must contain valid UTF-8"
+        )
+    
+        assert(
+            Value == ""
+                or IsValidValue(Value, Numeric, AllowEmpty),
+            "[AstralFlow] Invalid Input default value"
+        )
+    
+        local Focused = false
+        local Hovered = false
+        local Invalid = false
+    
+        local WritingText = false
+        local Submitting = false
+    
+        -- Root
+    
+        local Root = UI.Create("Frame", {
+            Name = Config.Name .. "Input",
+    
+            Size = UDim2.new(1, 0, 0, 76),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        -- Icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            Position = UDim2.fromOffset(12, 12),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        -- Text container
+    
+        local TextContainer = UI.Create("Frame", {
+            Name = "TextContainer",
+    
+            Position = UDim2.fromOffset(12, 10),
+            Size = UDim2.new(1, -24, 0, 36),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, Root) :: Frame
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Size = UDim2.new(1, 0, 0, 18),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, TextContainer) :: TextLabel
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+    
+            Position = UDim2.fromOffset(0, 19),
+            Size = UDim2.new(1, 0, 0, 16),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Description or "",
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Visible = false,
+        }, TextContainer) :: TextLabel
+    
+        -- Input field
+    
+        local Field = UI.Create("Frame", {
+            Name = "Field",
+    
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 12, 1, -10),
+            Size = UDim2.new(1, -24, 0, 32),
+    
+            BackgroundColor3 = Palette.Background,
+            BorderSizePixel = 0,
+        }, Root) :: Frame
+    
+        UI.Corner(Field, 5)
+    
+        local FieldStroke = UI.Stroke(
+            Field,
+            Palette.Border,
+            1,
+            0
+        )
+    
+        local TextBox = UI.Create("TextBox", {
+            Name = "TextBox",
+    
+            Position = UDim2.fromOffset(10, 0),
+            Size = UDim2.new(1, -20, 1, 0),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Text = Value,
+            TextColor3 = Palette.Text,
+    
+            PlaceholderText = Config.Placeholder or "",
+            PlaceholderColor3 = Palette.Muted,
+    
+            TextSize = 12,
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+    
+            ClearTextOnFocus = false,
+            MultiLine = false,
+            TextEditable = true,
+    
+            ClipsDescendants = true,
+        }, Field) :: TextBox
+    
+        -- Base component
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Input",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Description = Config.Description
+        Object.Icon = Config.Icon
+    
+        -- Layout management
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local HasDescription =
+                Object.Description ~= nil
+                and Object.Description ~= ""
+    
+            local TextOffset = if Icon.Visible
+                then 38
+                else 12
+    
+            Root.Size = UDim2.new(
+                1, 0, 0,
+                if HasDescription then 92 else 76
+            )
+    
+            TextContainer.Position =
+                UDim2.fromOffset(TextOffset, 10)
+    
+            TextContainer.Size = UDim2.new(
+                1, -TextOffset - 12,
+                0, 36
+            )
+    
+            Description.Visible = HasDescription
+        end
+    
+        -- Appearance management
+    
+        local function UpdateColors()
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            Root.BackgroundColor3 =
+                if Enabled and (Hovered or Focused)
+                then Colors.Hover
+                else Colors.Input
+    
+            Stroke.Color =
+                if Enabled and Focused
+                then Colors.Accent:Lerp(Colors.Border, 0.45)
+                else Colors.Border
+    
+            Title.TextColor3 =
+                if Enabled then Colors.Text else Colors.Muted
+    
+            Description.TextColor3 = Colors.Muted
+    
+            Description.TextTransparency =
+                if Enabled then 0 else 0.35
+    
+            Icon.ImageColor3 =
+                if Enabled then Colors.Accent else Colors.Muted
+    
+            Field.BackgroundColor3 =
+                if Enabled
+                then Colors.Background
+                else Colors.Input
+    
+            FieldStroke.Color =
+                if not Enabled then Colors.Border
+                elseif Invalid then Colors.Error
+                elseif Focused then Colors.Accent
+                else Colors.Border
+    
+            TextBox.TextColor3 =
+                if Enabled then Colors.Text else Colors.Muted
+    
+            TextBox.PlaceholderColor3 = Colors.Muted
+        end
+    
+        -- Safe text synchronization
+    
+        local function WriteText(Text: string)
+            if TextBox.Text == Text then return end
+    
+            WritingText = true
+            TextBox.Text = Text
+            WritingText = false
+        end
+    
+        local function IsEffectivelyVisible(): boolean
+            local Current: Instance? = Root
+    
+            while Current do
+                if Current:IsA("GuiObject")
+                    and not Current.Visible
+                then
+                    return false
+                end
+    
+                if Current:IsA("ScreenGui")
+                    and not Current.Enabled
+                then
+                    return false
+                end
+    
+                Current = Current.Parent
+            end
+    
+            return Root:IsDescendantOf(game)
+        end
+    
+        -- Value management
+    
+        function Object:GetValue(): string
+            return Value
+        end
+    
+        function Object:SetValue(
+            NewValue: string,
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            assert(
+                type(NewValue) == "string",
+                "[AstralFlow] Input value must be a string"
+            )
+    
+            ValidateSilent(Silent)
+    
+            NewValue = NormalizeText(
+                NewValue,
+                MaxLength
+            )
+    
+            assert(
+                utf8.len(NewValue) ~= nil,
+                "[AstralFlow] Input value must contain valid UTF-8"
+            )
+    
+            if NewValue ~= ""
+                and not IsValidValue(
+                    NewValue,
+                    Numeric,
+                    AllowEmpty
+                )
+            then
+                return false
+            end
+    
+            local Changed = Value ~= NewValue
+    
+            Value = NewValue
+            Invalid = false
+    
+            WriteText(Value)
+            UpdateColors()
+    
+            if Changed
+                and not Silent
+                and IsValidValue(
+                    Value,
+                    Numeric,
+                    AllowEmpty
+                )
+            then
+                self:_invokeCallback(Callback, Value)
+            end
+    
+            return Changed
+        end
+    
+        function Object:Clear(
+            Silent: boolean?
+        ): boolean
+    
+            return self:SetValue("", Silent)
+        end
+    
+        -- Submission
+    
+        function Object:Submit(): boolean
+            if not self:IsEnabled()
+                or Submitting
+            then
+                return false
+            end
+    
+            local SubmittedValue = NormalizeText(
+                TextBox.Text,
+                MaxLength
+            )
+    
+            if not IsValidValue(
+                SubmittedValue,
+                Numeric,
+                AllowEmpty
+            ) then
+                Invalid = true
+    
+                UpdateColors()
+    
+                return false
+            end
+    
+            self:SetValue(SubmittedValue, true)
+    
+            Submitting = true
+    
+            local Success = self:_invokeCallback(
+                Callback,
+                SubmittedValue
+            )
+    
+            Submitting = false
+    
+            if Success
+                and ClearOnSubmit
+                and not self:IsDestroyed()
+                and Value == SubmittedValue
+            then
+                self:Clear(true)
+            end
+    
+            return Success
+        end
+    
+        -- Focus management
+    
+        function Object:Focus(): boolean
+            if not self:IsEnabled()
+                or not IsEffectivelyVisible()
+            then
+                return false
+            end
+    
+            TextBox:CaptureFocus()
+    
+            return true
+        end
+    
+        function Object:ReleaseFocus()
+            if self:IsDestroyed() then return end
+    
+            TextBox:ReleaseFocus()
+        end
+    
+        function Object:IsFocused(): boolean
+            return not self:IsDestroyed()
+                and TextBox:IsFocused()
+        end
+    
+        local function CancelFocus()
+            Focused = false
+            Invalid = false
+    
+            -- Restore the accepted value before
+            -- releasing the TextBox.
+    
+            WriteText(Value)
+    
+            if TextBox:IsFocused() then
+                TextBox:ReleaseFocus()
+            end
+    
+            UpdateColors()
+        end
+    
+        -- Dynamic configuration
+    
+        function Object:SetPlaceholder(
+            Placeholder: string
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Placeholder) == "string",
+                "[AstralFlow] Placeholder must be a string"
+            )
+    
+            TextBox.PlaceholderText = Placeholder
+        end
+    
+        function Object:SetMaxLength(
+            NewMaxLength: number?
+        )
+            if self:IsDestroyed() then return end
+    
+            ValidateMaxLength(NewMaxLength)
+    
+            local Normalized = NormalizeText(
+                Value,
+                NewMaxLength
+            )
+    
+            assert(
+                Normalized == ""
+                    or IsValidValue(
+                        Normalized,
+                        Numeric,
+                        AllowEmpty
+                    ),
+                "[AstralFlow] MaxLength would invalidate the current value"
+            )
+    
+            MaxLength = NewMaxLength
+    
+            self:SetValue(Normalized, true)
+        end
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string" and #Name > 0,
+                "[AstralFlow] Invalid input name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Input"
+            Title.Text = Name
+        end
+    
+        function Object:SetDescription(
+            NewDescription: string?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewDescription == nil
+                    or type(NewDescription) == "string",
+                "[AstralFlow] Description must be a string"
+            )
+    
+            self.Description = NewDescription
+    
+            Description.Text = NewDescription or ""
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetIcon(NewIcon: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewIcon == nil
+                    or type(NewIcon) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = NewIcon
+    
+            local Data = Icons.Get(NewIcon)
+    
+            Icon.Image =
+                if Data then Data.Image else ""
+    
+            Icon.ImageRectSize =
+                if Data then Data.ImageRectSize else Vector2.zero
+    
+            Icon.ImageRectOffset =
+                if Data then Data.ImageRectOffset else Vector2.zero
+    
+            Icon.Visible = Data ~= nil
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetCallback(
+            NewCallback: ((string) -> ())?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewCallback == nil
+                    or type(NewCallback) == "function",
+                "[AstralFlow] Callback must be a function"
+            )
+    
+            Callback = NewCallback
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function(Enabled: boolean)
+            TextBox.TextEditable = Enabled
+            TextBox.Interactable = Enabled
+    
+            if not Enabled then
+                Hovered = false
+    
+                CancelFocus()
+            end
+    
+            UpdateColors()
+        end)
+    
+        -- Visibility integration
+    
+        local BaseSetVisible = Object.SetVisible
+    
+        function Object:SetVisible(Visible: boolean)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Visible) == "boolean",
+                "[AstralFlow] Visible must be a boolean"
+            )
+    
+            if not Visible then
+                CancelFocus()
+            end
+    
+            BaseSetVisible(self, Visible)
+        end
+    
+        -- Hover feedback
+    
+        Object:_trackConnection(
+            Root.MouseEnter:Connect(function()
+                if not Object:IsEnabled() then return end
+    
+                Hovered = true
+    
+                UpdateColors()
+            end)
+        )
+    
+        Object:_trackConnection(
+            Root.MouseLeave:Connect(function()
+                Hovered = false
+    
+                UpdateColors()
+            end)
+        )
+    
+        -- Focus gained
+    
+        Object:_trackConnection(
+            TextBox.Focused:Connect(function()
+                if not Object:IsEnabled()
+                    or not IsEffectivelyVisible()
+                then
+                    CancelFocus()
+    
+                    return
+                end
+    
+                Focused = true
+                Invalid = false
+    
+                UpdateColors()
+            end)
+        )
+    
+        -- Text changed
+    
+        Object:_trackConnection(
+            TextBox:GetPropertyChangedSignal("Text"):Connect(function()
+                if WritingText
+                    or Object:IsDestroyed()
+                then
+                    return
+                end
+    
+                if not Object:IsEnabled() then
+                    WriteText(Value)
+    
+                    return
+                end
+    
+                local Text = NormalizeText(
+                    TextBox.Text,
+                    MaxLength
+                )
+    
+                if TextBox.Text ~= Text then
+                    WriteText(Text)
+                end
+    
+                Invalid = false
+    
+                if Mode == "Changed" then
+                    if IsValidValue(
+                        Text,
+                        Numeric,
+                        AllowEmpty
+                    ) then
+                        Object:SetValue(Text)
+                    end
+                end
+    
+                UpdateColors()
+            end)
+        )
+    
+        -- Focus lost
+    
+        Object:_trackConnection(
+            TextBox.FocusLost:Connect(function(EnterPressed)
+                local WasFocused = Focused
+    
+                Focused = false
+    
+                if Object:IsDestroyed() then
+                    return
+                end
+    
+                if not WasFocused
+                    or not Object:IsEnabled()
+                    or not IsEffectivelyVisible()
+                then
+                    WriteText(Value)
+    
+                    UpdateColors()
+    
+                    return
+                end
+    
+                local ShouldSubmit =
+                    Mode == "FocusLost"
+                    or (
+                        Mode == "Submit"
+                        and EnterPressed
+                    )
+    
+                if ShouldSubmit then
+                    Object:Submit()
+                else
+                    -- Accept valid text without submitting.
+    
+                    local Text = NormalizeText(
+                        TextBox.Text,
+                        MaxLength
+                    )
+    
+                    if IsValidValue(
+                        Text,
+                        Numeric,
+                        AllowEmpty
+                    ) then
+                        Object:SetValue(Text, true)
+                    else
+                        Invalid = true
+                    end
+                end
+    
+                UpdateColors()
+            end)
+        )
+    
+        -- Lifecycle cleanup
+    
+        local BaseDestroy = Object._dispose
+    
+        function Object:_dispose(DestroyRoot: boolean)
+            if self:IsDestroyed() then return end
+    
+            Callback = nil
+            Focused = false
+    
+            if DestroyRoot and TextBox:IsFocused() then
+                TextBox:ReleaseFocus()
+            end
+    
+            BaseDestroy(self, DestroyRoot)
+        end
+    
+        -- Initial appearance
+    
+        Object:SetIcon(Config.Icon)
+        Object:SetDescription(Config.Description)
+    
+        UpdateColors()
+    
+        return Object :: InputObject
+    end
+    
+    return Input
+end
+
+-- Module: Components/Label
+__modules["Components/Label"] = function()
+    
+    -- AstralFlow UI | Components/Label.lua
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Label = {}
+    
+    export type Config = BaseComponent.Config & {
+        Text: string?,
+        Icon: string?,
+        Color: Color3?,
+    }
+    
+    export type LabelObject = BaseComponent.ComponentObject & {
+        Icon: string?,
+    
+        GetText: (LabelObject) -> string,
+        SetText: (LabelObject, string) -> (),
+    
+        GetColor: (LabelObject) -> Color3,
+        SetColor: (LabelObject, Color3?) -> (),
+        ResetColor: (LabelObject) -> (),
+    
+        SetName: (LabelObject, string) -> (),
+        SetIcon: (LabelObject, string?) -> (),
+    }
+    
+    function Label.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): LabelObject
+    
+        -- Configuration validation
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Label requires a valid name"
+        )
+    
+        assert(
+            Config.Text == nil
+                or type(Config.Text) == "string",
+            "[AstralFlow] Text must be a string"
+        )
+    
+        assert(
+            Config.Icon == nil
+                or type(Config.Icon) == "string",
+            "[AstralFlow] Icon must be a string"
+        )
+    
+        assert(
+            Config.Color == nil
+                or typeof(Config.Color) == "Color3",
+            "[AstralFlow] Color must be a Color3"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        -- Private state
+    
+        local Text = Config.Text or ""
+        local ColorOverride = Config.Color
+    
+        -- Root
+    
+        local Root = UI.Create("Frame", {
+            Name = Config.Name .. "Label",
+    
+            Size = UDim2.new(1, 0, 0, 40),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            ClipsDescendants = true,
+            Active = false,
+        }, Parent) :: Frame
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        -- Icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 12, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        -- Name
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Position = UDim2.fromOffset(12, 0),
+            Size = UDim2.new(0.5, -18, 1, 0),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Active = false,
+        }, Root) :: TextLabel
+    
+        -- Value
+    
+        local ValueLabel = UI.Create("TextLabel", {
+            Name = "ValueLabel",
+    
+            Position = UDim2.new(0.5, 6, 0, 0),
+            Size = UDim2.new(0.5, -18, 1, 0),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Text,
+            TextColor3 = ColorOverride or Palette.Accent,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Active = false,
+        }, Root) :: TextLabel
+    
+        -- Base component
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Label",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Icon = Config.Icon
+    
+        -- Layout
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local Offset =
+                if Icon.Visible then 38 else 12
+    
+            Title.Position = UDim2.fromOffset(
+                Offset,
+                0
+            )
+    
+            if Text == "" then
+                Title.Size = UDim2.new(
+                    1, -Offset - 12,
+                    1, 0
+                )
+    
+                ValueLabel.Visible = false
+            else
+                Title.Size = UDim2.new(
+                    0.5, -Offset - 6,
+                    1, 0
+                )
+    
+                ValueLabel.Visible = true
+            end
+        end
+    
+        -- Appearance
+    
+        local function UpdateColors()
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            Root.BackgroundColor3 = Colors.Input
+            Stroke.Color = Colors.Border
+    
+            Title.TextColor3 =
+                if Enabled
+                then Colors.Text
+                else Colors.Muted
+    
+            Icon.ImageColor3 =
+                if Enabled
+                then Colors.Accent
+                else Colors.Muted
+    
+            ValueLabel.TextColor3 =
+                if Enabled
+                then ColorOverride or Colors.Accent
+                else Colors.Muted
+        end
+    
+        -- Text management
+    
+        function Object:GetText(): string
+            return Text
+        end
+    
+        function Object:SetText(NewText: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewText) == "string",
+                "[AstralFlow] Text must be a string"
+            )
+    
+            Text = NewText
+            ValueLabel.Text = NewText
+    
+            UpdateLayout()
+        end
+    
+        -- Color management
+    
+        function Object:GetColor(): Color3
+            return ColorOverride
+                or self:GetPalette().Accent
+        end
+    
+        function Object:SetColor(Color: Color3?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                Color == nil
+                    or typeof(Color) == "Color3",
+                "[AstralFlow] Color must be a Color3"
+            )
+    
+            ColorOverride = Color
+    
+            UpdateColors()
+        end
+    
+        function Object:ResetColor()
+            self:SetColor(nil)
+        end
+    
+        -- Dynamic configuration
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string"
+                    and #Name > 0,
+                "[AstralFlow] Invalid Label name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Label"
+            Title.Text = Name
+        end
+    
+        function Object:SetIcon(NewIcon: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewIcon == nil
+                    or type(NewIcon) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = NewIcon
+    
+            local Data = Icons.Get(NewIcon)
+    
+            Icon.Image =
+                if Data then Data.Image else ""
+    
+            Icon.ImageRectSize =
+                if Data
+                then Data.ImageRectSize
+                else Vector2.zero
+    
+            Icon.ImageRectOffset =
+                if Data
+                then Data.ImageRectOffset
+                else Vector2.zero
+    
+            Icon.Visible = Data ~= nil
+    
+            UpdateLayout()
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Initial appearance
+    
+        Object:SetIcon(Config.Icon)
+    
+        UpdateLayout()
+        UpdateColors()
+    
+        return Object :: LabelObject
+    end
+    
+    return Label
+end
+
+-- Module: Components/Paragraph
+__modules["Components/Paragraph"] = function()
+    
+    -- AstralFlow UI | Components/Paragraph.lua
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Paragraph = {}
+    
+    export type Config = BaseComponent.Config & {
+        Text: string?,
+        Icon: string?,
+        Color: Color3?,
+    }
+    
+    export type ParagraphObject = BaseComponent.ComponentObject & {
+        Icon: string?,
+    
+        GetText: (ParagraphObject) -> string,
+        SetText: (ParagraphObject, string) -> (),
+    
+        GetColor: (ParagraphObject) -> Color3,
+        SetColor: (ParagraphObject, Color3?) -> (),
+        ResetColor: (ParagraphObject) -> (),
+    
+        SetName: (ParagraphObject, string) -> (),
+        SetIcon: (ParagraphObject, string?) -> (),
+    }
+    
+    function Paragraph.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): ParagraphObject
+    
+        -- Configuration validation
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Paragraph requires a valid name"
+        )
+    
+        assert(
+            Config.Text == nil
+                or type(Config.Text) == "string",
+            "[AstralFlow] Text must be a string"
+        )
+    
+        assert(
+            Config.Icon == nil
+                or type(Config.Icon) == "string",
+            "[AstralFlow] Icon must be a string"
+        )
+    
+        assert(
+            Config.Color == nil
+                or typeof(Config.Color) == "Color3",
+            "[AstralFlow] Color must be a Color3"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        -- Private state
+    
+        local Text = Config.Text or ""
+        local ColorOverride = Config.Color
+    
+        -- Root
+    
+        local Root = UI.Create("Frame", {
+            Name = Config.Name .. "Paragraph",
+    
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Parent) :: Frame
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        UI.Padding(
+            Root,
+            12, 12,
+            10, 12
+        )
+    
+        UI.List(Root, {
+            Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        })
+    
+        -- Header
+    
+        local Header = UI.Create("Frame", {
+            Name = "Header",
+    
+            LayoutOrder = 1,
+    
+            Size = UDim2.new(1, 0, 0, 20),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Root) :: Frame
+    
+        -- Icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Header) :: ImageLabel
+    
+        -- Title
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Size = UDim2.fromScale(1, 1),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Active = false,
+        }, Header) :: TextLabel
+    
+        -- Multiline text
+    
+        local Body = UI.Create("TextLabel", {
+            Name = "Body",
+    
+            LayoutOrder = 2,
+    
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundTransparency = 1,
+    
+            Text = Text,
+            TextColor3 = ColorOverride or Palette.Muted,
+            TextSize = 12,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextWrapped = true,
+            RichText = false,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+    
+            Active = false,
+            Visible = Text ~= "",
+        }, Root) :: TextLabel
+    
+        -- Base component
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Paragraph",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Icon = Config.Icon
+    
+        -- Layout
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local Offset =
+                if Icon.Visible then 26 else 0
+    
+            Title.Position = UDim2.fromOffset(
+                Offset,
+                0
+            )
+    
+            Title.Size = UDim2.new(
+                1, -Offset,
+                1, 0
+            )
+    
+            Body.Visible = Text ~= ""
+        end
+    
+        -- Appearance
+    
+        local function UpdateColors()
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            Root.BackgroundColor3 = Colors.Input
+            Stroke.Color = Colors.Border
+    
+            Title.TextColor3 =
+                if Enabled
+                then Colors.Text
+                else Colors.Muted
+    
+            Icon.ImageColor3 =
+                if Enabled
+                then Colors.Accent
+                else Colors.Muted
+    
+            Body.TextColor3 =
+                if Enabled
+                then ColorOverride or Colors.Muted
+                else Colors.Muted
+    
+            Body.TextTransparency =
+                if Enabled then 0 else 0.35
+        end
+    
+        -- Text management
+    
+        function Object:GetText(): string
+            return Text
+        end
+    
+        function Object:SetText(NewText: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewText) == "string",
+                "[AstralFlow] Text must be a string"
+            )
+    
+            Text = NewText
+    
+            Body.Text = NewText
+    
+            UpdateLayout()
+        end
+    
+        -- Color management
+    
+        function Object:GetColor(): Color3
+            return ColorOverride
+                or self:GetPalette().Muted
+        end
+    
+        function Object:SetColor(Color: Color3?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                Color == nil
+                    or typeof(Color) == "Color3",
+                "[AstralFlow] Color must be a Color3"
+            )
+    
+            ColorOverride = Color
+    
+            UpdateColors()
+        end
+    
+        function Object:ResetColor()
+            self:SetColor(nil)
+        end
+    
+        -- Dynamic configuration
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string"
+                    and #Name > 0,
+                "[AstralFlow] Invalid Paragraph name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Paragraph"
+            Title.Text = Name
+        end
+    
+        function Object:SetIcon(NewIcon: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewIcon == nil
+                    or type(NewIcon) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = NewIcon
+    
+            local Data = Icons.Get(NewIcon)
+    
+            Icon.Image =
+                if Data then Data.Image else ""
+    
+            Icon.ImageRectSize =
+                if Data
+                then Data.ImageRectSize
+                else Vector2.zero
+    
+            Icon.ImageRectOffset =
+                if Data
+                then Data.ImageRectOffset
+                else Vector2.zero
+    
+            Icon.Visible = Data ~= nil
+    
+            UpdateLayout()
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function()
+            UpdateColors()
+        end)
+    
+        -- Initial appearance
+    
+        Object:SetIcon(Config.Icon)
+    
+        UpdateLayout()
+        UpdateColors()
+    
+        return Object :: ParagraphObject
+    end
+    
+    return Paragraph
+end
+
+-- Module: Components/Slider
+__modules["Components/Slider"] = function()
+    
+    -- AstralFlow UI | Components/Slider.lua
+    
+    local UserInputService = game:GetService("UserInputService")
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Slider = {}
+    
+    export type Config = BaseComponent.Config & {
+        Description: string?,
+        Icon: string?,
+    
+        Min: number?,
+        Max: number?,
+        Default: number?,
+        Increment: number?,
+    
+        Suffix: string?,
+    
+        Callback: ((number) -> ())?,
+    }
+    
+    export type SliderObject = BaseComponent.ComponentObject & {
+        Description: string?,
+        Icon: string?,
+    
+        GetValue: (SliderObject) -> number,
+        SetValue: (SliderObject, number, boolean?) -> boolean,
+    
+        GetRange: (SliderObject) -> (number, number),
+        SetRange: (SliderObject, number, number, boolean?) -> (),
+    
+        GetIncrement: (SliderObject) -> number,
+        SetIncrement: (SliderObject, number, boolean?) -> (),
+    
+        SetSuffix: (SliderObject, string) -> (),
+    
+        SetName: (SliderObject, string) -> (),
+        SetDescription: (SliderObject, string?) -> (),
+        SetIcon: (SliderObject, string?) -> (),
+        SetCallback: (SliderObject, ((number) -> ())?) -> (),
+    }
+    
+    -- Numerical utilities
+    
+    local function IsFinite(Value: any): boolean
+        return type(Value) == "number"
+            and Value == Value
+            and math.abs(Value) < math.huge
+    end
+    
+    local function ValidateRange(
+        Min: number,
+        Max: number,
+        Increment: number
+    )
+        assert(
+            IsFinite(Min) and IsFinite(Max),
+            "[AstralFlow] Slider range must contain finite numbers"
+        )
+    
+        assert(
+            Min < Max and IsFinite(Max - Min),
+            "[AstralFlow] Slider Min must be less than Max"
+        )
+    
+        assert(
+            IsFinite(Increment) and Increment > 0,
+            "[AstralFlow] Increment must be a positive number"
+        )
+    
+        assert(
+            (Max - Min) / Increment <= 1e12,
+            "[AstralFlow] Slider increment is too small for this range"
+        )
+    end
+    
+    local function ValidateSilent(Silent: boolean?)
+        assert(
+            Silent == nil or type(Silent) == "boolean",
+            "[AstralFlow] Silent must be a boolean"
+        )
+    end
+    
+    local function Normalize(
+        Value: number,
+        Min: number,
+        Max: number,
+        Increment: number
+    ): number
+    
+        local Clamped = math.clamp(Value, Min, Max)
+    
+        -- Preserve both endpoints.
+    
+        if Clamped == Min then
+            return Min
+        end
+    
+        if Clamped == Max then
+            return Max
+        end
+    
+        local Steps = math.round(
+            (Clamped - Min) / Increment
+        )
+    
+        local Snapped = math.clamp(
+            Min + Steps * Increment,
+            Min,
+            Max
+        )
+    
+        -- Max is also a valid endpoint when the range
+        -- is not evenly divisible by Increment.
+    
+        if Max - Clamped < math.abs(Snapped - Clamped) then
+            Snapped = Max
+        end
+    
+        if Snapped == Min or Snapped == Max then
+            return Snapped
+        end
+    
+        -- Reduce floating-point display artifacts.
+    
+        return math.clamp(
+            tonumber(string.format("%.15g", Snapped)) or Snapped,
+            Min,
+            Max
+        )
+    end
+    
+    function Slider.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): SliderObject
+    
+        -- Configuration validation
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Slider requires a valid name"
+        )
+    
+        assert(
+            Config.Description == nil
+                or type(Config.Description) == "string",
+            "[AstralFlow] Description must be a string"
+        )
+    
+        assert(
+            Config.Icon == nil
+                or type(Config.Icon) == "string",
+            "[AstralFlow] Icon must be a string"
+        )
+    
+        assert(
+            Config.Suffix == nil
+                or type(Config.Suffix) == "string",
+            "[AstralFlow] Suffix must be a string"
+        )
+    
+        assert(
+            Config.Callback == nil
+                or type(Config.Callback) == "function",
+            "[AstralFlow] Callback must be a function"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        local Min = if Config.Min == nil
+            then 0
+            else Config.Min
+    
+        local Max = if Config.Max == nil
+            then 100
+            else Config.Max
+    
+        local Increment = if Config.Increment == nil
+            then 1
+            else Config.Increment
+    
+        ValidateRange(Min, Max, Increment)
+    
+        local Default = if Config.Default == nil
+            then Min
+            else Config.Default
+    
+        assert(
+            IsFinite(Default),
+            "[AstralFlow] Default must be a finite number"
+        )
+    
+        -- Private state
+    
+        local Value = Normalize(
+            Default,
+            Min,
+            Max,
+            Increment
+        )
+    
+        local Suffix = Config.Suffix or ""
+        local Callback = Config.Callback
+    
+        local Hovered = false
+        local DragInput: InputObject? = nil
+        local EditingValue = false
+    
+        local LockedPage: ScrollingFrame? = nil
+        local PreviousScrollingEnabled = true
+    
+        -- Root
+    
+        local Root = UI.Create("Frame", {
+            Name = Config.Name .. "Slider",
+    
+            Size = UDim2.new(1, 0, 0, 70),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        -- Left icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            Position = UDim2.fromOffset(12, 12),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        -- Title and description
+    
+        local TextContainer = UI.Create("Frame", {
+            Name = "TextContainer",
+    
+            Position = UDim2.fromOffset(12, 10),
+            Size = UDim2.new(1, -100, 0, 36),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, Root) :: Frame
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Size = UDim2.new(1, 0, 0, 18),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, TextContainer) :: TextLabel
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+    
+            Position = UDim2.fromOffset(0, 19),
+            Size = UDim2.new(1, 0, 0, 16),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Description or "",
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Visible = false,
+        }, TextContainer) :: TextLabel
+    
+        -- Numerical value display
+    
+    
+        -- Editable numerical value display
+    
+        local ValueLabel = UI.Create("TextBox", {
+            Name = "ValueLabel",
+    
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -12, 0, 10),
+            Size = UDim2.fromOffset(70, 22),
+    
+            BackgroundColor3 = Palette.Border,
+            BorderSizePixel = 0,
+    
+            Text = "",
+            TextColor3 = Palette.Text,
+            TextSize = 12,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Center,
+    
+            ClearTextOnFocus = false,
+            MultiLine = false,
+            TextEditable = true,
+    
+            ClipsDescendants = true,
+        }, Root) :: TextBox
+        UI.Corner(ValueLabel, 5)
+    
+        -- Larger invisible input area for mouse and touch
+    
+        local Hitbox = UI.Create("TextButton", {
+            Name = "Hitbox",
+    
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 12, 1, -20),
+            Size = UDim2.new(1, -24, 0, 24),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Text = "",
+            AutoButtonColor = false,
+    
+            Active = true,
+            Selectable = false,
+        }, Root) :: TextButton
+    
+        -- Slider track
+    
+        local Track = UI.Create("Frame", {
+            Name = "Track",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 7, 0.5, 0),
+            Size = UDim2.new(1, -14, 0, 6),
+    
+            BackgroundColor3 = Palette.Border,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Hitbox) :: Frame
+    
+        UI.Corner(Track, 3)
+    
+        -- Progress fill
+    
+        local Fill = UI.Create("Frame", {
+            Name = "Fill",
+    
+            Size = UDim2.fromScale(0, 1),
+    
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Track) :: Frame
+    
+        UI.Corner(Fill, 3)
+    
+        -- Draggable knob
+    
+        local Knob = UI.Create("Frame", {
+            Name = "Knob",
+    
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            Size = UDim2.fromOffset(14, 14),
+    
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Track) :: Frame
+    
+        UI.Corner(Knob, 7)
+    
+        local KnobCenter = UI.Create("Frame", {
+            Name = "Center",
+    
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(6, 6),
+    
+            BackgroundColor3 = Palette.AccentText,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Knob) :: Frame
+    
+        UI.Corner(KnobCenter, 3)
+    
+        -- Range labels
+    
+        local MinLabel = UI.Create("TextLabel", {
+            Name = "MinLabel",
+    
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 12, 1, -5),
+            Size = UDim2.new(0.5, -12, 0, 14),
+    
+            BackgroundTransparency = 1,
+    
+            Text = "",
+            TextColor3 = Palette.Muted,
+            TextSize = 10,
+    
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, Root) :: TextLabel
+    
+        local MaxLabel = UI.Create("TextLabel", {
+            Name = "MaxLabel",
+    
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, -12, 1, -5),
+            Size = UDim2.new(0.5, -12, 0, 14),
+    
+            BackgroundTransparency = 1,
+    
+            Text = "",
+            TextColor3 = Palette.Muted,
+            TextSize = 10,
+    
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, Root) :: TextLabel
+    
+        -- Base component
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Slider",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Description = Config.Description
+        Object.Icon = Config.Icon
+    
+        -- Layout
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local HasDescription =
+                Object.Description ~= nil
+                and Object.Description ~= ""
+    
+            local TextOffset = if Icon.Visible
+                then 38
+                else 12
+    
+            Root.Size = UDim2.new(
+                1, 0, 0,
+                if HasDescription then 86 else 70
+            )
+    
+            TextContainer.Position =
+                UDim2.fromOffset(TextOffset, 10)
+    
+            TextContainer.Size = UDim2.new(
+                1, -TextOffset - 90,
+                0, 36
+            )
+    
+            Description.Visible = HasDescription
+        end
+    
+        -- Number formatting
+    
+        local function FormatNumber(Number: number): string
+            return string.format("%.15g", Number)
+        end
+    
+        -- Immediate value rendering
+    
+        local function UpdateValueVisual()
+            if Object:IsDestroyed() then return end
+    
+            local Alpha = math.clamp(
+                (Value - Min) / (Max - Min),
+                0,
+                1
+            )
+    
+            Fill.Size = UDim2.fromScale(Alpha, 1)
+    
+            Knob.Position = UDim2.fromScale(
+                Alpha,
+                0.5
+            )
+    
+            if not EditingValue then
+                ValueLabel.Text = FormatNumber(Value) .. Suffix
+            end
+    
+            MinLabel.Text = FormatNumber(Min)
+            MaxLabel.Text = FormatNumber(Max)
+        end
+    
+        -- Theme and interaction appearance
+    
+        local function UpdateColors()
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            local Highlighted = Enabled
+                and (Hovered or DragInput ~= nil)
+    
+            Root.BackgroundColor3 = if Highlighted
+                then Colors.Hover
+                else Colors.Input
+    
+            Stroke.Color = if Highlighted
+                then Colors.Accent:Lerp(Colors.Border, 0.45)
+                else Colors.Border
+    
+            Title.TextColor3 = if Enabled
+                then Colors.Text
+                else Colors.Muted
+    
+            Description.TextColor3 = Colors.Muted
+    
+            Description.TextTransparency = if Enabled
+                then 0
+                else 0.35
+    
+            Icon.ImageColor3 = if Enabled
+                then Colors.Accent
+                else Colors.Muted
+    
+            ValueLabel.BackgroundColor3 = Colors.Border
+    
+            ValueLabel.TextColor3 = if Enabled
+                then Colors.Text
+                else Colors.Muted
+    
+            Track.BackgroundColor3 = Colors.Border
+    
+            local Accent = if Enabled
+                then Colors.Accent
+                else Colors.Accent:Lerp(Colors.Input, 0.55)
+    
+            Fill.BackgroundColor3 = Accent
+            Knob.BackgroundColor3 = Accent
+    
+            KnobCenter.BackgroundColor3 = Colors.AccentText
+    
+            MinLabel.TextColor3 = Colors.Muted
+            MaxLabel.TextColor3 = Colors.Muted
+        end
+    
+        -- Value management
+    
+        function Object:GetValue(): number
+            return Value
+        end
+    
+        function Object:SetValue(
+            NewValue: number,
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            assert(
+                IsFinite(NewValue),
+                "[AstralFlow] Slider value must be a finite number"
+            )
+    
+            ValidateSilent(Silent)
+    
+            local Normalized = Normalize(
+                NewValue,
+                Min,
+                Max,
+                Increment
+            )
+    
+            if Normalized == Value then
+                return false
+            end
+    
+            Value = Normalized
+    
+            UpdateValueVisual()
+    
+            if not Silent then
+                self:_invokeCallback(Callback, Value)
+            end
+    
+            return true
+        end
+    
+        -- Range management
+    
+        function Object:GetRange(): (number, number)
+            return Min, Max
+        end
+    
+        function Object:SetRange(
+            NewMin: number,
+            NewMax: number,
+            Silent: boolean?
+        )
+            if self:IsDestroyed() then return end
+    
+            ValidateRange(NewMin, NewMax, Increment)
+            ValidateSilent(Silent)
+    
+            Min = NewMin
+            Max = NewMax
+    
+            local Changed = self:SetValue(Value, Silent)
+    
+            -- The range can change without changing Value.
+    
+            if not Changed then
+                UpdateValueVisual()
+            end
+        end
+    
+        -- Increment management
+    
+        function Object:GetIncrement(): number
+            return Increment
+        end
+    
+        function Object:SetIncrement(
+            NewIncrement: number,
+            Silent: boolean?
+        )
+            if self:IsDestroyed() then return end
+    
+            ValidateRange(Min, Max, NewIncrement)
+            ValidateSilent(Silent)
+    
+            Increment = NewIncrement
+    
+            self:SetValue(Value, Silent)
+        end
+    
+        -- Dynamic appearance methods
+    
+        function Object:SetSuffix(NewSuffix: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(NewSuffix) == "string",
+                "[AstralFlow] Suffix must be a string"
+            )
+    
+            Suffix = NewSuffix
+    
+            UpdateValueVisual()
+        end
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string" and #Name > 0,
+                "[AstralFlow] Invalid slider name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Slider"
+            Title.Text = Name
+        end
+    
+        function Object:SetDescription(
+            NewDescription: string?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewDescription == nil
+                    or type(NewDescription) == "string",
+                "[AstralFlow] Description must be a string"
+            )
+    
+            self.Description = NewDescription
+    
+            Description.Text = NewDescription or ""
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetIcon(NewIcon: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewIcon == nil or type(NewIcon) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = NewIcon
+    
+            local Data = Icons.Get(NewIcon)
+    
+            Icon.Image = if Data
+                then Data.Image
+                else ""
+    
+            Icon.ImageRectSize = if Data
+                then Data.ImageRectSize
+                else Vector2.zero
+    
+            Icon.ImageRectOffset = if Data
+                then Data.ImageRectOffset
+                else Vector2.zero
+    
+            Icon.Visible = Data ~= nil
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetCallback(
+            NewCallback: ((number) -> ())?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewCallback == nil
+                    or type(NewCallback) == "function",
+                "[AstralFlow] Callback must be a function"
+            )
+    
+            Callback = NewCallback
+        end
+    
+        -- Prevent the tab from scrolling during touch dragging.
+    
+        local function LockScrolling()
+            local Page = Root:FindFirstAncestorWhichIsA(
+                "ScrollingFrame"
+            )
+    
+            if Page then
+                LockedPage = Page
+                PreviousScrollingEnabled = Page.ScrollingEnabled
+    
+                Page.ScrollingEnabled = false
+            end
+        end
+    
+        local function StopDragging()
+            DragInput = nil
+    
+            local Page = LockedPage
+            LockedPage = nil
+    
+            if Page and Page.Parent then
+                Page.ScrollingEnabled =
+                    PreviousScrollingEnabled
+            end
+    
+            UpdateColors()
+        end
+    
+        -- Check visibility through the GUI hierarchy.
+    
+        local function IsEffectivelyVisible(): boolean
+            local Current: Instance? = Root
+    
+            while Current do
+                if Current:IsA("GuiObject")
+                    and not Current.Visible
+                then
+                    return false
+                end
+    
+                if Current:IsA("ScreenGui")
+                    and not Current.Enabled
+                then
+                    return false
+                end
+    
+                Current = Current.Parent
+            end
+    
+            return Root:IsDescendantOf(game)
+        end
+    
+        -- Convert pointer position to numerical value.
+    
+        local function UpdateFromPosition(X: number)
+            if not Object:IsEnabled()
+                or not IsEffectivelyVisible()
+            then
+                StopDragging()
+                return
+            end
+    
+            local Width = Track.AbsoluteSize.X
+    
+            if Width <= 0 then
+                return
+            end
+    
+            local Alpha = math.clamp(
+                (X - Track.AbsolutePosition.X) / Width,
+                0,
+                1
+            )
+    
+            local NewValue = Min + Alpha * (Max - Min)
+    
+            Object:SetValue(NewValue)
+        end
+    
+        -- Theme integration
+    
+        Object:_setThemeHandler(function()
+            UpdateColors()
+            UpdateValueVisual()
+        end)
+    
+        -- Enabled state integration
+    
+    
+        Object:_setEnabledHandler(function(Enabled: boolean)
+            Hitbox.Interactable = Enabled
+    
+            ValueLabel.TextEditable = Enabled
+            ValueLabel.Interactable = Enabled
+    
+            if not Enabled then
+                Hovered = false
+    
+                if EditingValue then
+                    EditingValue = false
+    
+                    ValueLabel:ReleaseFocus()
+                    UpdateValueVisual()
+                end
+    
+                StopDragging()
+            end
+    
+            UpdateColors()
+        end)
+    
+    
+        -- Visibility integration
+    
+        local BaseSetVisible = Object.SetVisible
+    
+        function Object:SetVisible(Visible: boolean)
+            BaseSetVisible(self, Visible)
+    
+            if not Visible and not self:IsDestroyed() then
+                EditingValue = false
+    
+                ValueLabel:ReleaseFocus()
+    
+                StopDragging()
+                UpdateValueVisual()
+            end
+        end
+    
+        -- Hover feedback
+    
+        Object:_trackConnection(
+            Root.MouseEnter:Connect(function()
+                if not Object:IsEnabled() then return end
+    
+                Hovered = true
+                UpdateColors()
+            end)
+        )
+    
+        Object:_trackConnection(
+            Root.MouseLeave:Connect(function()
+                Hovered = false
+                UpdateColors()
+            end)
+        )
+    
+    
+    -- Manual value entry
+    
+    Object:_trackConnection(
+        ValueLabel.Focused:Connect(function()
+            if not Object:IsEnabled()
+                or Object:IsDestroyed()
+            then
+                ValueLabel:ReleaseFocus()
+                return
+            end
+    
+            StopDragging()
+    
+            EditingValue = true
+    
+            -- Remove suffix while editing.
+            ValueLabel.Text = FormatNumber(Value)
+    
+            -- Select the entire number.
+            ValueLabel.CursorPosition = #ValueLabel.Text + 1
+            ValueLabel.SelectionStart = 1
+        end)
+    )
+    
+        Object:_trackConnection(
+            ValueLabel.FocusLost:Connect(function()
+                local WasEditing = EditingValue
+    
+                EditingValue = false
+    
+                if Object:IsDestroyed() then
+                    return
+                end
+    
+                if WasEditing and Object:IsEnabled() then
+                    local EnteredValue = tonumber(ValueLabel.Text)
+    
+                    if EnteredValue ~= nil
+                        and IsFinite(EnteredValue)
+                    then
+                        Object:SetValue(EnteredValue)
+                    end
+                end
+    
+                -- Restore formatted text even when the input
+                -- was invalid or the value did not change.
+    
+                UpdateValueVisual()
+            end)
+        )
+    
+    
+        -- Begin dragging
+    
+        Object:_trackConnection(
+            Hitbox.InputBegan:Connect(function(Input)
+                if not Object:IsEnabled()
+                    or DragInput ~= nil
+                    or not IsEffectivelyVisible()
+                then
+                    return
+                end
+    
+                local InputType = Input.UserInputType
+    
+                if InputType == Enum.UserInputType.MouseButton1
+                    or InputType == Enum.UserInputType.Touch
+                then
+                    DragInput = Input
+    
+                    if InputType == Enum.UserInputType.Touch then
+                        LockScrolling()
+                    end
+    
+                    UpdateColors()
+    
+                    UpdateFromPosition(Input.Position.X)
+                end
+            end)
+        )
+    
+        -- Continue dragging outside the original hitbox.
+    
+        Object:_trackConnection(
+            UserInputService.InputChanged:Connect(function(Input)
+                local ActiveInput = DragInput
+    
+                if not ActiveInput then
+                    return
+                end
+    
+                if ActiveInput.UserInputType
+                    == Enum.UserInputType.MouseButton1
+                then
+                    if Input.UserInputType
+                        == Enum.UserInputType.MouseMovement
+                    then
+                        UpdateFromPosition(Input.Position.X)
+                    end
+    
+                elseif Input == ActiveInput then
+                    UpdateFromPosition(Input.Position.X)
+                end
+            end)
+        )
+    
+        -- Release mouse or touch input.
+    
+        Object:_trackConnection(
+            UserInputService.InputEnded:Connect(function(Input)
+                local ActiveInput = DragInput
+    
+                if not ActiveInput then
+                    return
+                end
+    
+                if Input == ActiveInput
+                    or (
+                        ActiveInput.UserInputType
+                            == Enum.UserInputType.MouseButton1
+                        and Input.UserInputType
+                            == Enum.UserInputType.MouseButton1
+                    )
+                then
+                    StopDragging()
+                end
+            end)
+        )
+    
+        -- Prevent stuck dragging after losing window focus.
+    
+        Object:_trackConnection(
+            UserInputService.WindowFocusReleased:Connect(function()
+                if DragInput then
+                    StopDragging()
+                end
+            end)
+        )
+    
+        -- Cleanup
+    
+        local BaseDestroy = Object._dispose
+    
+        function Object:_dispose(DestroyRoot: boolean)
+            if self:IsDestroyed() then return end
+    
+            Callback = nil
+            EditingValue = false
+    
+            ValueLabel:ReleaseFocus()
+    
+            StopDragging()
+    
+            BaseDestroy(self, DestroyRoot)
+        end
+    
+        -- Initial appearance
+    
+        Object:SetIcon(Config.Icon)
+        Object:SetDescription(Config.Description)
+    
+        UpdateColors()
+        UpdateValueVisual()
+    
+        return Object :: SliderObject
+    end
+    
+    return Slider
+end
+
+-- Module: Components/Toggle
+__modules["Components/Toggle"] = function()
+    
+    -- AstralFlow UI | Components/Toggle.lua
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Animation = __require("Utilities/Tween")
+    
+    local Icons = __require("Utilities/Icons")
+    
+    local Theme = __require("Core/Theme")
+    
+    local Toggle = {}
+    
+    export type Config = BaseComponent.Config & {
+        Description: string?,
+        Icon: string?,
+        Default: boolean?,
+        Callback: ((boolean) -> ())?,
+    }
+    
+    export type ToggleObject = BaseComponent.ComponentObject & {
+        Description: string?,
+        Icon: string?,
+    
+        GetValue: (ToggleObject) -> boolean,
+        SetValue: (ToggleObject, boolean, boolean?) -> boolean,
+        Toggle: (ToggleObject, boolean?) -> boolean,
+    
+        SetName: (ToggleObject, string) -> (),
+        SetDescription: (ToggleObject, string?) -> (),
+        SetIcon: (ToggleObject, string?) -> (),
+        SetCallback: (ToggleObject, ((boolean) -> ())?) -> (),
+    }
+    
+    function Toggle.new(
+        Config: Config,
+        Parent: Instance,
+        Palette: Theme.Palette
+    ): ToggleObject
+    
+        -- Configuration validation
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Toggle requires a valid name"
+        )
+    
+        assert(
+            Config.Description == nil
+                or type(Config.Description) == "string",
+            "[AstralFlow] Description must be a string"
+        )
+    
+        assert(
+            Config.Icon == nil
+                or type(Config.Icon) == "string",
+            "[AstralFlow] Icon must be a string"
+        )
+    
+        assert(
+            Config.Default == nil
+                or type(Config.Default) == "boolean",
+            "[AstralFlow] Default must be a boolean"
+        )
+    
+        assert(
+            Config.Callback == nil
+                or type(Config.Callback) == "function",
+            "[AstralFlow] Callback must be a function"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        -- Root
+    
+        local Root = UI.Create("TextButton", {
+            Name = Config.Name .. "Toggle",
+    
+            Size = UDim2.new(1, 0, 0, 42),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Text = "",
+            AutoButtonColor = false,
+    
+            ClipsDescendants = true,
+            Selectable = true,
+        }, Parent) :: TextButton
+    
+        UI.Corner(Root, 7)
+    
+        local Stroke = UI.Stroke(
+            Root,
+            Palette.Border,
+            1,
+            0.2
+        )
+    
+        -- Left icon
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 12, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Visible = false,
+            Active = false,
+        }, Root) :: ImageLabel
+    
+        -- Text container
+    
+        local TextContainer = UI.Create("Frame", {
+            Name = "TextContainer",
+    
+            Position = UDim2.fromOffset(12, 0),
+            Size = UDim2.new(1, -78, 1, 0),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Root) :: Frame
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            Size = UDim2.fromScale(1, 1),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Name,
+            TextColor3 = Palette.Text,
+            TextSize = 13,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Active = false,
+        }, TextContainer) :: TextLabel
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+    
+            Position = UDim2.fromOffset(0, 29),
+            Size = UDim2.new(1, 0, 0, 16),
+    
+            BackgroundTransparency = 1,
+    
+            Text = Config.Description or "",
+            TextColor3 = Palette.Muted,
+            TextSize = 11,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            Visible = false,
+            Active = false,
+        }, TextContainer) :: TextLabel
+    
+        -- Switch track
+    
+        local Track = UI.Create("Frame", {
+            Name = "Track",
+    
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.fromOffset(42, 24),
+    
+            BackgroundColor3 = Palette.Border,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Root) :: Frame
+    
+        UI.Corner(Track, 12)
+    
+        -- Switch knob
+    
+        local Knob = UI.Create("Frame", {
+            Name = "Knob",
+    
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0, 12, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+    
+            BackgroundColor3 = Palette.Muted,
+            BorderSizePixel = 0,
+    
+            Active = false,
+        }, Track) :: Frame
+    
+        UI.Corner(Knob, 9)
+    
+        -- Base component
+    
+        local Object = BaseComponent.new(
+            Config,
+            "Toggle",
+            Root,
+            Palette
+        ) :: any
+    
+        Object.Description = Config.Description
+        Object.Icon = Config.Icon
+    
+        -- Private state
+    
+        local Value = Config.Default == true
+        local Callback = Config.Callback
+        local Hovered = false
+    
+        -- Layout management
+    
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+    
+            local HasDescription =
+                Object.Description ~= nil
+                and Object.Description ~= ""
+    
+            local TextOffset = if Icon.Visible
+                then 38
+                else 12
+    
+            Root.Size = UDim2.new(
+                1, 0, 0,
+                if HasDescription then 58 else 42
+            )
+    
+            TextContainer.Position =
+                UDim2.fromOffset(TextOffset, 0)
+    
+            TextContainer.Size = UDim2.new(
+                1, -TextOffset - 66,
+                1, 0
+            )
+    
+            Title.Position = if HasDescription
+                then UDim2.fromOffset(0, 10)
+                else UDim2.fromOffset(0, 0)
+    
+            Title.Size = if HasDescription
+                then UDim2.new(1, 0, 0, 18)
+                else UDim2.fromScale(1, 1)
+    
+            Description.Visible = HasDescription
+        end
+    
+        -- Animation helper
+    
+        local function Apply(
+            Target: Instance,
+            Properties: Animation.Properties,
+            Animated: boolean
+        )
+            if Animated then
+                Animation.Play(
+                    Target,
+                    Properties,
+                    "Fast"
+                )
+            else
+                Animation.Cancel(Target)
+    
+                for Property, PropertyValue in pairs(Properties) do
+                    (Target :: any)[Property] = PropertyValue
+                end
+            end
+        end
+    
+        -- Row appearance
+    
+        local function UpdateRow(Animated: boolean)
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            Apply(Root, {
+                BackgroundColor3 = if Enabled and Hovered
+                    then Colors.Hover
+                    else Colors.Input,
+            }, Animated)
+    
+            Apply(Stroke, {
+                Color = if Enabled and Hovered
+                    then Colors.Accent:Lerp(Colors.Border, 0.45)
+                    else Colors.Border,
+            }, Animated)
+    
+            Apply(Title, {
+                TextColor3 = if Enabled
+                    then Colors.Text
+                    else Colors.Muted,
+            }, Animated)
+    
+            Apply(Description, {
+                TextColor3 = Colors.Muted,
+    
+                TextTransparency = if Enabled
+                    then 0
+                    else 0.35,
+            }, Animated)
+    
+            Apply(Icon, {
+                ImageColor3 = if Enabled
+                    then Colors.Accent
+                    else Colors.Muted,
+            }, Animated)
+        end
+    
+        -- Switch appearance
+    
+        local function UpdateSwitch(Animated: boolean)
+            if Object:IsDestroyed() then return end
+    
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+    
+            local TrackColor = if Value
+                then Colors.Accent
+                else Colors.Border
+    
+            if not Enabled then
+                TrackColor = TrackColor:Lerp(
+                    Colors.Input,
+                    0.55
+                )
+            end
+    
+            local KnobColor = if Value
+                then Colors.AccentText
+                else Colors.Muted
+    
+            if not Enabled then
+                KnobColor = KnobColor:Lerp(
+                    Colors.Input,
+                    0.35
+                )
+            end
+    
+            Apply(Track, {
+                BackgroundColor3 = TrackColor,
+            }, Animated)
+    
+            Apply(Knob, {
+                Position = UDim2.new(
+                    0,
+                    if Value then 30 else 12,
+                    0.5,
+                    0
+                ),
+    
+                BackgroundColor3 = KnobColor,
+            }, Animated)
+        end
+    
+        -- Value management
+    
+        function Object:GetValue(): boolean
+            return Value
+        end
+    
+        function Object:SetValue(
+            NewValue: boolean,
+            Silent: boolean?
+        ): boolean
+    
+            if self:IsDestroyed() then
+                return false
+            end
+    
+            assert(
+                type(NewValue) == "boolean",
+                "[AstralFlow] Toggle value must be a boolean"
+            )
+    
+            assert(
+                Silent == nil or type(Silent) == "boolean",
+                "[AstralFlow] Silent must be a boolean"
+            )
+    
+            if Value == NewValue then
+                return false
+            end
+    
+            Value = NewValue
+    
+            UpdateSwitch(true)
+    
+            if not Silent then
+                self:_invokeCallback(
+                    Callback,
+                    Value
+                )
+            end
+    
+            return true
+        end
+    
+        function Object:Toggle(
+            Silent: boolean?
+        ): boolean
+    
+            return self:SetValue(
+                not Value,
+                Silent
+            )
+        end
+    
+        -- Dynamic text and icon methods
+    
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                type(Name) == "string" and #Name > 0,
+                "[AstralFlow] Invalid toggle name"
+            )
+    
+            self.Name = Name
+    
+            Root.Name = Name .. "Toggle"
+            Title.Text = Name
+        end
+    
+        function Object:SetDescription(
+            NewDescription: string?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewDescription == nil
+                    or type(NewDescription) == "string",
+                "[AstralFlow] Description must be a string"
+            )
+    
+            self.Description = NewDescription
+    
+            Description.Text = NewDescription or ""
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetIcon(NewIcon: string?)
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewIcon == nil or type(NewIcon) == "string",
+                "[AstralFlow] Icon must be a string"
+            )
+    
+            self.Icon = NewIcon
+    
+            local Data = Icons.Get(NewIcon)
+    
+            Icon.Image = if Data
+                then Data.Image
+                else ""
+    
+            Icon.ImageRectSize = if Data
+                then Data.ImageRectSize
+                else Vector2.zero
+    
+            Icon.ImageRectOffset = if Data
+                then Data.ImageRectOffset
+                else Vector2.zero
+    
+            Icon.Visible = Data ~= nil
+    
+            UpdateLayout()
+        end
+    
+        function Object:SetCallback(
+            NewCallback: ((boolean) -> ())?
+        )
+            if self:IsDestroyed() then return end
+    
+            assert(
+                NewCallback == nil
+                    or type(NewCallback) == "function",
+                "[AstralFlow] Callback must be a function"
+            )
+    
+            Callback = NewCallback
+        end
+    
+        -- Theme integration
+        -- Direct updates prevent the issue found in Stage 8.2.
+    
+        Object:_setThemeHandler(function()
+            UpdateRow(false)
+            UpdateSwitch(false)
+        end)
+    
+        -- Enabled state integration
+    
+        Object:_setEnabledHandler(function(Enabled: boolean)
+            Root.Interactable = Enabled
+            Root.Selectable = Enabled
+    
+            if not Enabled then
+                Hovered = false
+            end
+    
+            UpdateRow(false)
+            UpdateSwitch(false)
+        end)
+    
+        -- Hover feedback
+    
+        Object:_trackConnection(
+            Root.MouseEnter:Connect(function()
+                if not Object:IsEnabled() then return end
+    
+                Hovered = true
+    
+                UpdateRow(true)
+            end)
+        )
+    
+        Object:_trackConnection(
+            Root.MouseLeave:Connect(function()
+                Hovered = false
+    
+                UpdateRow(true)
+            end)
+        )
+    
+        -- User interaction
+    
+        Object:_trackConnection(
+            Root.Activated:Connect(function()
+                if not Object:IsEnabled() then return end
+    
+                Object:Toggle()
+            end)
+        )
+    
+        -- Release callback on destruction
+    
+        local BaseDestroy = Object._dispose
+    
+        function Object:_dispose(DestroyRoot: boolean)
+            Callback = nil
+    
+            BaseDestroy(self, DestroyRoot)
+        end
+    
+        -- Initial appearance
+    
+        Object:SetIcon(Config.Icon)
+        Object:SetDescription(Config.Description)
+    
+        UpdateRow(false)
+        UpdateSwitch(false)
+    
+        return Object :: ToggleObject
+    end
+    
+    return Toggle
+end
+
 -- Module: Core/Navigation
 __modules["Core/Navigation"] = function()
     
@@ -380,6 +6591,15 @@ __modules["Core/Section"] = function()
     local Animation = __require("Utilities/Tween")
     local Icons = __require("Utilities/Icons")
     local Theme = __require("Core/Theme")
+    local BaseComponent = __require("Components/BaseComponent")
+    local Button = __require("Components/Button")
+    local Toggle = __require("Components/Toggle")
+    local Slider = __require("Components/Slider")
+    local Input = __require("Components/Input")
+    local Dropdown = __require("Components/Dropdown")
+    local Label = __require("Components/Label")
+    local Paragraph = __require("Components/Paragraph")
+    local Divider = __require("Components/Divider")
     
     local Section = {}
     Section.__index = Section
@@ -404,7 +6624,35 @@ __modules["Core/Section"] = function()
         _stroke: UIStroke,
     
         _palette: Theme.Palette,
+        _components: { ComponentObject },
+        _nextComponentOrder: number,
     }, Section))
+    
+    export type ComponentObject = BaseComponent.ComponentObject
+    
+    export type ButtonConfig = Button.Config
+    export type ButtonObject = Button.ButtonObject
+    
+    export type ToggleConfig = Toggle.Config
+    export type ToggleObject = Toggle.ToggleObject
+    
+    export type SliderConfig = Slider.Config
+    export type SliderObject = Slider.SliderObject
+    
+    export type InputConfig = Input.Config
+    export type InputObject = Input.InputObject
+    
+    export type DropdownConfig = Dropdown.Config
+    export type DropdownObject = Dropdown.DropdownObject
+    
+    export type LabelConfig = Label.Config
+    export type LabelObject = Label.LabelObject
+    
+    export type ParagraphConfig = Paragraph.Config
+    export type ParagraphObject = Paragraph.ParagraphObject
+    
+    export type DividerConfig = Divider.Config
+    export type DividerObject = Divider.DividerObject
     
     function Section.new(
         Config: Config,
@@ -560,10 +6808,13 @@ __modules["Core/Section"] = function()
             _stroke = Stroke,
     
             _palette = Palette,
+            _components = {} :: { ComponentObject },
+            _nextComponentOrder = 0,
         }, Section)
     
         return Self
     end
+    
     
     function Section:_applyTheme(Palette: Theme.Palette)
         if self.IsDestroyed then return end
@@ -589,6 +6840,14 @@ __modules["Core/Section"] = function()
         Animation.Play(self._stroke, {
             Color = Palette.Border,
         }, "Normal")
+    
+        -- Propagate the palette to registered components.
+    
+        for _, Object in table.clone(self._components) do
+            if not Object:IsDestroyed() then
+                Object:_applyTheme(Palette)
+            end
+        end
     end
     
     function Section:SetVisible(Visible: boolean)
@@ -606,10 +6865,305 @@ __modules["Core/Section"] = function()
         return table.clone(self._palette)
     end
     
+    function Section:CreateButton(
+        Config: ButtonConfig
+    ): ButtonObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a button in a destroyed section"
+        )
+    
+        local Object = Button.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    function Section:CreateToggle(
+        Config: ToggleConfig
+    ): ToggleObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a toggle in a destroyed section"
+        )
+    
+        local Object = Toggle.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    function Section:CreateSlider(
+        Config: SliderConfig
+    ): SliderObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a slider in a destroyed section"
+        )
+    
+        local Object = Slider.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    function Section:CreateInput(
+        Config: InputConfig
+    ): InputObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create an input in a destroyed section"
+        )
+    
+        local Object = Input.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    function Section:CreateDropdown(
+        Config: DropdownConfig
+    ): DropdownObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a Dropdown in a destroyed section"
+        )
+    
+        local Object = Dropdown.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    
+    function Section:CreateLabel(
+        Config: LabelConfig
+    ): LabelObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a Label in a destroyed section"
+        )
+    
+        local Object = Label.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    function Section:CreateParagraph(
+        Config: ParagraphConfig
+    ): ParagraphObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a Paragraph in a destroyed section"
+        )
+    
+        local Object = Paragraph.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    function Section:CreateDivider(
+        Config: DividerConfig?
+    ): DividerObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a Divider in a destroyed section"
+        )
+    
+        local Object = Divider.new(
+            Config,
+            self.Content,
+            self._palette
+        )
+    
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    
+    -- Component management
+    
+    function Section:_registerComponent(
+        Object: ComponentObject
+    ): ComponentObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot add a component to a destroyed section"
+        )
+    
+        assert(
+            not Object:IsDestroyed(),
+            "[AstralFlow] Cannot register a destroyed component"
+        )
+    
+        assert(
+            Object._onDestroyed == nil,
+            "[AstralFlow] Component is already registered"
+        )
+    
+        assert(
+            Object.Root.Parent == self.Content,
+            "[AstralFlow] Invalid component parent"
+        )
+    
+        self._nextComponentOrder += 1
+    
+        Object.Root.LayoutOrder =
+            self._nextComponentOrder
+    
+        table.insert(self._components, Object)
+    
+        Object._onDestroyed = function()
+            self:_detachComponent(Object)
+        end
+    
+        Object:_applyTheme(self._palette)
+    
+        return Object
+    end
+    
+    function Section:_detachComponent(
+        Object: ComponentObject
+    )
+        local Index = table.find(
+            self._components,
+            Object
+        )
+    
+        if Index then
+            table.remove(self._components, Index)
+        end
+    
+        Object._onDestroyed = nil
+    end
+    
+    function Section:GetComponent(
+        Name: string
+    ): ComponentObject?
+    
+        for _, Object in self._components do
+            if not Object:IsDestroyed()
+                and Object:GetName() == Name
+            then
+                return Object
+            end
+        end
+    
+        return nil
+    end
+    
+    function Section:GetComponents(): { ComponentObject }
+        local Components: { ComponentObject } = {}
+    
+        for _, Object in self._components do
+            if not Object:IsDestroyed() then
+                table.insert(Components, Object)
+            end
+        end
+    
+        return Components
+    end
+    
+    function Section:GetComponentCount(): number
+        return #self:GetComponents()
+    end
+    
+    function Section:RemoveComponent(
+        Target: string | ComponentObject
+    ): boolean
+    
+        if self.IsDestroyed then
+            return false
+        end
+    
+        local Object: ComponentObject?
+    
+        if type(Target) == "string" then
+            Object = self:GetComponent(Target)
+        else
+            Object = Target
+        end
+    
+        if not Object
+            or Object:IsDestroyed()
+            or not table.find(self._components, Object)
+        then
+            return false
+        end
+    
+        Object:Destroy()
+    
+        return true
+    end
+    
+    function Section:ClearComponents()
+        local Snapshot = table.clone(self._components)
+    
+        table.clear(self._components)
+    
+        for _, Object in Snapshot do
+            Object._onDestroyed = nil
+            Object:Destroy()
+        end
+    
+        self._nextComponentOrder = 0
+    end
+    
     function Section:Destroy()
         if self.IsDestroyed then return end
     
         self.IsDestroyed = true
+    
+        -- Destroy registered component objects first.
+    
+        self:ClearComponents()
     
         Animation.Cancel(self.Root)
     

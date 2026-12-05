@@ -1,0 +1,35 @@
+local RS = game:GetService('ReplicatedStorage')
+local Runner = require(script.Parent.TestRunner).new()
+local Suites = script.Parent.Suites
+local Mode = 'Both'
+assert(Mode == 'Both' or Mode == 'Modular' or Mode == 'Standalone')
+for _, Entry in {
+	{'Navigation',14},
+	{'BaseComponent',20,true},
+	{'Button',25},
+	{'Toggle',32},
+	{'Slider',39},
+	{'Input',43},
+	{'Dropdown',50},
+	{'Information',48},
+	{'PublicAPI',13},
+	{'PublicAnimation',16},
+	{'AnimationDiagnostics',24,true},
+	{'MixedIntegration',30},
+} do
+	Runner:RegisterSuite({
+		Name = Entry[1],
+		ExpectedTests = Entry[2],
+		ModularOnly = Entry[3],
+		Run = require(Suites[Entry[1]])
+	})
+end
+local Distributions = {}
+if Mode ~= 'Standalone' then
+	local M = RS:WaitForChild('AstralFlow')
+	table.insert(Distributions,{Name='Modular',Library=require(M),Animation=require(M.Utilities.Tween),BaseComponent=require(M.Components.BaseComponent)})
+end
+if Mode ~= 'Modular' then
+	table.insert(Distributions,{Name='Standalone',Library=require(RS:WaitForChild('AstralFlowStandalone'))})
+end
+assert(Runner:Run(Distributions).Success,'Regression failed')
