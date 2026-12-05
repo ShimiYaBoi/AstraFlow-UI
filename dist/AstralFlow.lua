@@ -67,6 +67,294 @@ local function __require(name)
     return result
 end
 
+-- Module: Components/BaseComponent
+__modules["Components/BaseComponent"] = function()
+    
+    -- AstralFlow UI | Components/BaseComponent.lua
+    
+    local Animation = __require("Utilities/Tween")
+    
+    local Theme = __require("Core/Theme")
+    
+    local BaseComponent = {}
+    BaseComponent.__index = BaseComponent
+    
+    export type Config = {
+        Name: string,
+        Visible: boolean?,
+        Enabled: boolean?,
+    }
+    
+    export type ComponentObject = typeof(setmetatable({} :: {
+        Name: string,
+        Type: string,
+        Root: GuiObject,
+    
+        _enabled: boolean,
+        _destroyed: boolean,
+        _palette: Theme.Palette,
+    
+        _connections: { RBXScriptConnection },
+    
+        _themeHandler: ((Theme.Palette) -> ())?,
+        _enabledHandler: ((boolean) -> ())?,
+        _onDestroyed: (() -> ())?,
+    }, BaseComponent))
+    
+    function BaseComponent.new(
+        Config: Config,
+        ComponentType: string,
+        Root: GuiObject,
+        Palette: Theme.Palette
+    ): ComponentObject
+    
+        assert(
+            type(Config) == "table"
+                and type(Config.Name) == "string"
+                and #Config.Name > 0,
+            "[AstralFlow] Component requires a valid name"
+        )
+    
+        assert(
+            type(ComponentType) == "string"
+                and #ComponentType > 0,
+            "[AstralFlow] Invalid component type"
+        )
+    
+        assert(
+            typeof(Root) == "Instance"
+                and Root:IsA("GuiObject"),
+            "[AstralFlow] Component requires a GuiObject"
+        )
+    
+        assert(
+            Config.Visible == nil
+                or type(Config.Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        assert(
+            Config.Enabled == nil
+                or type(Config.Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        local Self = setmetatable({
+            Name = Config.Name,
+            Type = ComponentType,
+            Root = Root,
+    
+            _enabled = Config.Enabled ~= false,
+            _destroyed = false,
+            _palette = Palette,
+    
+            _connections = {} :: { RBXScriptConnection },
+    
+            _themeHandler = nil :: ((Theme.Palette) -> ())?,
+            _enabledHandler = nil :: ((boolean) -> ())?,
+            _onDestroyed = nil :: (() -> ())?,
+        }, BaseComponent)
+    
+        Root.Visible = Config.Visible ~= false
+    
+        Self:_trackConnection(
+            Root.Destroying:Connect(function()
+                Self:_dispose(false)
+            end)
+        )
+    
+        return Self
+    end
+    
+    -- Connection management
+    
+    function BaseComponent:_trackConnection(
+        Connection: RBXScriptConnection
+    ): RBXScriptConnection
+    
+        if self._destroyed then
+            Connection:Disconnect()
+            return Connection
+        end
+    
+        table.insert(self._connections, Connection)
+    
+        return Connection
+    end
+    
+    -- Protected callback execution
+    
+    function BaseComponent:_invoke(
+        Callback: ((...any) -> ())?,
+        ...: any
+    ): boolean
+    
+        if self._destroyed or not self._enabled then
+            return false
+        end
+    
+        if Callback == nil then
+            return true
+        end
+    
+        local Success, Error = pcall(Callback, ...)
+    
+        if not Success then
+            warn(string.format(
+                "[AstralFlow] %s '%s' callback failed: %s",
+                self.Type,
+                self.Name,
+                tostring(Error)
+            ))
+        end
+    
+        return Success
+    end
+    
+    -- Theme management
+    
+    function BaseComponent:_setThemeHandler(
+        Handler: (Theme.Palette) -> ()
+    )
+        if self._destroyed then return end
+    
+        self._themeHandler = Handler
+    
+        Handler(self._palette)
+    end
+    
+    function BaseComponent:_applyTheme(
+        Palette: Theme.Palette
+    )
+        if self._destroyed then return end
+    
+        self._palette = Palette
+    
+        if self._themeHandler then
+            self._themeHandler(Palette)
+        end
+    end
+    
+    function BaseComponent:GetPalette(): Theme.Palette
+        return table.clone(self._palette)
+    end
+    
+    -- Component information
+    
+    function BaseComponent:GetName(): string
+        return self.Name
+    end
+    
+    function BaseComponent:GetType(): string
+        return self.Type
+    end
+    
+    -- Visibility management
+    
+    function BaseComponent:SetVisible(
+        Visible: boolean
+    )
+        if self._destroyed then return end
+    
+        assert(
+            type(Visible) == "boolean",
+            "[AstralFlow] Visible must be a boolean"
+        )
+    
+        self.Root.Visible = Visible
+    end
+    
+    function BaseComponent:IsVisible(): boolean
+        return not self._destroyed
+            and self.Root.Visible
+    end
+    
+    -- Enabled state management
+    
+    function BaseComponent:_setEnabledHandler(
+        Handler: (boolean) -> ()
+    )
+        if self._destroyed then return end
+    
+        self._enabledHandler = Handler
+    
+        Handler(self._enabled)
+    end
+    
+    function BaseComponent:SetEnabled(
+        Enabled: boolean
+    )
+        if self._destroyed then return end
+    
+        assert(
+            type(Enabled) == "boolean",
+            "[AstralFlow] Enabled must be a boolean"
+        )
+    
+        if self._enabled == Enabled then
+            return
+        end
+    
+        self._enabled = Enabled
+    
+        if self._enabledHandler then
+            self._enabledHandler(Enabled)
+        end
+    end
+    
+    function BaseComponent:IsEnabled(): boolean
+        return not self._destroyed
+            and self._enabled
+    end
+    
+    -- Lifecycle management
+    
+    function BaseComponent:IsDestroyed(): boolean
+        return self._destroyed
+    end
+    
+    function BaseComponent:_dispose(
+        DestroyRoot: boolean
+    )
+        if self._destroyed then return end
+    
+        self._destroyed = true
+        self._enabled = false
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+    
+        Animation.Cancel(self.Root)
+    
+        for _, Descendant in self.Root:GetDescendants() do
+            Animation.Cancel(Descendant)
+        end
+    
+        self._themeHandler = nil
+        self._enabledHandler = nil
+    
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+    
+        if DestroyRoot then
+            self.Root:Destroy()
+        end
+    
+        if OnDestroyed then
+            OnDestroyed()
+        end
+    end
+    
+    function BaseComponent:Destroy()
+        self:_dispose(true)
+    end
+    
+    return BaseComponent
+end
+
 -- Module: Core/Navigation
 __modules["Core/Navigation"] = function()
     
@@ -380,6 +668,7 @@ __modules["Core/Section"] = function()
     local Animation = __require("Utilities/Tween")
     local Icons = __require("Utilities/Icons")
     local Theme = __require("Core/Theme")
+    local BaseComponent = __require("Components/BaseComponent")
     
     local Section = {}
     Section.__index = Section
@@ -404,7 +693,11 @@ __modules["Core/Section"] = function()
         _stroke: UIStroke,
     
         _palette: Theme.Palette,
+        _components: { ComponentObject },
+        _nextComponentOrder: number,
     }, Section))
+    
+    export type ComponentObject = BaseComponent.ComponentObject
     
     function Section.new(
         Config: Config,
@@ -560,10 +853,13 @@ __modules["Core/Section"] = function()
             _stroke = Stroke,
     
             _palette = Palette,
+            _components = {} :: { ComponentObject },
+            _nextComponentOrder = 0,
         }, Section)
     
         return Self
     end
+    
     
     function Section:_applyTheme(Palette: Theme.Palette)
         if self.IsDestroyed then return end
@@ -589,6 +885,14 @@ __modules["Core/Section"] = function()
         Animation.Play(self._stroke, {
             Color = Palette.Border,
         }, "Normal")
+    
+        -- Propagate the palette to registered components.
+    
+        for _, Object in table.clone(self._components) do
+            if not Object:IsDestroyed() then
+                Object:_applyTheme(Palette)
+            end
+        end
     end
     
     function Section:SetVisible(Visible: boolean)
@@ -606,10 +910,143 @@ __modules["Core/Section"] = function()
         return table.clone(self._palette)
     end
     
+    -- Component management
+    
+    function Section:_registerComponent(
+        Object: ComponentObject
+    ): ComponentObject
+    
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot add a component to a destroyed section"
+        )
+    
+        assert(
+            not Object:IsDestroyed(),
+            "[AstralFlow] Cannot register a destroyed component"
+        )
+    
+        assert(
+            Object._onDestroyed == nil,
+            "[AstralFlow] Component is already registered"
+        )
+    
+        assert(
+            Object.Root.Parent == self.Content,
+            "[AstralFlow] Invalid component parent"
+        )
+    
+        self._nextComponentOrder += 1
+    
+        Object.Root.LayoutOrder =
+            self._nextComponentOrder
+    
+        table.insert(self._components, Object)
+    
+        Object._onDestroyed = function()
+            self:_detachComponent(Object)
+        end
+    
+        Object:_applyTheme(self._palette)
+    
+        return Object
+    end
+    
+    function Section:_detachComponent(
+        Object: ComponentObject
+    )
+        local Index = table.find(
+            self._components,
+            Object
+        )
+    
+        if Index then
+            table.remove(self._components, Index)
+        end
+    
+        Object._onDestroyed = nil
+    end
+    
+    function Section:GetComponent(
+        Name: string
+    ): ComponentObject?
+    
+        for _, Object in self._components do
+            if not Object:IsDestroyed()
+                and Object:GetName() == Name
+            then
+                return Object
+            end
+        end
+    
+        return nil
+    end
+    
+    function Section:GetComponents(): { ComponentObject }
+        local Components: { ComponentObject } = {}
+    
+        for _, Object in self._components do
+            if not Object:IsDestroyed() then
+                table.insert(Components, Object)
+            end
+        end
+    
+        return Components
+    end
+    
+    function Section:GetComponentCount(): number
+        return #self:GetComponents()
+    end
+    
+    function Section:RemoveComponent(
+        Target: string | ComponentObject
+    ): boolean
+    
+        if self.IsDestroyed then
+            return false
+        end
+    
+        local Object: ComponentObject?
+    
+        if type(Target) == "string" then
+            Object = self:GetComponent(Target)
+        else
+            Object = Target
+        end
+    
+        if not Object
+            or Object:IsDestroyed()
+            or not table.find(self._components, Object)
+        then
+            return false
+        end
+    
+        Object:Destroy()
+    
+        return true
+    end
+    
+    function Section:ClearComponents()
+        local Snapshot = table.clone(self._components)
+    
+        table.clear(self._components)
+    
+        for _, Object in Snapshot do
+            Object._onDestroyed = nil
+            Object:Destroy()
+        end
+    
+        self._nextComponentOrder = 0
+    end
+    
     function Section:Destroy()
         if self.IsDestroyed then return end
     
         self.IsDestroyed = true
+    
+        -- Destroy registered component objects first.
+    
+        self:ClearComponents()
     
         Animation.Cancel(self.Root)
     
