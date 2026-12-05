@@ -10,6 +10,7 @@ local BaseComponent = require(script.Parent.Parent.Components.BaseComponent)
 local Button = require(script.Parent.Parent.Components.Button)
 local Toggle = require(script.Parent.Parent.Components.Toggle)
 local Slider = require(script.Parent.Parent.Components.Slider)
+local Input = require(script.Parent.Parent.Components.Input)
 
 local Section = {}
 Section.__index = Section
@@ -45,6 +46,8 @@ export type ToggleConfig = Toggle.Config
 export type ToggleObject = Toggle.ToggleObject
 export type SliderConfig = Slider.Config
 export type SliderObject = Slider.SliderObject
+export type InputConfig = Input.Config
+export type InputObject = Input.InputObject
 
 function Section.new(
     Config: Config,
@@ -307,6 +310,26 @@ function Section:CreateSlider(
     )
 
     local Object = Slider.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+function Section:CreateInput(
+    Config: InputConfig
+): InputObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create an input in a destroyed section"
+    )
+
+    local Object = Input.new(
         Config,
         self.Content,
         self._palette
