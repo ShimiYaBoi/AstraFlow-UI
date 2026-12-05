@@ -2,6 +2,43 @@
 -- AstralFlow UI
 -- Automatically generated. Do not edit.
 -- Licensed under GPL-3.0
+-- Third-party license notices
+-- Source: https://github.com/latte-soft/lucide-roblox
+--
+-- # MIT License
+-- 
+-- Copyright (c) 2023 Latte Softworks <https://latte.to>
+-- 
+-- Permission is hereby granted, free of charge, to any person obtaining a copy
+-- of this software and associated documentation files (the "Software"), to deal
+-- in the Software without restriction, including without limitation the rights
+-- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+-- copies of the Software, and to permit persons to whom the Software is
+-- furnished to do so, subject to the following conditions:
+-- 
+-- The above copyright notice and this permission notice shall be included in all
+-- copies or substantial portions of the Software.
+-- 
+-- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+-- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+-- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+-- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+-- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+-- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+-- SOFTWARE.
+-- 
+-- # Lucide License (ISC)
+-- 
+-- Lucide Icons (this package's icon sources) are licensed under ISC License. You can view it online directly at <https://lucide.dev/license>.
+-- 
+-- ## ISC License
+-- 
+-- Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+-- 
+-- Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+-- 
+-- THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 
 local __modules = {}
 local __cache = {}
@@ -51,9 +88,15 @@ __modules["Core/Navigation"] = function()
     
         _content: Frame,
         _palette: Theme.Palette,
+    
         _tabs: { TabObject },
         _activeTab: TabObject?,
-        _connections: { RBXScriptConnection },
+        _nextTabOrder: number,
+    
+        _connections: {
+            [TabObject]: RBXScriptConnection
+        },
+    
         _destroyed: boolean,
     }, Navigation))
     
@@ -74,10 +117,12 @@ __modules["Core/Navigation"] = function()
     
             CanvasSize = UDim2.fromOffset(0, 0),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    
             ScrollingDirection = Enum.ScrollingDirection.Y,
     
             ScrollBarThickness = 2,
             ScrollBarImageColor3 = Palette.Accent,
+    
             ClipsDescendants = true,
         }, Sidebar) :: ScrollingFrame
     
@@ -93,9 +138,15 @@ __modules["Core/Navigation"] = function()
     
             _content = Content,
             _palette = Palette,
+    
             _tabs = {} :: { TabObject },
             _activeTab = nil :: TabObject?,
-            _connections = {} :: { RBXScriptConnection },
+            _nextTabOrder = 0,
+    
+            _connections = {} :: {
+                [TabObject]: RBXScriptConnection
+            },
+    
             _destroyed = false,
         }, Navigation)
     
@@ -123,28 +174,67 @@ __modules["Core/Navigation"] = function()
             "[AstralFlow] Tab already exists: " .. Config.Name
         )
     
+        self._nextTabOrder += 1
+    
         local Object = Tab.new(
             Config,
             self.Container,
             self._content,
             self._palette,
-            #self._tabs + 1
+            self._nextTabOrder
         )
     
         table.insert(self._tabs, Object)
     
-        table.insert(
-            self._connections,
+        self._connections[Object] =
             Object.Button.Activated:Connect(function()
-                self:SelectTab(Object)
+                if not Object:IsDestroyed() then
+                    self:SelectTab(Object)
+                end
             end)
-        )
+    
+        Object._onDestroyed = function()
+            self:_detachTab(Object)
+        end
     
         if self._activeTab == nil then
             self:SelectTab(Object)
         end
     
         return Object
+    end
+    
+    function Navigation:_detachTab(Object: TabObject)
+        local Index = table.find(self._tabs, Object)
+    
+        if not Index then
+            return
+        end
+    
+        local Connection = self._connections[Object]
+    
+        if Connection then
+            Connection:Disconnect()
+            self._connections[Object] = nil
+        end
+    
+        table.remove(self._tabs, Index)
+    
+        Object._onDestroyed = nil
+    
+        if self._activeTab == Object then
+            self._activeTab = nil
+    
+            if not self._destroyed then
+                local Replacement =
+                    self._tabs[Index]
+                    or self._tabs[Index - 1]
+    
+                if Replacement then
+                    self:SelectTab(Replacement)
+                end
+            end
+        end
     end
     
     function Navigation:GetTab(Name: string): TabObject?
@@ -161,11 +251,17 @@ __modules["Core/Navigation"] = function()
         return table.clone(self._tabs)
     end
     
+    function Navigation:GetTabCount(): number
+        return #self._tabs
+    end
+    
     function Navigation:GetActiveTab(): TabObject?
         return self._activeTab
     end
     
-    function Navigation:SelectTab(Target: string | TabObject)
+    function Navigation:SelectTab(
+        Target: string | TabObject
+    )
         if self._destroyed then return end
     
         local Object: TabObject?
@@ -178,7 +274,8 @@ __modules["Core/Navigation"] = function()
     
         assert(
             Object ~= nil
-                and table.find(self._tabs, Object) ~= nil,
+                and table.find(self._tabs, Object) ~= nil
+                and not Object:IsDestroyed(),
             "[AstralFlow] Invalid tab for this window"
         )
     
@@ -196,7 +293,56 @@ __modules["Core/Navigation"] = function()
         self._activeTab = Object
     end
     
-    function Navigation:SetPalette(Palette: Theme.Palette)
+    function Navigation:RemoveTab(
+        Target: string | TabObject
+    ): boolean
+    
+        if self._destroyed then
+            return false
+        end
+    
+        local Object: TabObject?
+    
+        if type(Target) == "string" then
+            Object = self:GetTab(Target)
+        else
+            Object = Target
+        end
+    
+        if not Object
+            or not table.find(self._tabs, Object)
+        then
+            return false
+        end
+    
+        Object:Destroy()
+    
+        return true
+    end
+    
+    function Navigation:ClearTabs()
+        local Snapshot = table.clone(self._tabs)
+    
+        self._activeTab = nil
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+        table.clear(self._tabs)
+    
+        for _, Object in Snapshot do
+            Object._onDestroyed = nil
+            Object:Destroy()
+        end
+    
+        self._nextTabOrder = 0
+    end
+    
+    function Navigation:SetPalette(
+        Palette: Theme.Palette
+    )
         if self._destroyed then return end
     
         self._palette = Palette
@@ -215,20 +361,10 @@ __modules["Core/Navigation"] = function()
     
         self._destroyed = true
     
-        for _, Connection in self._connections do
-            Connection:Disconnect()
-        end
-    
-        table.clear(self._connections)
-    
-        for _, Object in self._tabs do
-            Object:Destroy()
-        end
-    
-        table.clear(self._tabs)
-        self._activeTab = nil
+        self:ClearTabs()
     
         Animation.Cancel(self.Container)
+    
         self.Container:Destroy()
     end
     
@@ -525,6 +661,7 @@ __modules["Core/Tab"] = function()
         _connections: { RBXScriptConnection },
         _sections: { SectionObject },
         _nextSectionOrder: number,
+        _onDestroyed: (() -> ())?,
     }, Tab))
     
     function Tab.new(
@@ -666,6 +803,7 @@ __modules["Core/Tab"] = function()
             _connections = {} :: { RBXScriptConnection },
             _sections = {} :: { SectionObject },
             _nextSectionOrder = 0,
+            _onDestroyed = nil :: (() -> ())?,
         }, Tab)
     
         table.insert(
@@ -900,6 +1038,9 @@ __modules["Core/Tab"] = function()
         self._nextSectionOrder = 0
     end
     
+    function Tab:IsDestroyed(): boolean
+        return self._destroyed
+    end
     
     
     function Tab:Destroy()
@@ -914,11 +1055,7 @@ __modules["Core/Tab"] = function()
     
         table.clear(self._connections)
     
-        -- Destroy all owned sections
-    
         self:ClearSections()
-    
-        -- Cancel active animations
     
         Animation.Cancel(self.Button)
         Animation.Cancel(self._label)
@@ -926,12 +1063,16 @@ __modules["Core/Tab"] = function()
         Animation.Cancel(self._indicator)
         Animation.Cancel(self.Page)
     
-        -- Destroy tab instances
-    
         self.Button:Destroy()
         self.Page:Destroy()
-    end
     
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+    
+        if OnDestroyed then
+            OnDestroyed()
+        end
+    end
     
     return Tab
 end
@@ -1216,6 +1357,27 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return end
     
         self._navigation:SelectTab(Target)
+    end
+    
+    function Window:GetTabCount(): number
+        return self._navigation:GetTabCount()
+    end
+    
+    function Window:RemoveTab(
+        Target: string | TabObject
+    ): boolean
+    
+        if self.IsClosed then
+            return false
+        end
+    
+        return self._navigation:RemoveTab(Target)
+    end
+    
+    function Window:ClearTabs()
+        if self.IsClosed then return end
+    
+        self._navigation:ClearTabs()
     end
     
     function Window:SetTitle(title: string)
