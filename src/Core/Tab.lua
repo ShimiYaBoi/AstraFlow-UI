@@ -6,6 +6,7 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
+local Section = require(script.Parent.Section)
 
 local Tab = {}
 Tab.__index = Tab
@@ -15,11 +16,14 @@ export type Config = {
     Icon: string?,
 }
 
+export type SectionConfig = Section.Config
+export type SectionObject = Section.SectionObject
+
 export type TabObject = typeof(setmetatable({} :: {
     Name: string,
     Icon: string?,
     Button: TextButton,
-    Page: Frame,
+    Page: ScrollingFrame,
     IsSelected: boolean,
 
     _label: TextLabel,
@@ -29,24 +33,9 @@ export type TabObject = typeof(setmetatable({} :: {
     _destroyed: boolean,
     _palette: Theme.Palette,
     _connections: { RBXScriptConnection },
+    _sections: { SectionObject },
+    _nextSectionOrder: number,
 }, Tab))
-
-local function ResolveIcon(Icon: string?): string
-    if not Icon or Icon == "" then
-        return ""
-    end
-
-    if string.match(Icon, "^%d+$") then
-        return "rbxassetid://" .. Icon
-    end
-
-    if string.match(Icon, "^rbxassetid://%d+$")
-        or string.match(Icon, "^rbxasset://") then
-        return Icon
-    end
-
-    return ""
-end
 
 function Tab.new(
     Config: Config,
@@ -139,15 +128,36 @@ function Tab.new(
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, Button) :: TextLabel
 
-    local Page = UI.Create("Frame", {
+    local Page = UI.Create("ScrollingFrame", {
         Name = Config.Name .. "Page",
 
         Size = UDim2.fromScale(1, 1),
+
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
+
+        CanvasSize = UDim2.fromOffset(0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollingEnabled = true,
+
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = Palette.Accent,
+        ScrollBarImageTransparency = 0.15,
+
+        VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+
         ClipsDescendants = true,
         Visible = false,
-    }, Content) :: Frame
+    }, Content) :: ScrollingFrame
+
+    UI.Padding(Page, 14, 14, 14, 14)
+
+    UI.List(Page, {
+        Padding = UDim.new(0, 12),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    })
 
     local Self = setmetatable({
         Name = Config.Name,
@@ -164,6 +174,8 @@ function Tab.new(
         _destroyed = false,
         _palette = Palette,
         _connections = {} :: { RBXScriptConnection },
+        _sections = {} :: { SectionObject },
+        _nextSectionOrder = 0,
     }, Tab)
 
     table.insert(
@@ -255,8 +267,21 @@ function Tab:_updateVisual(Animated: boolean)
 end
 
 function Tab:_applyTheme(Palette: Theme.Palette)
+    if self._destroyed then return end
+
     self._palette = Palette
+
     self:_updateVisual(true)
+
+    Animation.Play(self.Page, {
+        ScrollBarImageColor3 = Palette.Accent,
+    }, "Normal")
+
+    self:_cleanupSections()
+
+    for _, Object in self._sections do
+        Object:_applyTheme(Palette)
+    end
 end
 
 function Tab:_setSelected(
@@ -272,6 +297,121 @@ function Tab:_setSelected(
     self:_updateVisual(true)
 end
 
+function Tab:_cleanupSections()
+    for Index = #self._sections, 1, -1 do
+        if self._sections[Index].IsDestroyed then
+            table.remove(self._sections, Index)
+        end
+    end
+end
+
+function Tab:CreateSection(
+    Config: SectionConfig
+): SectionObject
+
+    assert(
+        not self._destroyed,
+        "[AstralFlow] Cannot create a section in a destroyed tab"
+    )
+
+    assert(
+        type(Config) == "table"
+            and type(Config.Name) == "string"
+            and #Config.Name > 0,
+        "[AstralFlow] Section requires a valid name"
+    )
+
+    assert(
+        self:GetSection(Config.Name) == nil,
+        "[AstralFlow] Section already exists: " .. Config.Name
+    )
+
+    self._nextSectionOrder += 1
+
+    local Object = Section.new(
+        Config,
+        self.Page,
+        self._palette,
+        self._nextSectionOrder
+    )
+
+    table.insert(self._sections, Object)
+
+    return Object
+end
+
+function Tab:GetSection(Name: string): SectionObject?
+    self:_cleanupSections()
+
+    for _, Object in self._sections do
+        if Object.Name == Name then
+            return Object
+        end
+    end
+
+    return nil
+end
+
+function Tab:GetSections(): { SectionObject }
+    self:_cleanupSections()
+
+    return table.clone(self._sections)
+end
+
+function Tab:GetSectionCount(): number
+    self:_cleanupSections()
+
+    return #self._sections
+end
+
+function Tab:RemoveSection(
+    Target: string | SectionObject
+): boolean
+
+    self:_cleanupSections()
+
+    local Object: SectionObject?
+
+    if type(Target) == "string" then
+        Object = self:GetSection(Target)
+    else
+        Object = Target
+    end
+
+    if not Object then
+        return false
+    end
+
+    local Index = table.find(
+        self._sections,
+        Object
+    )
+
+    if not Index then
+        return false
+    end
+
+    table.remove(self._sections, Index)
+
+    Object:Destroy()
+
+    return true
+end
+
+function Tab:ClearSections()
+    local Sections = table.clone(self._sections)
+
+    table.clear(self._sections)
+
+    for _, Object in Sections do
+        Object:Destroy()
+    end
+
+    self._nextSectionOrder = 0
+end
+
+
+
 function Tab:Destroy()
     if self._destroyed then return end
 
@@ -284,13 +424,23 @@ function Tab:Destroy()
 
     table.clear(self._connections)
 
+    -- Destroy all owned sections
+
+    self:ClearSections()
+
+    -- Cancel active animations
+
     Animation.Cancel(self.Button)
     Animation.Cancel(self._label)
     Animation.Cancel(self._icon)
     Animation.Cancel(self._indicator)
+    Animation.Cancel(self.Page)
+
+    -- Destroy tab instances
 
     self.Button:Destroy()
     self.Page:Destroy()
 end
+
 
 return Tab
