@@ -1,73 +1,22 @@
-
--- AstralFlow UI
--- Centralized Regression Entry Point
-
-local ReplicatedStorage =
-    game:GetService("ReplicatedStorage")
-
-local TestRunner = require(
-    script.Parent.TestRunner
-)
-
+local RS = game:GetService('ReplicatedStorage')
+local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
-
--- Configuration:
--- "Modular", "Standalone", or "Both"
-
-local Mode = "Both"
-
-assert(
-    Mode == "Modular"
-        or Mode == "Standalone"
-        or Mode == "Both",
-    "Invalid regression mode"
-)
-
-local Runner = TestRunner.new()
-
--- Initial suite registration
-
-Runner:RegisterSuite({
-    Name = "Public API",
-    ExpectedTests = 13,
-    Run = require(Suites.PublicAPI),
-})
-
--- Distribution configuration
-
+local Mode = 'Both'
+assert(Mode == 'Both' or Mode == 'Modular' or Mode == 'Standalone')
+for _, Entry in {
+	{'Navigation',14}, {'BaseComponent',20,true}, {'Button',25},
+	{'Toggle',32}, {'Slider',39}, {'Input',43}, {'Dropdown',50},
+	{'Information',48}, {'PublicAPI',13}, {'PublicAnimation',16},
+	{'AnimationDiagnostics',24,true},
+	} do
+	Runner:RegisterSuite({Name=Entry[1], ExpectedTests=Entry[2], ModularOnly=Entry[3], Run=require(Suites[Entry[1]])})
+end
 local Distributions = {}
-
-if Mode == "Modular" or Mode == "Both" then
-    local Modular =
-        ReplicatedStorage:WaitForChild("AstralFlow")
-
-    table.insert(Distributions, {
-        Name = "Modular",
-        Library = require(Modular),
-
-        Animation = require(
-            Modular.Utilities.Tween
-        ),
-    })
+if Mode ~= 'Standalone' then
+	local M = RS:WaitForChild('AstralFlow')
+	table.insert(Distributions,{Name='Modular',Library=require(M),Animation=require(M.Utilities.Tween),BaseComponent=require(M.Components.BaseComponent)})
 end
-
-if Mode == "Standalone" or Mode == "Both" then
-    local Standalone =
-        ReplicatedStorage:WaitForChild(
-            "AstralFlowStandalone"
-        )
-
-    table.insert(Distributions, {
-        Name = "Standalone",
-        Library = require(Standalone),
-    })
+if Mode ~= 'Modular' then
+	table.insert(Distributions,{Name='Standalone',Library=require(RS:WaitForChild('AstralFlowStandalone'))})
 end
-
--- Execute all registered suites.
-
-local Summary = Runner:Run(Distributions)
-
-assert(
-    Summary.Success,
-    "[AstralFlow] Centralized regression failed"
-)
+assert(Runner:Run(Distributions).Success,'Regression failed')
