@@ -99,7 +99,6 @@ local function controlButton(
 	return button
 end
 
-
 local function clampToViewport(position: Vector2, size: Vector2, viewport: Vector2): Vector2
 	return Vector2.new(
 		math.clamp(position.X, 0, math.max(0, viewport.X - math.min(size.X, viewport.X))),
@@ -144,97 +143,32 @@ function Window:_rememberNormal()
 	end
 end
 
-
 function Window:CreateTab(Config: TabConfig): TabObject
-	assert(
-		not self.IsClosed,
-		"[AstralFlow] Cannot create a tab in a closed window"
-	)
+    assert(
+        not self.IsClosed,
+        "[AstralFlow] Cannot create a tab in a closed window"
+    )
 
-	assert(
-		type(Config) == "table"
-			and type(Config.Name) == "string"
-			and #Config.Name > 0,
-		"[AstralFlow] Tab requires a valid name"
-	)
-
-	assert(
-		self:GetTab(Config.Name) == nil,
-		"[AstralFlow] Tab already exists: " .. Config.Name
-	)
-
-	local Object = Tab.new(
-		Config,
-		self._tabContainer,
-		self.Content,
-		self._palette,
-		#self._tabs + 1
-	)
-
-	table.insert(self._tabs, Object)
-
-	self:_connect(Object.Button.Activated, function()
-		self:SelectTab(Object)
-	end)
-
-	if self._activeTab == nil then
-		self:SelectTab(Object)
-	end
-
-	return Object
+    return self._navigation:CreateTab(Config)
 end
 
 function Window:GetTab(Name: string): TabObject?
-	for _, Object in self._tabs do
-		if Object.Name == Name then
-			return Object
-		end
-	end
-
-	return nil
+    return self._navigation:GetTab(Name)
 end
 
 function Window:GetTabs(): { TabObject }
-	return table.clone(self._tabs)
+    return self._navigation:GetTabs()
 end
 
 function Window:GetActiveTab(): TabObject?
-	return self._activeTab
+    return self._navigation:GetActiveTab()
 end
 
 function Window:SelectTab(Target: string | TabObject)
-	if self.IsClosed then
-		return
-	end
+    if self.IsClosed then return end
 
-	local Object: TabObject?
-
-	if type(Target) == "string" then
-		Object = self:GetTab(Target)
-	else
-		Object = Target
-	end
-
-	assert(
-		Object ~= nil
-			and table.find(self._tabs, Object) ~= nil,
-		"[AstralFlow] Invalid tab for this window"
-	)
-
-	if self._activeTab == Object then
-		return
-	end
-
-	for _, Current in self._tabs do
-		Current:_setSelected(
-			Current == Object,
-			self._palette
-		)
-	end
-
-	self._activeTab = Object
+    self._navigation:SelectTab(Target)
 end
-
 
 function Window:SetTitle(title: string)
 	assert(type(title) == "string", "Window:SetTitle expects a string")
@@ -316,13 +250,7 @@ function Window:_applyTheme()
 	for _, button in self._controls do
 		self:_updateControl(button, true)
 	end
-	Animation.Play(self._tabContainer, {
-		ScrollBarImageColor3 = palette.Accent,
-	}, "Normal")
-
-	for _, Object in self._tabs do
-		Object:_applyTheme(palette)
-	end
+	self._navigation:SetPalette(palette)
 end
 
 function Window:SetTheme(name: string)
@@ -424,25 +352,36 @@ function Window:Restore()
 end
 
 function Window:Close()
-	if self.IsClosed then
-		return
-	end
+    if self.IsClosed then
+        return
+    end
 
-	self.IsClosed = true
+    self.IsClosed = true
 
-	for _, connection in self._connections do
-		connection:Disconnect()
-	end
+    for _, connection in self._connections do
+        connection:Disconnect()
+    end
 
-	table.clear(self._connections)
+    table.clear(self._connections)
 
-	Animation.Cancel(self.Root)
+    local Success, Error = pcall(function()
+        self._navigation:Destroy()
+    end)
 
-	for _, descendant in self.Root:GetDescendants() do
-		Animation.Cancel(descendant)
-	end
+    if not Success then
+        warn(
+            "[AstralFlow] Navigation cleanup failed:",
+            Error
+        )
+    end
 
-	self.Gui:Destroy()
+    Animation.Cancel(self.Root)
+
+    for _, descendant in self.Root:GetDescendants() do
+        Animation.Cancel(descendant)
+    end
+
+    self.Gui:Destroy()
 end
 
 Window.Destroy = Window.Close
@@ -563,31 +502,6 @@ function Window.new(config: Config): WindowObject
 		Position = UDim2.new(1, -1, 0, 0),
 		Size = UDim2.new(0, 1, 1, 0),
 	}, sidebar) :: Frame
-	local tabContainer = make("ScrollingFrame", {
-		Name = "TabContainer",
-
-		Position = UDim2.fromOffset(8, 12),
-		Size = UDim2.new(1, -16, 1, -24),
-
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-
-		CanvasSize = UDim2.fromOffset(0, 0),
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-
-		ScrollingDirection = Enum.ScrollingDirection.Y,
-		ScrollBarThickness = 2,
-		ScrollBarImageColor3 = palette.Accent,
-
-		ClipsDescendants = true,
-	}, sidebar) :: ScrollingFrame
-
-	UI.Padding(tabContainer, 2, 4, 2, 2)
-
-	UI.List(tabContainer, {
-		Padding = UDim.new(0, 5),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	})
 	local content = make("Frame", {
 		Name = "Content",
 		BackgroundTransparency = 1,
@@ -595,6 +509,11 @@ function Window.new(config: Config): WindowObject
 		Size = UDim2.new(1, -180, 1, 0),
 		ClipsDescendants = true,
 	}, body) :: Frame
+	local navigation = Navigation.new(
+    sidebar,
+    content,
+    palette
+)
 	local grip = make("TextButton", {
 		Name = "ResizeHandle",
 		AnchorPoint = Vector2.new(1, 1),
@@ -639,9 +558,7 @@ function Window.new(config: Config): WindowObject
 		_controls = { minimize, maximize, close },
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
-		_tabs = {} :: { TabObject },
-		_activeTab = nil :: TabObject?,
-		_tabContainer = tabContainer,
+		_navigation = navigation,
 	}, Window)
 
 	local dragStart: Vector2? = nil
