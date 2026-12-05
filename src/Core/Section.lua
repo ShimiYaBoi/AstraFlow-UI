@@ -7,6 +7,7 @@ local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Theme = require(script.Parent.Theme)
 local BaseComponent = require(script.Parent.Parent.Components.BaseComponent)
+local Button = require(script.Parent.Parent.Components.Button)
 
 local Section = {}
 Section.__index = Section
@@ -36,6 +37,8 @@ export type SectionObject = typeof(setmetatable({} :: {
 }, Section))
 
 export type ComponentObject = BaseComponent.ComponentObject
+export type ButtonConfig = Button.Config
+export type ButtonObject = Button.ButtonObject
 
 function Section.new(
     Config: Config,
@@ -247,6 +250,28 @@ end
 function Section:GetPalette(): Theme.Palette
     return table.clone(self._palette)
 end
+
+
+function Section:CreateButton(
+    Config: ButtonConfig
+): ButtonObject
+
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a button in a destroyed section"
+    )
+
+    local Object = Button.new(
+        Config,
+        self.Content,
+        self._palette
+    )
+
+    self:_registerComponent(Object)
+
+    return Object
+end
+
 
 -- Component management
 
