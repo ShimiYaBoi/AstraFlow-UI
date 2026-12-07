@@ -6586,7 +6586,7 @@ end
 __modules["Core/NotificationManager"] = function()
     
     -- AstralFlow UI | Core/NotificationManager.lua
-    -- Manages notification creation, registry and lifecycle.
+    -- Manages notification creation, stacking, queue and lifecycle.
     
     local UI = __require("Utilities/Instance")
     local Animation = __require("Utilities/Tween")
@@ -6600,6 +6600,8 @@ __modules["Core/NotificationManager"] = function()
     local SCREEN_MARGIN = 16
     local NOTIFICATION_SPACING = 8
     local NOTIFICATION_ZINDEX = 50
+    
+    local DEFAULT_MAX_VISIBLE = 5
     
     export type NotificationConfig = Notification.Config
     export type NotificationObject = Notification.NotificationObject
@@ -6615,18 +6617,71 @@ __modules["Core/NotificationManager"] = function()
                 _connections: { RBXScriptConnection },
     
                 _notifications: { NotificationObject },
+                _visibleNotifications: { NotificationObject },
+                _queuedNotifications: { NotificationObject },
+    
+                _maxVisibleNotifications: number,
                 _nextLayoutOrder: number,
+    
+                _isClearing: boolean,
+                _isPromoting: boolean,
             },
             NotificationManager
         )
     )
     
+    -- Collection helpers
+    
+    local function ValidateCapacity(Value: number): number
+        assert(
+            type(Value) == "number"
+                and Value > 0
+                and Value < math.huge
+                and Value % 1 == 0,
+            "[AstralFlow] MaxVisibleNotifications must be a finite positive integer"
+        )
+    
+        return Value
+    end
+    
+    function NotificationManager.ResolveCapacity(
+        Value: number?
+    ): number
+    
+        if Value == nil then
+            return DEFAULT_MAX_VISIBLE
+        end
+    
+        return ValidateCapacity(Value)
+    end
+    
+    local function RemoveObject(
+        Collection: { NotificationObject },
+        Object: NotificationObject
+    ): boolean
+    
+        local Index = table.find(Collection, Object)
+    
+        if not Index then
+            return false
+        end
+    
+        table.remove(Collection, Index)
+    
+        return true
+    end
+    
     -- Constructor
     
     function NotificationManager.new(
         Parent: ScreenGui,
-        Palette: Theme.Palette
-    ): NotificationManagerObject
+        Palette: Theme.Palette,
+        MaxVisibleNotifications: number?
+        ): NotificationManagerObject
+    
+        local Capacity = NotificationManager.ResolveCapacity(
+            MaxVisibleNotifications
+        )
     
         assert(
             typeof(Parent) == "Instance"
@@ -6656,7 +6711,6 @@ __modules["Core/NotificationManager"] = function()
     
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-    
             Active = false,
             ClipsDescendants = false,
     
@@ -6680,7 +6734,7 @@ __modules["Core/NotificationManager"] = function()
                 0,
                 NOTIFICATION_SPACING
             ),
-        })
+        }) :: UIListLayout
     
         local self: NotificationManagerObject = setmetatable({
             Container = Container,
@@ -6692,7 +6746,14 @@ __modules["Core/NotificationManager"] = function()
             _connections = {} :: { RBXScriptConnection },
     
             _notifications = {} :: { NotificationObject },
+            _visibleNotifications = {} :: { NotificationObject },
+            _queuedNotifications = {} :: { NotificationObject },
+    
+            _maxVisibleNotifications = Capacity,
             _nextLayoutOrder = 0,
+    
+            _isClearing = false,
+            _isPromoting = false,
         }, NotificationManager)
     
         table.insert(
@@ -6705,28 +6766,141 @@ __modules["Core/NotificationManager"] = function()
         return self
     end
     
+    -- Queue management
+    
+    function NotificationManager.SetMaxVisibleNotifications(
+        self: NotificationManagerObject,
+        Value: number
+    )
+        if self._destroyed then
+            return
+        end
+    
+        local Capacity = ValidateCapacity(Value)
+    
+        self._maxVisibleNotifications = Capacity
+    
+        self:_promoteQueued()
+    end
+    
+    function NotificationManager.GetMaxVisibleNotifications(
+        self: NotificationManagerObject
+    ): number
+    
+        return self._maxVisibleNotifications
+    end
+    
+    function NotificationManager._canPromote(
+        self: NotificationManagerObject
+    ): boolean
+    
+        return not self._destroyed
+            and not self._isClearing
+            and self.Container.Parent ~= nil
+            and #self._queuedNotifications > 0
+            and #self._visibleNotifications
+                < self._maxVisibleNotifications
+    end
+    
+    function NotificationManager._promoteQueued(
+        self: NotificationManagerObject
+    )
+        if self._isPromoting
+            or not self:_canPromote()
+        then
+            return
+        end
+    
+        self._isPromoting = true
+    
+        while self:_canPromote() do
+            -- FIFO: remove the oldest waiting object.
+    
+            local Object = table.remove(
+                self._queuedNotifications,
+                1
+            )
+    
+            if not Object then
+                break
+            end
+    
+            if Object:IsDestroyed() then
+                self:_unregister(Object)
+                continue
+            end
+    
+            -- Reserve the visible slot before activation.
+    
+            table.insert(
+                self._visibleNotifications,
+                Object
+            )
+    
+            local Success, Result = pcall(function()
+                return Object:_activate(self.Container)
+            end)
+    
+            -- An object may have been destroyed by an
+            -- external event during activation.
+    
+            if Object:IsDestroyed() then
+                continue
+            end
+    
+            if not Success or Result ~= true then
+                warn(
+                    "[AstralFlow] Notification activation failed: "
+                        .. tostring(Result)
+                )
+    
+                Object:Destroy()
+    
+                continue
+            end
+    
+            self._nextLayoutOrder += 1
+    
+            local Root = Object.Root
+    
+            if Root then
+                Root.LayoutOrder = self._nextLayoutOrder
+            end
+        end
+    
+        self._isPromoting = false
+    end
+    
     -- Notification registry
     
     function NotificationManager._unregister(
         self: NotificationManagerObject,
         Object: NotificationObject
     )
-        local Index = table.find(
+        local WasRegistered = RemoveObject(
             self._notifications,
             Object
         )
     
-        if Index then
-            table.remove(
-                self._notifications,
-                Index
-            )
-        end
+        RemoveObject(
+            self._visibleNotifications,
+            Object
+        )
     
-        -- Reset ordering when the registry becomes empty.
+        RemoveObject(
+            self._queuedNotifications,
+            Object
+        )
+    
+        -- Reset ordering only when every live
+        -- notification has been removed.
     
         if #self._notifications == 0 then
             self._nextLayoutOrder = 0
+        end
+    
+        if WasRegistered then
+            self:_promoteQueued()
         end
     end
     
@@ -6740,31 +6914,39 @@ __modules["Core/NotificationManager"] = function()
             "[AstralFlow] Cannot create a notification in a destroyed manager"
         )
     
-        local Object = Notification.new(
-            Config,
-            self._palette,
-            self.Container
+        assert(
+            not self._isClearing,
+            "[AstralFlow] Cannot create a notification while clearing notifications"
         )
     
-        self._nextLayoutOrder += 1
+        -- Validate configuration and construct the object
+        -- without allocating visual instances.
     
-        local Root = Object.Root
+        local Object = Notification._newQueued(
+            Config,
+            self._palette
+        )
     
-        if Root then
-            Root.LayoutOrder =
-                self._nextLayoutOrder
-        end
+        -- Register before activation.
     
         table.insert(
             self._notifications,
             Object
         )
     
-        -- Synchronize registry when the object is destroyed.
+        table.insert(
+            self._queuedNotifications,
+            Object
+        )
     
         Object._onDestroyed = function()
             self:_unregister(Object)
         end
+    
+        -- Activate immediately if a slot is available.
+        -- Otherwise, leave the object in the queue.
+    
+        self:_promoteQueued()
     
         return Object
     end
@@ -6787,11 +6969,48 @@ __modules["Core/NotificationManager"] = function()
         return #self._notifications
     end
     
+    function NotificationManager.GetVisibleNotifications(
+        self: NotificationManagerObject
+    ): { NotificationObject }
+    
+        return table.clone(
+            self._visibleNotifications
+        )
+    end
+    
+    function NotificationManager.GetVisibleNotificationCount(
+        self: NotificationManagerObject
+    ): number
+    
+        return #self._visibleNotifications
+    end
+    
+    function NotificationManager.GetQueuedNotifications(
+        self: NotificationManagerObject
+    ): { NotificationObject }
+    
+        return table.clone(
+            self._queuedNotifications
+        )
+    end
+    
+    function NotificationManager.GetQueuedNotificationCount(
+        self: NotificationManagerObject
+    ): number
+    
+        return #self._queuedNotifications
+    end
+    
     function NotificationManager.ClearNotifications(
         self: NotificationManagerObject
     )
-        -- Destroy from a snapshot because destruction
-        -- callbacks modify the original registry.
+        if self._isClearing then
+            return
+        end
+    
+        -- Suspend promotion during bulk destruction.
+    
+        self._isClearing = true
     
         local Snapshot = table.clone(
             self._notifications
@@ -6802,8 +7021,12 @@ __modules["Core/NotificationManager"] = function()
         end
     
         table.clear(self._notifications)
+        table.clear(self._visibleNotifications)
+        table.clear(self._queuedNotifications)
     
         self._nextLayoutOrder = 0
+    
+        self._isClearing = false
     end
     
     -- Theme management
@@ -6823,7 +7046,7 @@ __modules["Core/NotificationManager"] = function()
     
         self._palette = table.clone(Palette)
     
-        -- Propagate theme changes to existing notifications.
+        -- Includes both visible and queued objects.
     
         for _, Object in self._notifications do
             Object:_applyTheme(self._palette)
@@ -6854,6 +7077,8 @@ __modules["Core/NotificationManager"] = function()
             return
         end
     
+        -- Prevent promotion before destroying objects.
+    
         self._destroyed = true
     
         for _, Connection in self._connections do
@@ -6861,9 +7086,6 @@ __modules["Core/NotificationManager"] = function()
         end
     
         table.clear(self._connections)
-    
-        -- Explicitly destroy all registered objects.
-        -- This also cancels their timers and animations.
     
         self:ClearNotifications()
     
@@ -8063,13 +8285,14 @@ __modules["Core/Window"] = function()
     Window.__index = Window
     
     export type Config = {
-    	Title: string?,
-    	Subtitle: string?,
-    	Parent: Instance?,
-    	Size: Vector2?,
-    	MinSize: Vector2?,
-    	Accent: Color3?,
-    	Theme: string?,
+        Title: string?,
+        Subtitle: string?,
+        Parent: Instance?,
+        Size: Vector2?,
+        MinSize: Vector2?,
+        Accent: Color3?,
+        Theme: string?,
+        MaxVisibleNotifications: number?,
     }
     
     export type TabConfig = Navigation.TabConfig
@@ -8273,6 +8496,36 @@ __modules["Core/Window"] = function()
         end
     
         self._notificationManager:ClearNotifications()
+    end
+    
+    function Window:SetMaxVisibleNotifications(Value: number)
+        if self.IsClosed then
+            return
+        end
+    
+        self._notificationManager:SetMaxVisibleNotifications(
+            Value
+        )
+    end
+    
+    function Window:GetMaxVisibleNotifications(): number
+        return self._notificationManager:GetMaxVisibleNotifications()
+    end
+    
+    function Window:GetVisibleNotifications(): { NotificationObject }
+        return self._notificationManager:GetVisibleNotifications()
+    end
+    
+    function Window:GetVisibleNotificationCount(): number
+        return self._notificationManager:GetVisibleNotificationCount()
+    end
+    
+    function Window:GetQueuedNotifications(): { NotificationObject }
+        return self._notificationManager:GetQueuedNotifications()
+    end
+    
+    function Window:GetQueuedNotificationCount(): number
+        return self._notificationManager:GetQueuedNotificationCount()
     end
     
     function Window:SetTitle(title: string)
@@ -8504,9 +8757,15 @@ __modules["Core/Window"] = function()
     Window.Destroy = Window.Close
     
     function Window.new(config: Config): WindowObject
-    	config = config or {}
-    	local themeName = config.Theme or "Dark"
-    	local palette = Theme.Resolve(themeName, config.Accent)
+        config = config or {}
+    
+        local notificationCapacity =
+            NotificationManager.ResolveCapacity(
+                config.MaxVisibleNotifications
+            )
+    
+        local themeName = config.Theme or "Dark"
+        local palette = Theme.Resolve(themeName, config.Accent)
     	local requestedParent = config.Parent
     	if requestedParent == nil then
     		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -8633,7 +8892,8 @@ __modules["Core/Window"] = function()
     )
     	local notificationManager = NotificationManager.new(
     		gui,
-    		palette
+    		palette,
+    		notificationCapacity
     	)
     	local grip = make("TextButton", {
     		Name = "ResizeHandle",
@@ -8819,7 +9079,8 @@ __modules["Overlays/Notification"] = function()
         | "Error"
     
     export type NotificationState =
-        "Entering"
+        "Queued"
+        | "Entering"
         | "Visible"
         | "Dismissing"
         | "Destroyed"
@@ -9066,6 +9327,11 @@ __modules["Overlays/Notification"] = function()
             ZIndex = ZINDEX,
         }) :: Frame
     
+        -- Register the root immediately so partial
+        -- construction can be cleaned up safely.
+    
+        self.Root = Root
+    
         -- Animated notification card
     
         local Card = UI.Create("CanvasGroup", {
@@ -9294,8 +9560,6 @@ __modules["Overlays/Notification"] = function()
     
         -- Store references
     
-        self.Root = Root
-    
         self._visuals = {
             Root = Root,
             Card = Card,
@@ -9354,6 +9618,14 @@ __modules["Overlays/Notification"] = function()
         -- Parent after construction is complete.
     
         Root.Parent = Parent
+    
+        -- Parenting may trigger external instance events.
+        -- Do not start an entrance for a destroyed object.
+    
+        if self._destroyed then
+            return
+        end
+    
         self:_playEntrance()
     end
     
@@ -9499,6 +9771,48 @@ __modules["Overlays/Notification"] = function()
         return self
     end
     
+    -- Deferred notification construction
+    
+    function Notification._newQueued(
+        Settings: Config?,
+        Palette: Theme.Palette
+    ): NotificationObject
+    
+        local self = Notification.new(
+            Settings,
+            Palette,
+            nil
+        )
+    
+        self._state = "Queued"
+    
+        return self
+    end
+    
+    function Notification._activate(
+        self: NotificationObject,
+        Parent: Frame
+    ): boolean
+    
+        if self._destroyed
+            or self._state ~= "Queued"
+            or self.Root ~= nil
+            or self._visuals ~= nil
+        then
+            return false
+        end
+    
+        assert(
+            typeof(Parent) == "Instance"
+                and Parent:IsA("Frame"),
+            "[AstralFlow] Notification parent must be a Frame"
+        )
+    
+        self:_buildVisuals(Parent)
+    
+        return not self._destroyed
+    end
+    
     -- Configuration getters
     
     function Notification.GetTitle(
@@ -9552,7 +9866,8 @@ __modules["Overlays/Notification"] = function()
     
         return not self._destroyed
             and (
-                self._state == "Entering"
+                self._state == "Queued"
+                or self._state == "Entering"
                 or self._state == "Visible"
             )
     end
@@ -9944,6 +10259,13 @@ __modules["Overlays/Notification"] = function()
     ): NotificationState
     
         return self._state
+    end
+    
+    function Notification.IsQueued(
+        self: NotificationObject
+    ): boolean
+    
+        return self._state == "Queued"
     end
     
     function Notification.IsEntering(
