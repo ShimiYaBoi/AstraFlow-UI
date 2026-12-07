@@ -25,6 +25,9 @@ export type Config = {
 }
 
 export type TabConfig = Navigation.TabConfig
+export type NotificationConfig = NotificationManager.NotificationConfig
+
+export type NotificationObject = NotificationManager.NotificationObject
 
 type TabObject = Navigation.TabObject
 type NavigationObject = Navigation.NavigationObject
@@ -192,6 +195,36 @@ function Window:ClearTabs()
     if self.IsClosed then return end
 
     self._navigation:ClearTabs()
+end
+
+-- Notification API
+
+function Window:Notify(
+    Config: NotificationConfig?
+): NotificationObject
+
+    assert(
+        not self.IsClosed,
+        "[AstralFlow] Cannot create a notification in a closed window"
+    )
+
+    return self._notificationManager:Notify(Config)
+end
+
+function Window:GetNotifications(): { NotificationObject }
+    return self._notificationManager:GetNotifications()
+end
+
+function Window:GetNotificationCount(): number
+    return self._notificationManager:GetNotificationCount()
+end
+
+function Window:ClearNotifications()
+    if self.IsClosed then
+        return
+    end
+
+    self._notificationManager:ClearNotifications()
 end
 
 function Window:SetTitle(title: string)

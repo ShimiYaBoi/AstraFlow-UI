@@ -1,11 +1,12 @@
 
 --!strict
 -- AstralFlow UI | Core/NotificationManager.lua
--- Manages notification containers and lifecycle.
+-- Manages notification creation, registry and lifecycle.
 
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Theme = require(script.Parent.Theme)
+local Notification = require(script.Parent.Parent.Overlays.Notification)
 
 local NotificationManager = {}
 NotificationManager.__index = NotificationManager
@@ -14,6 +15,9 @@ local CONTAINER_WIDTH = 320
 local SCREEN_MARGIN = 16
 local NOTIFICATION_SPACING = 8
 local NOTIFICATION_ZINDEX = 50
+
+export type NotificationConfig = Notification.Config
+export type NotificationObject = Notification.NotificationObject
 
 export type NotificationManagerObject = typeof(
     setmetatable(
@@ -24,10 +28,15 @@ export type NotificationManagerObject = typeof(
             _palette: Theme.Palette,
             _destroyed: boolean,
             _connections: { RBXScriptConnection },
+
+            _notifications: { NotificationObject },
+            _nextLayoutOrder: number,
         },
         NotificationManager
     )
 )
+
+-- Constructor
 
 function NotificationManager.new(
     Parent: ScreenGui,
@@ -96,6 +105,9 @@ function NotificationManager.new(
         _destroyed = false,
 
         _connections = {} :: { RBXScriptConnection },
+
+        _notifications = {} :: { NotificationObject },
+        _nextLayoutOrder = 0,
     }, NotificationManager)
 
     table.insert(
@@ -106,6 +118,107 @@ function NotificationManager.new(
     )
 
     return self
+end
+
+-- Notification registry
+
+function NotificationManager._unregister(
+    self: NotificationManagerObject,
+    Object: NotificationObject
+)
+    local Index = table.find(
+        self._notifications,
+        Object
+    )
+
+    if Index then
+        table.remove(
+            self._notifications,
+            Index
+        )
+    end
+
+    -- Reset ordering when the registry becomes empty.
+
+    if #self._notifications == 0 then
+        self._nextLayoutOrder = 0
+    end
+end
+
+function NotificationManager.Notify(
+    self: NotificationManagerObject,
+    Config: NotificationConfig?
+): NotificationObject
+
+    assert(
+        not self._destroyed,
+        "[AstralFlow] Cannot create a notification in a destroyed manager"
+    )
+
+    local Object = Notification.new(
+        Config,
+        self._palette,
+        self.Container
+    )
+
+    self._nextLayoutOrder += 1
+
+    local Root = Object.Root
+
+    if Root then
+        Root.LayoutOrder =
+            self._nextLayoutOrder
+    end
+
+    table.insert(
+        self._notifications,
+        Object
+    )
+
+    -- Synchronize registry when the object is destroyed.
+
+    Object._onDestroyed = function()
+        self:_unregister(Object)
+    end
+
+    return Object
+end
+
+-- Collection management
+
+function NotificationManager.GetNotifications(
+    self: NotificationManagerObject
+): { NotificationObject }
+
+    return table.clone(
+        self._notifications
+    )
+end
+
+function NotificationManager.GetNotificationCount(
+    self: NotificationManagerObject
+): number
+
+    return #self._notifications
+end
+
+function NotificationManager.ClearNotifications(
+    self: NotificationManagerObject
+)
+    -- Destroy from a snapshot because destruction
+    -- callbacks modify the original registry.
+
+    local Snapshot = table.clone(
+        self._notifications
+    )
+
+    for _, Object in Snapshot do
+        Object:Destroy()
+    end
+
+    table.clear(self._notifications)
+
+    self._nextLayoutOrder = 0
 end
 
 -- Theme management
@@ -124,6 +237,12 @@ function NotificationManager.SetPalette(
     )
 
     self._palette = table.clone(Palette)
+
+    -- Propagate theme changes to existing notifications.
+
+    for _, Object in self._notifications do
+        Object:_applyTheme(self._palette)
+    end
 end
 
 function NotificationManager.GetPalette(
@@ -157,6 +276,11 @@ function NotificationManager._dispose(
     end
 
     table.clear(self._connections)
+
+    -- Explicitly destroy all registered objects.
+    -- This also cancels their timers and animations.
+
+    self:ClearNotifications()
 
     Animation.Cancel(self.Container)
 
