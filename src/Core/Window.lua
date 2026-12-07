@@ -9,6 +9,7 @@ local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
 local Navigation = require(script.Parent.Navigation)
+local NotificationManager = require(script.Parent.NotificationManager)
 
 local Window = {}
 Window.__index = Window
@@ -27,6 +28,7 @@ export type TabConfig = Navigation.TabConfig
 
 type TabObject = Navigation.TabObject
 type NavigationObject = Navigation.NavigationObject
+type NotificationManagerObject = NotificationManager.NotificationManagerObject
 
 type WindowObject = typeof(setmetatable({} :: {
 	Gui: ScreenGui,
@@ -60,6 +62,7 @@ type WindowObject = typeof(setmetatable({} :: {
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
 	_navigation: NavigationObject,
+	_notificationManager: NotificationManagerObject,
 }, Window))
 
 local HEADER_HEIGHT = 54
@@ -272,6 +275,7 @@ function Window:_applyTheme()
 		self:_updateControl(button, true)
 	end
 	self._navigation:SetPalette(palette)
+	self._notificationManager:SetPalette(palette)
 end
 
 function Window:SetTheme(name: string)
@@ -395,6 +399,17 @@ function Window:Close()
             Error
         )
     end
+
+	local NotificationSuccess, NotificationError = pcall(function()
+    	self._notificationManager:Destroy()
+	end)
+
+	if not NotificationSuccess then
+    	warn(
+        	"[AstralFlow] Notification cleanup failed:",
+			NotificationError
+    	)
+	end
 
     Animation.Cancel(self.Root)
 
@@ -535,6 +550,10 @@ function Window.new(config: Config): WindowObject
     content,
     palette
 )
+	local notificationManager = NotificationManager.new(
+		gui,
+		palette
+	)
 	local grip = make("TextButton", {
 		Name = "ResizeHandle",
 		AnchorPoint = Vector2.new(1, 1),
@@ -580,6 +599,7 @@ function Window.new(config: Config): WindowObject
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
 		_navigation = navigation,
+		_notificationManager = notificationManager,
 	}, Window)
 
 	local dragStart: Vector2? = nil

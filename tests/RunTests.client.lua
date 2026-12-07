@@ -16,6 +16,7 @@ for _, Entry in {
 	{'PublicAnimation',16},
 	{'AnimationDiagnostics',24,true},
 	{'MixedIntegration',30},
+	{'NotificationFoundation',24},
 } do
 	Runner:RegisterSuite({
 		Name = Entry[1],
