@@ -1,7 +1,7 @@
 
 --!strict
 -- AstralFlow UI | Core/NotificationManager.lua
--- Manages notification creation, registry and lifecycle.
+-- Manages notification creation, stacking, queue and lifecycle.
 
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
@@ -15,6 +15,8 @@ local CONTAINER_WIDTH = 320
 local SCREEN_MARGIN = 16
 local NOTIFICATION_SPACING = 8
 local NOTIFICATION_ZINDEX = 50
+
+local DEFAULT_MAX_VISIBLE = 5
 
 export type NotificationConfig = Notification.Config
 export type NotificationObject = Notification.NotificationObject
@@ -30,18 +32,71 @@ export type NotificationManagerObject = typeof(
             _connections: { RBXScriptConnection },
 
             _notifications: { NotificationObject },
+            _visibleNotifications: { NotificationObject },
+            _queuedNotifications: { NotificationObject },
+
+            _maxVisibleNotifications: number,
             _nextLayoutOrder: number,
+
+            _isClearing: boolean,
+            _isPromoting: boolean,
         },
         NotificationManager
     )
 )
 
+-- Collection helpers
+
+local function ValidateCapacity(Value: number): number
+    assert(
+        type(Value) == "number"
+            and Value > 0
+            and Value < math.huge
+            and Value % 1 == 0,
+        "[AstralFlow] MaxVisibleNotifications must be a finite positive integer"
+    )
+
+    return Value
+end
+
+function NotificationManager.ResolveCapacity(
+    Value: number?
+): number
+
+    if Value == nil then
+        return DEFAULT_MAX_VISIBLE
+    end
+
+    return ValidateCapacity(Value)
+end
+
+local function RemoveObject(
+    Collection: { NotificationObject },
+    Object: NotificationObject
+): boolean
+
+    local Index = table.find(Collection, Object)
+
+    if not Index then
+        return false
+    end
+
+    table.remove(Collection, Index)
+
+    return true
+end
+
 -- Constructor
 
 function NotificationManager.new(
     Parent: ScreenGui,
-    Palette: Theme.Palette
-): NotificationManagerObject
+    Palette: Theme.Palette,
+    MaxVisibleNotifications: number?
+    ): NotificationManagerObject
+
+    local Capacity = NotificationManager.ResolveCapacity(
+        MaxVisibleNotifications
+    )
 
     assert(
         typeof(Parent) == "Instance"
@@ -71,7 +126,6 @@ function NotificationManager.new(
 
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-
         Active = false,
         ClipsDescendants = false,
 
@@ -95,7 +149,7 @@ function NotificationManager.new(
             0,
             NOTIFICATION_SPACING
         ),
-    })
+    }) :: UIListLayout
 
     local self: NotificationManagerObject = setmetatable({
         Container = Container,
@@ -107,7 +161,14 @@ function NotificationManager.new(
         _connections = {} :: { RBXScriptConnection },
 
         _notifications = {} :: { NotificationObject },
+        _visibleNotifications = {} :: { NotificationObject },
+        _queuedNotifications = {} :: { NotificationObject },
+
+        _maxVisibleNotifications = Capacity,
         _nextLayoutOrder = 0,
+
+        _isClearing = false,
+        _isPromoting = false,
     }, NotificationManager)
 
     table.insert(
@@ -120,28 +181,141 @@ function NotificationManager.new(
     return self
 end
 
+-- Queue management
+
+function NotificationManager.SetMaxVisibleNotifications(
+    self: NotificationManagerObject,
+    Value: number
+)
+    if self._destroyed then
+        return
+    end
+
+    local Capacity = ValidateCapacity(Value)
+
+    self._maxVisibleNotifications = Capacity
+
+    self:_promoteQueued()
+end
+
+function NotificationManager.GetMaxVisibleNotifications(
+    self: NotificationManagerObject
+): number
+
+    return self._maxVisibleNotifications
+end
+
+function NotificationManager._canPromote(
+    self: NotificationManagerObject
+): boolean
+
+    return not self._destroyed
+        and not self._isClearing
+        and self.Container.Parent ~= nil
+        and #self._queuedNotifications > 0
+        and #self._visibleNotifications
+            < self._maxVisibleNotifications
+end
+
+function NotificationManager._promoteQueued(
+    self: NotificationManagerObject
+)
+    if self._isPromoting
+        or not self:_canPromote()
+    then
+        return
+    end
+
+    self._isPromoting = true
+
+    while self:_canPromote() do
+        -- FIFO: remove the oldest waiting object.
+
+        local Object = table.remove(
+            self._queuedNotifications,
+            1
+        )
+
+        if not Object then
+            break
+        end
+
+        if Object:IsDestroyed() then
+            self:_unregister(Object)
+            continue
+        end
+
+        -- Reserve the visible slot before activation.
+
+        table.insert(
+            self._visibleNotifications,
+            Object
+        )
+
+        local Success, Result = pcall(function()
+            return Object:_activate(self.Container)
+        end)
+
+        -- An object may have been destroyed by an
+        -- external event during activation.
+
+        if Object:IsDestroyed() then
+            continue
+        end
+
+        if not Success or Result ~= true then
+            warn(
+                "[AstralFlow] Notification activation failed: "
+                    .. tostring(Result)
+            )
+
+            Object:Destroy()
+
+            continue
+        end
+
+        self._nextLayoutOrder += 1
+
+        local Root = Object.Root
+
+        if Root then
+            Root.LayoutOrder = self._nextLayoutOrder
+        end
+    end
+
+    self._isPromoting = false
+end
+
 -- Notification registry
 
 function NotificationManager._unregister(
     self: NotificationManagerObject,
     Object: NotificationObject
 )
-    local Index = table.find(
+    local WasRegistered = RemoveObject(
         self._notifications,
         Object
     )
 
-    if Index then
-        table.remove(
-            self._notifications,
-            Index
-        )
-    end
+    RemoveObject(
+        self._visibleNotifications,
+        Object
+    )
 
-    -- Reset ordering when the registry becomes empty.
+    RemoveObject(
+        self._queuedNotifications,
+        Object
+    )
+
+    -- Reset ordering only when every live
+    -- notification has been removed.
 
     if #self._notifications == 0 then
         self._nextLayoutOrder = 0
+    end
+
+    if WasRegistered then
+        self:_promoteQueued()
     end
 end
 
@@ -155,31 +329,39 @@ function NotificationManager.Notify(
         "[AstralFlow] Cannot create a notification in a destroyed manager"
     )
 
-    local Object = Notification.new(
-        Config,
-        self._palette,
-        self.Container
+    assert(
+        not self._isClearing,
+        "[AstralFlow] Cannot create a notification while clearing notifications"
     )
 
-    self._nextLayoutOrder += 1
+    -- Validate configuration and construct the object
+    -- without allocating visual instances.
 
-    local Root = Object.Root
+    local Object = Notification._newQueued(
+        Config,
+        self._palette
+    )
 
-    if Root then
-        Root.LayoutOrder =
-            self._nextLayoutOrder
-    end
+    -- Register before activation.
 
     table.insert(
         self._notifications,
         Object
     )
 
-    -- Synchronize registry when the object is destroyed.
+    table.insert(
+        self._queuedNotifications,
+        Object
+    )
 
     Object._onDestroyed = function()
         self:_unregister(Object)
     end
+
+    -- Activate immediately if a slot is available.
+    -- Otherwise, leave the object in the queue.
+
+    self:_promoteQueued()
 
     return Object
 end
@@ -202,11 +384,48 @@ function NotificationManager.GetNotificationCount(
     return #self._notifications
 end
 
+function NotificationManager.GetVisibleNotifications(
+    self: NotificationManagerObject
+): { NotificationObject }
+
+    return table.clone(
+        self._visibleNotifications
+    )
+end
+
+function NotificationManager.GetVisibleNotificationCount(
+    self: NotificationManagerObject
+): number
+
+    return #self._visibleNotifications
+end
+
+function NotificationManager.GetQueuedNotifications(
+    self: NotificationManagerObject
+): { NotificationObject }
+
+    return table.clone(
+        self._queuedNotifications
+    )
+end
+
+function NotificationManager.GetQueuedNotificationCount(
+    self: NotificationManagerObject
+): number
+
+    return #self._queuedNotifications
+end
+
 function NotificationManager.ClearNotifications(
     self: NotificationManagerObject
 )
-    -- Destroy from a snapshot because destruction
-    -- callbacks modify the original registry.
+    if self._isClearing then
+        return
+    end
+
+    -- Suspend promotion during bulk destruction.
+
+    self._isClearing = true
 
     local Snapshot = table.clone(
         self._notifications
@@ -217,8 +436,12 @@ function NotificationManager.ClearNotifications(
     end
 
     table.clear(self._notifications)
+    table.clear(self._visibleNotifications)
+    table.clear(self._queuedNotifications)
 
     self._nextLayoutOrder = 0
+
+    self._isClearing = false
 end
 
 -- Theme management
@@ -238,7 +461,7 @@ function NotificationManager.SetPalette(
 
     self._palette = table.clone(Palette)
 
-    -- Propagate theme changes to existing notifications.
+    -- Includes both visible and queued objects.
 
     for _, Object in self._notifications do
         Object:_applyTheme(self._palette)
@@ -269,6 +492,8 @@ function NotificationManager._dispose(
         return
     end
 
+    -- Prevent promotion before destroying objects.
+
     self._destroyed = true
 
     for _, Connection in self._connections do
@@ -276,9 +501,6 @@ function NotificationManager._dispose(
     end
 
     table.clear(self._connections)
-
-    -- Explicitly destroy all registered objects.
-    -- This also cancels their timers and animations.
 
     self:ClearNotifications()
 

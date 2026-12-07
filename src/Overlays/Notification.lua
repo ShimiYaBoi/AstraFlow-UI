@@ -20,7 +20,8 @@ export type NotificationType =
     | "Error"
 
 export type NotificationState =
-    "Entering"
+    "Queued"
+    | "Entering"
     | "Visible"
     | "Dismissing"
     | "Destroyed"
@@ -267,6 +268,11 @@ function Notification._buildVisuals(
         ZIndex = ZINDEX,
     }) :: Frame
 
+    -- Register the root immediately so partial
+    -- construction can be cleaned up safely.
+
+    self.Root = Root
+
     -- Animated notification card
 
     local Card = UI.Create("CanvasGroup", {
@@ -495,8 +501,6 @@ function Notification._buildVisuals(
 
     -- Store references
 
-    self.Root = Root
-
     self._visuals = {
         Root = Root,
         Card = Card,
@@ -555,6 +559,14 @@ function Notification._buildVisuals(
     -- Parent after construction is complete.
 
     Root.Parent = Parent
+
+    -- Parenting may trigger external instance events.
+    -- Do not start an entrance for a destroyed object.
+
+    if self._destroyed then
+        return
+    end
+
     self:_playEntrance()
 end
 
@@ -700,6 +712,48 @@ function Notification.new(
     return self
 end
 
+-- Deferred notification construction
+
+function Notification._newQueued(
+    Settings: Config?,
+    Palette: Theme.Palette
+): NotificationObject
+
+    local self = Notification.new(
+        Settings,
+        Palette,
+        nil
+    )
+
+    self._state = "Queued"
+
+    return self
+end
+
+function Notification._activate(
+    self: NotificationObject,
+    Parent: Frame
+): boolean
+
+    if self._destroyed
+        or self._state ~= "Queued"
+        or self.Root ~= nil
+        or self._visuals ~= nil
+    then
+        return false
+    end
+
+    assert(
+        typeof(Parent) == "Instance"
+            and Parent:IsA("Frame"),
+        "[AstralFlow] Notification parent must be a Frame"
+    )
+
+    self:_buildVisuals(Parent)
+
+    return not self._destroyed
+end
+
 -- Configuration getters
 
 function Notification.GetTitle(
@@ -753,7 +807,8 @@ function Notification._canUpdate(
 
     return not self._destroyed
         and (
-            self._state == "Entering"
+            self._state == "Queued"
+            or self._state == "Entering"
             or self._state == "Visible"
         )
 end
@@ -1145,6 +1200,13 @@ function Notification.GetState(
 ): NotificationState
 
     return self._state
+end
+
+function Notification.IsQueued(
+    self: NotificationObject
+): boolean
+
+    return self._state == "Queued"
 end
 
 function Notification.IsEntering(

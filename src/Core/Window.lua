@@ -15,13 +15,14 @@ local Window = {}
 Window.__index = Window
 
 export type Config = {
-	Title: string?,
-	Subtitle: string?,
-	Parent: Instance?,
-	Size: Vector2?,
-	MinSize: Vector2?,
-	Accent: Color3?,
-	Theme: string?,
+    Title: string?,
+    Subtitle: string?,
+    Parent: Instance?,
+    Size: Vector2?,
+    MinSize: Vector2?,
+    Accent: Color3?,
+    Theme: string?,
+    MaxVisibleNotifications: number?,
 }
 
 export type TabConfig = Navigation.TabConfig
@@ -225,6 +226,36 @@ function Window:ClearNotifications()
     end
 
     self._notificationManager:ClearNotifications()
+end
+
+function Window:SetMaxVisibleNotifications(Value: number)
+    if self.IsClosed then
+        return
+    end
+
+    self._notificationManager:SetMaxVisibleNotifications(
+        Value
+    )
+end
+
+function Window:GetMaxVisibleNotifications(): number
+    return self._notificationManager:GetMaxVisibleNotifications()
+end
+
+function Window:GetVisibleNotifications(): { NotificationObject }
+    return self._notificationManager:GetVisibleNotifications()
+end
+
+function Window:GetVisibleNotificationCount(): number
+    return self._notificationManager:GetVisibleNotificationCount()
+end
+
+function Window:GetQueuedNotifications(): { NotificationObject }
+    return self._notificationManager:GetQueuedNotifications()
+end
+
+function Window:GetQueuedNotificationCount(): number
+    return self._notificationManager:GetQueuedNotificationCount()
 end
 
 function Window:SetTitle(title: string)
@@ -456,9 +487,15 @@ end
 Window.Destroy = Window.Close
 
 function Window.new(config: Config): WindowObject
-	config = config or {}
-	local themeName = config.Theme or "Dark"
-	local palette = Theme.Resolve(themeName, config.Accent)
+    config = config or {}
+
+    local notificationCapacity =
+        NotificationManager.ResolveCapacity(
+            config.MaxVisibleNotifications
+        )
+
+    local themeName = config.Theme or "Dark"
+    local palette = Theme.Resolve(themeName, config.Accent)
 	local requestedParent = config.Parent
 	if requestedParent == nil then
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -585,7 +622,8 @@ function Window.new(config: Config): WindowObject
 )
 	local notificationManager = NotificationManager.new(
 		gui,
-		palette
+		palette,
+		notificationCapacity
 	)
 	local grip = make("TextButton", {
 		Name = "ResizeHandle",

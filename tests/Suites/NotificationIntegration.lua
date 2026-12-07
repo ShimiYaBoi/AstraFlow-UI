@@ -26,6 +26,7 @@ return function(Context)
 		Subtitle = "Stage 9.2.6",
 		Theme = "Dark",
 		Size = Vector2.new(680, 440),
+		MaxVisibleNotifications = 20,
 	})
 
 	local Manager = Window._notificationManager
