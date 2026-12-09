@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both"
+local Mode = "Modular"
 
 assert(
     Mode == "Both"
@@ -39,6 +39,13 @@ for _, Entry in {
     {"NotificationQueue", 40},
     {"NotificationQueuePublicAPI", 40},
     {"NotificationQueueEdgeCases", 30, true},
+
+    -- Dialog regression suites
+    {"DialogFoundation", 60, true},
+    {"DialogVisuals", 24, true},
+    {"DialogInteraction", 30, true},
+    {"DialogWindowIntegration", 40},
+    {"DialogEdgeCases", 30},
 } do
     Runner:RegisterSuite({
         Name = Entry[1],
@@ -76,3 +83,4 @@ assert(
     Runner:Run(Distributions).Success,
     "Regression failed"
 )
+
