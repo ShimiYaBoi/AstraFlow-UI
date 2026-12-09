@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Modular"
+local Mode = "Both"
 
 assert(
     Mode == "Both"
