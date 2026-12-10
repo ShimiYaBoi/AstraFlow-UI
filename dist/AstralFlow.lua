@@ -9206,7 +9206,9 @@ __modules["Overlays/Dialog"] = function()
     export type ResultCallback = (...any) -> ()
     
     export type ValidationCallback =
-        (DialogValue) -> (boolean, string?)
+        (DialogValue?) -> (boolean, string?)
+    
+    export type ChangedCallback = (DialogValue?) -> ()
     
     export type ButtonConfig = {
         Name: string,
@@ -9241,6 +9243,7 @@ __modules["Overlays/Dialog"] = function()
     
         Callback: ResultCallback?,
         OnClose: ((CloseReason) -> ())?,
+        OnChanged: ChangedCallback?,
     
         ButtonText: string?,
         ConfirmText: string?,
@@ -9274,6 +9277,7 @@ __modules["Overlays/Dialog"] = function()
     
         Callback: ResultCallback?,
         OnClose: ((CloseReason) -> ())?,
+        OnChanged: ChangedCallback?,
     
         ButtonText: string,
         ConfirmText: string,
@@ -9315,6 +9319,9 @@ __modules["Overlays/Dialog"] = function()
         ThemeBindings: { (Theme.Palette) -> () },
         Backdrop: TextButton,
         Offset: NumberValue,
+        Input: TextBox?,
+        InputAction: TextButton?,
+        OptionRows: { TextButton },
     }
     
     -- Object type
@@ -9339,6 +9346,11 @@ __modules["Overlays/Dialog"] = function()
                 _busy: boolean,
     
                 _config: ResolvedConfig,
+                _value: DialogValue?,
+                _valid: boolean,
+                _validationError: string?,
+                _validationVersion: number,
+                _validating: boolean,
                 _palette: Theme.Palette,
                 _state: DialogState,
                 _destroyed: boolean,
@@ -9561,6 +9573,49 @@ __modules["Overlays/Dialog"] = function()
         return Value
     end
     
+    -- Current values are independent of the original configuration.
+    local function NormalizeValue(Config: ResolvedConfig, Value: DialogValue?): DialogValue?
+        if Config.Style == "Input" then
+            assert(type(Value) == "string", "[AstralFlow] Input dialog Value must be a string")
+            assert(Config.MaxLength == nil or #Value <= Config.MaxLength,
+                "[AstralFlow] Input dialog Value exceeds MaxLength")
+            return Value
+        elseif Config.Style == "Options" then
+            if Config.Multi then
+                ValidateStringArray(Value, "Value")
+                assert(type(Value) == "table")
+                for _, Item in ipairs(Value) do
+                    assert(table.find(Config.Options, Item) ~= nil,
+                        "[AstralFlow] Dialog Value contains an unknown option")
+                end
+                local Ordered: { string } = {}
+                for _, Option in ipairs(Config.Options) do
+                    if table.find(Value, Option) then
+                        table.insert(Ordered, Option)
+                    end
+                end
+                return Ordered
+            end
+            assert(Value == nil or type(Value) == "string",
+                "[AstralFlow] Options dialog Value must be a string or nil")
+            assert(Value == nil or table.find(Config.Options, Value) ~= nil,
+                "[AstralFlow] Dialog Value is not a valid option")
+            return Value
+        end
+        return nil
+    end
+    
+    local function ValuesEqual(A: DialogValue?, B: DialogValue?): boolean
+        if type(A) == "table" and type(B) == "table" then
+            if #A ~= #B then return false end
+            for Index, Item in ipairs(A) do
+                if B[Index] ~= Item then return false end
+            end
+            return true
+        end
+        return A == B
+    end
+    
     local function CloneConfig(
         Settings: ResolvedConfig
     ): ResolvedConfig
@@ -9636,6 +9691,9 @@ __modules["Overlays/Dialog"] = function()
     
         ValidateCallback(Options.Callback, "Callback")
         ValidateCallback(Options.OnClose, "OnClose")
+        ValidateCallback(Options.OnChanged, "OnChanged")
+        assert(Options.OnChanged == nil or Style == "Input" or Style == "Options",
+            "[AstralFlow] Dialog OnChanged requires Input or Options style")
         ValidateCallback(Options.Validate, "Validate")
     
         ValidateBoolean(Options.Required, "Required")
@@ -9825,6 +9883,7 @@ __modules["Overlays/Dialog"] = function()
     
             Callback = Options.Callback,
             OnClose = Options.OnClose,
+            OnChanged = Options.OnChanged,
     
             ButtonText = Options.ButtonText or "Okay",
     
@@ -10008,29 +10067,63 @@ __modules["Overlays/Dialog"] = function()
         end)
     
         local Config = self._config
-        local Content = UI.Create("Frame", {
-            Name = "Content",
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 3,
-            Visible = Config.Style == "Input" or Config.Style == "Options",
-        }, Root) :: Frame
-        UI.List(Content, { Padding = UDim.new(0, 6) })
+        -- Preserve Content.OptionN paths while bounding the option viewport.
+        local Content: GuiObject
+        if Config.Style == "Options" then
+            Content = UI.Create("ScrollingFrame", {
+                Name = "Content",
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, 0, 0, math.min(184, #Config.Options * 38 - 4)),
+                CanvasSize = UDim2.fromOffset(0, 0),
+                ScrollingDirection = Enum.ScrollingDirection.Y,
+                ScrollBarThickness = 4,
+                VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+                ClipsDescendants = true,
+                LayoutOrder = 3,
+            }, Root) :: ScrollingFrame
+        else
+            Content = UI.Create("Frame", {
+                Name = "Content",
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                LayoutOrder = 3,
+                Visible = Config.Style == "Input",
+            }, Root) :: Frame
+        end
+        local ContentLayout = UI.List(Content, { Padding = UDim.new(0, 6) })
+        local OptionRows: { TextButton } = {}
+        if Content:IsA("ScrollingFrame") then
+            local Scroll = Content
+            UI.Padding(Scroll, 1, 1, 1, 1)
+            local function UpdateCanvas()
+                if self._destroyed then return end
+                local Height = math.max(0, ContentLayout.AbsoluteContentSize.Y) + 2
+                Scroll.CanvasSize = UDim2.fromOffset(0, Height)
+                Scroll.Size = UDim2.new(1, 0, 0, math.min(184, Height))
+            end
+            table.insert(self._connections, ContentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(UpdateCanvas))
+            Bind(function(P) Scroll.ScrollBarImageColor3 = P.Muted end)
+        end
     
+        local InputField: TextBox? = nil
+        local InputAction: TextButton? = nil
         if Config.Style == "Input" then
             local Input = UI.Create("TextBox", {
                 Name = "Input",
                 Size = UDim2.new(1, 0, 0, 36),
                 BorderSizePixel = 0,
-                Text = if type(Config.Default) == "string" then Config.Default else "",
+                Text = if type(self._value) == "string" then self._value else "",
                 PlaceholderText = Config.Placeholder,
                 TextEditable = false,
+                MultiLine = false,
                 ClearTextOnFocus = false,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 Font = Enum.Font.Gotham,
                 TextSize = 13,
             }, Content) :: TextBox
+            InputField = Input
             UI.Corner(Input, 6)
             UI.Padding(Input, 10, 10)
             local InputStroke = UI.Stroke(Input, Palette.Border)
@@ -10038,11 +10131,13 @@ __modules["Overlays/Dialog"] = function()
                 Input.BackgroundColor3 = P.Input
                 Input.TextColor3 = P.Text
                 Input.PlaceholderColor3 = P.Muted
-                InputStroke.Color = P.Border
+                InputStroke.Color = if self._validationError then P.Error else P.Border
+                local Text = if type(self._value) == "string" then self._value else ""
+                if Input.Text ~= Text then Input.Text = Text end
             end)
         elseif Config.Style == "Options" then
             for Index, Option in ipairs(Config.Options) do
-                local Default = Config.Default
+                local Default = self._value
                 local Selected = if type(Default) == "table"
                     then table.find(Default, Option) ~= nil
                     else Default == Option
@@ -10060,13 +10155,25 @@ __modules["Overlays/Dialog"] = function()
                     TextSize = 13,
                     Font = Enum.Font.Gotham,
                     AutoButtonColor = false,
-                    Selectable = false,
+                    Selectable = true,
+                    Active = true,
                     LayoutOrder = Index,
                 }, Content) :: TextButton
+                table.insert(OptionRows, Row)
+                local OptionIndex = Index
+                table.insert(self._connections, Row.Activated:Connect(function()
+                    self:_activateOption(OptionIndex)
+                end))
                 UI.Corner(Row, 6)
                 UI.Padding(Row, 10, 10, 6, 6)
                 local RowStroke = UI.Stroke(Row, Palette.Border)
                 Bind(function(P)
+                    local Value = self._value
+                    local Selected = if type(Value) == "table"
+                        then table.find(Value, Option) ~= nil else Value == Option
+                    Row.Text = (if Config.Multi
+                        then (if Selected then "☑ " else "☐ ")
+                        else (if Selected then "● " else "○ ")) .. Option
                     Row.BackgroundColor3 = if Selected then P.Hover else P.Input
                     Row.TextColor3 = if Selected then P.Accent else P.Text
                     RowStroke.Color = if Selected then P.Accent else P.Border
@@ -10074,12 +10181,33 @@ __modules["Overlays/Dialog"] = function()
             end
         end
     
+        if Config.Style == "Input" or Config.Style == "Options" then
+            local ErrorLabel = UI.Create("TextLabel", {
+                Name = "ValidationError",
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                Text = "",
+                TextWrapped = true,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Font = Enum.Font.Gotham,
+                TextSize = 12,
+                LayoutOrder = 4,
+                Visible = false,
+            }, Root) :: TextLabel
+            Bind(function(P)
+                ErrorLabel.TextColor3 = P.Error
+                ErrorLabel.Text = self._validationError or ""
+                ErrorLabel.Visible = self._validationError ~= nil
+            end)
+        end
+    
         local Actions = UI.Create("Frame", {
             Name = "Actions",
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 4,
+            LayoutOrder = 5,
         }, Root) :: Frame
     
         type VisualButton = {
@@ -10119,9 +10247,10 @@ __modules["Overlays/Dialog"] = function()
                 Text = "",
                 AutoButtonColor = false,
                 Selectable = false,
-                Active = not Button.Disabled and not ((Config.Style == "Input" or Config.Style == "Options") and Index == 2),
+                Active = not Button.Disabled,
                 LayoutOrder = Index,
             }, Actions) :: TextButton
+            if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then InputAction = Action end
             table.insert(self._connections, Action.Activated:Connect(function()
                 self:_activateAction(Index)
             end))
@@ -10149,8 +10278,13 @@ __modules["Overlays/Dialog"] = function()
                     elseif Button.Style == "Primary" then P.Accent else P.Input
                 Label.TextColor3 = if Button.Style == "Secondary" then P.Text else P.AccentText
                 ActionIcon.ImageColor3 = Label.TextColor3
-                Action.BackgroundTransparency = if Button.Disabled then 0.5 else 0
-                Label.TextTransparency = if Button.Disabled then 0.5 else 0
+                local Disabled = Button.Disabled == true
+                if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then
+                    Disabled = not self:IsValid()
+                    Action.Active = not Disabled and self:_canUpdate()
+                end
+                Action.BackgroundTransparency = if Disabled then 0.5 else 0
+                Label.TextTransparency = if Disabled then 0.5 else 0
                 ActionIcon.ImageTransparency = Label.TextTransparency
             end)
         end
@@ -10159,6 +10293,7 @@ __modules["Overlays/Dialog"] = function()
             Title = Title, Description = Description, Icon = Icon,
             ThemeBindings = Bindings,
             Backdrop = Backdrop, Offset = Offset,
+            Input = InputField, InputAction = InputAction, OptionRows = OptionRows,
         }
     
         local function Recenter()
@@ -10169,6 +10304,23 @@ __modules["Overlays/Dialog"] = function()
         end
         local function Track(Connection: RBXScriptConnection)
             table.insert(self._connections, Connection)
+        end
+        if InputField then
+            local Field = InputField
+            Track(Field:GetPropertyChangedSignal("Text"):Connect(function()
+                self:_syncInputText()
+            end))
+            Track(Field.FocusLost:Connect(function(EnterPressed)
+                if EnterPressed and TopDialog() == self then self:Submit() end
+            end))
+            Track(Field.Focused:Connect(function()
+                if TopDialog() ~= self or self._state ~= "Visible" then
+                    Field:ReleaseFocus()
+                end
+            end))
+            Track(Field.Destroying:Connect(function()
+                task.defer(function() self:Destroy() end)
+            end))
         end
         Track(Offset:GetPropertyChangedSignal("Value"):Connect(Recenter))
         Track(Close.Activated:Connect(function()
@@ -10268,6 +10420,11 @@ __modules["Overlays/Dialog"] = function()
             _busy = false,
     
             _config = Config,
+            _value = NormalizeValue(Config, Config.Default),
+            _valid = false,
+            _validationError = nil,
+            _validationVersion = 0,
+            _validating = false,
             _palette = table.clone(Palette),
             _state = "Visible",
             _destroyed = false,
@@ -10276,6 +10433,10 @@ __modules["Overlays/Dialog"] = function()
             _onDestroyed = nil,
             _connections = {},
         }, Dialog) :: any
+    
+        if Config.Style == "Input" or Config.Style == "Options" then
+            self:_validateCurrent()
+        end
     
         if Owner then
             local Success, Error = pcall(function()
@@ -10554,6 +10715,192 @@ __modules["Overlays/Dialog"] = function()
         end
     end
     
+    -- Validation (Stage 9.5.5). Built-ins run first; stale validator
+    -- completions cannot overwrite newer values or destroyed dialogs.
+    function Dialog.IsValid(self: DialogObject): boolean
+        return self:_canUpdate() and self._valid and not self._validating
+    end
+    
+    function Dialog.GetValidationError(self: DialogObject): string?
+        return self._validationError
+    end
+    
+    function Dialog._validateCurrent(self: DialogObject): boolean
+        if not self:_canUpdate() or (self.Style ~= "Input" and self.Style ~= "Options") then
+            return false
+        end
+        self._validationVersion += 1
+        local Version = self._validationVersion
+        local Config = self._config
+        local Value = CloneValue(self._value)
+        local Message: string? = nil
+    
+        if Config.Style == "Input" then
+            if type(Value) ~= "string" then
+                Message = "Please enter a valid value."
+            elseif Config.Required and Value:match("%S") == nil then
+                Message = "This field is required."
+            elseif Config.MaxLength and #Value > Config.MaxLength then
+                Message = "Input exceeds the maximum length."
+            end
+        elseif Config.Required and (Value == nil or (type(Value) == "table" and #Value == 0)) then
+            Message = "Please select at least one option."
+        end
+    
+        local Validator = Config.Validate
+        if Message == nil and Validator then
+            self._validating = true
+            self._valid = false
+            self._validationError = nil
+            self:_refreshVisuals()
+            if not self:_canUpdate() or Version ~= self._validationVersion then return false end
+            local Success, Accepted, Detail = pcall(Validator, Value)
+            if not self:_canUpdate() or Version ~= self._validationVersion then return false end
+            if not Success then
+                warn("[AstralFlow] Dialog Validate failed: " .. tostring(Accepted))
+                Message = "Validation failed."
+            elseif type(Accepted) ~= "boolean" or (Detail ~= nil and type(Detail) ~= "string") then
+                warn("[AstralFlow] Dialog Validate returned an invalid result")
+                Message = "Validation failed."
+            elseif not Accepted then
+                Message = if type(Detail) == "string" and Detail:match("%S") then Detail else "Invalid value."
+            end
+        end
+    
+        if not self:_canUpdate() or Version ~= self._validationVersion then return false end
+        self._validating = false
+        self._validationError = Message
+        self._valid = Message == nil
+        self:_refreshVisuals()
+        return self:IsValid()
+    end
+    
+    -- Value management (Stage 9.5.2)
+    function Dialog.GetValue(self: DialogObject): DialogValue?
+        return CloneValue(self._value)
+    end
+    
+    function Dialog.SetValue(self: DialogObject, Value: DialogValue?): boolean
+        if not self:_canUpdate() or (self.Style ~= "Input" and self.Style ~= "Options") then
+            return false
+        end
+    
+        local Next = NormalizeValue(self._config, Value)
+        if ValuesEqual(self._value, Next) then
+            return true
+        end
+    
+        self._value = Next
+        local ExpectedVersion = self._validationVersion + 1
+        self:_validateCurrent()
+        -- A yielding or reentrant validator may have been superseded.
+        if self._validationVersion ~= ExpectedVersion then return true end
+        local Callback = self._config.OnChanged
+        if Callback and self:_canUpdate() then
+            InvokeProtected("OnChanged", Callback, CloneValue(Next))
+        end
+        return true
+    end
+    
+    function Dialog.ResetValue(self: DialogObject): boolean
+        return self:SetValue(self._config.Default)
+    end
+    
+    function Dialog.ClearValue(self: DialogObject): boolean
+        if self.Style == "Input" then
+            return self:SetValue("")
+        elseif self.Style == "Options" and self._config.Multi then
+            return self:SetValue({})
+        end
+        return self:SetValue(nil)
+    end
+    
+    -- Input interaction (Stage 9.5.3). MaxLength retains the byte limit
+    -- established in configuration, but never splits a UTF-8 character.
+    local function LimitInput(Text: string, MaxLength: number?): string
+        if not MaxLength or #Text <= MaxLength then return Text end
+        local Last = MaxLength
+        while Last > 0 do
+            local Candidate = string.sub(Text, 1, Last)
+            if utf8.len(Candidate) ~= nil then return Candidate end
+            Last -= 1
+        end
+        return ""
+    end
+    
+    function Dialog._syncInputText(self: DialogObject): boolean
+        local Visuals = self._visuals
+        local Field = if Visuals then Visuals.Input else nil
+        if not Field or self._state ~= "Visible" or TopDialog() ~= self then
+            return false
+        end
+        local Text = LimitInput(Field.Text, self._config.MaxLength)
+        if Field.Text ~= Text then Field.Text = Text end
+        return self:SetValue(Text)
+    end
+    
+    -- A row click changes only the selection; confirmation is explicit.
+    function Dialog._activateOption(self: DialogObject, Index: number): boolean
+        if self.Style ~= "Options" or self._state ~= "Visible"
+            or self._busy or not self._visuals or TopDialog() ~= self then
+            return false
+        end
+        local Option = self._config.Options[Index]
+        if not Option then return false end
+        if not self._config.Multi then
+            return self:SetValue(Option)
+        end
+        local Value = self:GetValue()
+        if type(Value) ~= "table" then return false end
+        local Selected = table.find(Value, Option)
+        if Selected then
+            table.remove(Value, Selected)
+        else
+            table.insert(Value, Option)
+        end
+        return self:SetValue(Value)
+    end
+    
+    function Dialog.Submit(self: DialogObject): boolean
+        if (self.Style ~= "Input" and self.Style ~= "Options")
+            or self._state ~= "Visible" or self._busy or self._validating then
+            return false
+        end
+        if self._visuals then
+            if TopDialog() ~= self then return false end
+            if self.Style == "Input" then
+                -- Synchronize even if the property signal has not run yet.
+                self._busy = true
+                self:_syncInputText()
+                self._busy = false
+                if self._state ~= "Visible" or TopDialog() ~= self then return false end
+            end
+        end
+        local ExpectedVersion = self._validationVersion + 1
+        local Valid = self:_validateCurrent()
+        if not Valid or self._validationVersion ~= ExpectedVersion or self._state ~= "Visible" then
+            return false
+        end
+        if self._visuals and TopDialog() ~= self then return false end
+        return self:_requestClose("Button", self._config.Callback, CloneValue(self._value))
+    end
+    
+    function Dialog._releaseInputFocus(self: DialogObject)
+        local Visuals = self._visuals
+        local Field = if Visuals then Visuals.Input else nil
+        if Visuals then
+            if Visuals.InputAction then Visuals.InputAction.Active = false end
+            for _, Row in ipairs(Visuals.OptionRows) do
+                Row.Active = false
+                Row.Selectable = false
+            end
+        end
+        if Field then
+            Field.TextEditable = false
+            if Field:IsFocused() then Field:ReleaseFocus() end
+        end
+    end
+    
     -- Modal interaction and animation (Stage 9.4.4)
     
     function Dialog._stopAnimation(self: DialogObject)
@@ -10599,6 +10946,7 @@ __modules["Overlays/Dialog"] = function()
                 self:_dispose(self._closeReason or "Programmatic", true)
             elseif not Closing and self._state == "Entering" then
                 self._state = "Visible"
+                if Visuals.Input then Visuals.Input.TextEditable = true end
             end
         end)
         Shade:Play()
@@ -10615,8 +10963,12 @@ __modules["Overlays/Dialog"] = function()
             return false
         end
         self._state = "Dismissing"
+        self._validationVersion += 1
+        self._validating = false
         self._closeReason = Reason
         self:_stopAnimation()
+        self:_releaseInputFocus()
+        if self._destroyed then return true end
     
         if Callback then
             InvokeProtected("Callback", Callback, ...)
@@ -10633,7 +10985,7 @@ __modules["Overlays/Dialog"] = function()
     end
     
     function Dialog._activateAction(self: DialogObject, Index: number): boolean
-        if self._state ~= "Visible" or self._busy or not self._visuals then
+        if self._state ~= "Visible" or self._busy or not self._visuals or TopDialog() ~= self then
             return false
         end
         local Config = self._config
@@ -10643,6 +10995,10 @@ __modules["Overlays/Dialog"] = function()
         elseif Config.Style == "Confirm" then
             if Index ~= 1 and Index ~= 2 then return false end
             return self:_requestClose("Button", Config.Callback, Index == 2)
+        elseif Config.Style == "Input" or Config.Style == "Options" then
+            if Index == 1 then return self:_requestClose("Button", nil) end
+            if Index == 2 then return self:Submit() end
+            return false
         elseif Config.Style == "Custom" then
             local Button = Config.Buttons[Index]
             if not Button or Button.Disabled then return false end
@@ -10656,10 +11012,6 @@ __modules["Overlays/Dialog"] = function()
             self._busy = false
             return true
         else
-            -- Input/Options submission and validation belong to Stage 9.5.
-            if Index == 1 then
-                return self:_requestClose("Button", nil)
-            end
             return false
         end
     end
@@ -10670,7 +11022,7 @@ __modules["Overlays/Dialog"] = function()
     end
     
     function Dialog._requestDismiss(self: DialogObject, Reason: CloseReason): boolean
-        if self._state ~= "Visible" or self._busy then return false end
+        if self._state ~= "Visible" or self._busy or (self._visuals and TopDialog() ~= self) then return false end
         if Reason == "CloseButton" and not self._config.ShowCloseButton then return false end
         if Reason == "Backdrop" and not self._config.CloseOnBackdrop then return false end
         if Reason == "Escape" and not self._config.CloseOnEscape then return false end
@@ -10692,6 +11044,8 @@ __modules["Overlays/Dialog"] = function()
         self._destroyed = true
         self._busy = false
         self._state = "Destroyed"
+        self._validationVersion += 1
+        self._validating = false
         self._closeReason = Reason
         self:_stopAnimation()
     
@@ -10700,6 +11054,7 @@ __modules["Overlays/Dialog"] = function()
         end
     
         table.clear(self._connections)
+        if DestroyRoot then self:_releaseInputFocus() end
     
         local Previous = self._previousSelection
         self._previousSelection = nil
@@ -10738,6 +11093,7 @@ __modules["Overlays/Dialog"] = function()
         self._config.OnClose = nil
         self._config.Callback = nil
         self._config.Validate = nil
+        self._config.OnChanged = nil
     
         for _, Button in ipairs(self._config.Buttons) do
             Button.Callback = nil
