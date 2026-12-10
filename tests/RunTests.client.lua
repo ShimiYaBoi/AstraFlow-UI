@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both"
+local Mode = "Modular"
 
 assert(
     Mode == "Both"
@@ -46,6 +46,13 @@ for _, Entry in {
     {"DialogInteraction", 30, true},
     {"DialogWindowIntegration", 40},
     {"DialogEdgeCases", 30},
+
+    -- Interactive Dialog regression suites (direct Dialog.new coverage)
+    {"DialogValueManagement", 40, true},
+    {"DialogInput", 40, true},
+    {"DialogOptions", 40, true},
+    {"DialogValidation", 40, true},
+    {"DialogInteractiveEdgeCases", 40, true},
 } do
     Runner:RegisterSuite({
         Name = Entry[1],
