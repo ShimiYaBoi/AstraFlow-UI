@@ -349,9 +349,12 @@ return function(Context)
         local X = New()
         for _ = 1, 10 do
             local D = X:Dialog()
+            local Layer = D.Root.Parent
+            local Overlay = Layer.Parent
             D:Dismiss()
             Destroyed(D)
-            Eq(X.Gui:FindFirstChild("DialogLayer"), nil)
+            Eq(Layer.Parent, nil)
+            if Overlay ~= X.Gui then Eq(Overlay.Parent, nil) end
             Eq(X:_isModalLocked(), false)
             Eq(#D._connections, 0)
         end

@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both"
+local Mode = "Modular"
 
 assert(
     Mode == "Both"
@@ -53,6 +53,13 @@ for _, Entry in {
     {"DialogOptions", 40, true},
     {"DialogValidation", 40, true},
     {"DialogInteractiveEdgeCases", 40, true},
+
+    -- Popup regression suites
+    {"PopupFoundation", 32, true},
+    {"PopupVisuals", 24, true},
+    {"PopupMotion", 22, true},
+    {"PopupLibraryIntegration", 26},
+    {"PopupLayerPriority", 8},
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

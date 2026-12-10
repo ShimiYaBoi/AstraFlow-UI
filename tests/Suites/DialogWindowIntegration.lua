@@ -91,10 +91,19 @@ return function(Context)
         Eq(D:GetWidth(), 360)
         Eq(X:GetActiveDialog(), D)
     end)
-    Check("04 Mounted under owning ScreenGui", function()
+    Check("04 Modal layer preserves Window ownership", function()
         local X = New()
         local D = X:Dialog()
-        Eq(D.Root.Parent.Parent, X.Gui)
+        local Screen = D.Root.Parent.Parent
+        if Library.CreatePopup then
+            assert(Screen ~= X.Gui and Screen:IsA("ScreenGui"))
+            Eq(Screen.Parent, X.Gui.Parent)
+            assert(Screen.DisplayOrder > X.Gui.DisplayOrder)
+        else
+            -- Pre-Popup standalone baseline until Stage 9.6.6 regeneration.
+            Eq(Screen, X.Gui)
+        end
+        Eq(X:GetActiveDialog(), D)
         assert(not D.Root:IsDescendantOf(X.Root))
     end)
     Check("05 Explicit config preserved", function()
@@ -200,15 +209,34 @@ return function(Context)
         Eq(A:GetCloseReason(), "Replaced")
         Eq(X:GetActiveDialog(), B)
     end)
-    Check("21 Exactly one layer", function()
-        local X = New()
-        for _ = 1, 5 do X:Dialog() end
-        local Count = 0
-        for _, Child in X.Gui:GetChildren() do
-            if Child.Name == "DialogLayer" then Count += 1 end
+Check("21 Exactly one layer", function()
+    local X = New()
+    local PreviousLayer, PreviousScreen
+    local ActiveLayer, ActiveScreen
+
+    for _ = 1, 5 do
+        local D = X:Dialog()
+        ActiveLayer = D.Root.Parent
+        ActiveScreen = ActiveLayer.Parent
+        Eq(X:GetActiveDialog(), D)
+
+        if PreviousLayer then
+            Eq(PreviousLayer.Parent, nil)
+            if PreviousScreen ~= X.Gui then
+                Eq(PreviousScreen.Parent, nil)
+            end
         end
-        Eq(Count, 1)
-    end)
+
+        PreviousLayer, PreviousScreen = ActiveLayer, ActiveScreen
+    end
+
+    local Count = 0
+    for _, Child in ActiveScreen:GetChildren() do
+        if Child.Name == "DialogLayer" then Count += 1 end
+    end
+    Eq(Count, 1)
+    Eq(ActiveScreen:FindFirstChild("DialogLayer"), ActiveLayer)
+end)
     Check("22 Invalid replacement preserves old", function()
         local X = New()
         local A = X:Dialog()
