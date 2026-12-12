@@ -3849,7 +3849,7 @@ end
 -- Module: Components/Keybind
 __modules["Components/Keybind"] = function()
     
-    -- AstralFlow UI | Stage 10.3.2 | Keybind component
+    -- AstralFlow UI | Stage 10.3.6 | Public conflict queries
     -- Registered through Section:CreateKeybind.
     local UserInputService = game:GetService("UserInputService")
     
@@ -3871,6 +3871,8 @@ __modules["Components/Keybind"] = function()
         Icon: string?,
         GetValue: (KeybindObject) -> Key?,
         GetDefault: (KeybindObject) -> Key?,
+        HasConflict: (KeybindObject) -> boolean,
+        GetConflicts: (KeybindObject) -> {KeybindManager.Binding},
         SetValue: (KeybindObject, Key?, boolean?) -> boolean,
         Clear: (KeybindObject, boolean?) -> boolean,
         Reset: (KeybindObject, boolean?) -> boolean,
@@ -3895,6 +3897,8 @@ __modules["Components/Keybind"] = function()
     
     function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): KeybindObject
         ValueModel.ValidateConfig(Config)
+        local Accepted, InitialConflicts = KeybindManager._planAssignment(Config.Default, nil)
+        assert(Accepted, "[AstralFlow] Keybind default conflicts with an existing binding")
         local Model = ValueModel.new(Config)
         local OnChanged = Config.OnChanged
         -- Visuals must update before change callbacks run.
@@ -3954,6 +3958,17 @@ __modules["Components/Keybind"] = function()
     
         local Recording = false
         local Hovered = false
+        local Feedback: string? = nil
+        local FeedbackTask: thread? = nil
+        local FEEDBACK_DURATION = 1.2
+    
+        local function ClearFeedback()
+            if FeedbackTask then
+                task.cancel(FeedbackTask)
+                FeedbackTask = nil
+            end
+            Feedback = nil
+        end
         local function Apply(Target: Instance, Properties: Animation.Properties, Animated: boolean)
             if Animated then
                 Animation.Play(Target, Properties, "Fast")
@@ -3980,17 +3995,35 @@ __modules["Components/Keybind"] = function()
             local Colors = Object:GetPalette()
             local Enabled = Object:IsEnabled()
             local Key = Model:GetValue()
-            Display.Text = if Recording then "Press a key..." elseif Key then Key.Name else "None"
+            local Rejected = Enabled and Recording and Feedback ~= nil
+            Display.Text = if Rejected then Feedback :: string elseif Recording then "Press a key..." elseif Key then Key.Name else "None"
             Apply(Root, {BackgroundColor3 = if Enabled and Hovered then Colors.Hover else Colors.Input}, Animated)
-            Apply(Stroke, {Color = if Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
+            Apply(Stroke, {Color = if Rejected then Colors.Error elseif Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
             Apply(Title, {TextColor3 = if Enabled then Colors.Text else Colors.Muted}, Animated)
             Apply(Description, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
-            Apply(Icon, {ImageColor3 = if Enabled then Colors.Accent else Colors.Muted}, Animated)
+            Apply(Icon, {ImageColor3 = if Rejected then Colors.Error elseif Enabled then Colors.Accent else Colors.Muted}, Animated)
             Apply(Display, {
-                BackgroundColor3 = if Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
-                TextColor3 = if not Enabled or (not Recording and Key == nil) then Colors.Muted elseif Recording then Colors.Accent else Colors.Text,
+                BackgroundColor3 = if Rejected then Colors.Error:Lerp(Colors.Surface, 0.85) elseif Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
+                TextColor3 = if Rejected then Colors.Error elseif not Enabled or (not Recording and Key == nil) then Colors.Muted elseif Recording then Colors.Accent else Colors.Text,
             }, Animated)
-            Apply(DisplayStroke, {Color = if Recording then Colors.Accent else Colors.Border}, Animated)
+            Apply(DisplayStroke, {Color = if Rejected then Colors.Error elseif Recording then Colors.Accent else Colors.Border}, Animated)
+        end
+    
+        local function ShowFeedback(Conflicts: {KeybindManager.Binding})
+            ClearFeedback()
+            Feedback = "Key in use"
+            for _, Entry in Conflicts do
+                if Entry.Kind == "WindowToggle" then
+                    Feedback = "Window key in use"
+                    break
+                end
+            end
+            Update(false)
+            FeedbackTask = task.delay(FEEDBACK_DURATION, function()
+                FeedbackTask = nil
+                Feedback = nil
+                if not Object:IsDestroyed() then Update(false) end
+            end)
         end
     
         -- A hidden ancestor prevents recording, but assigned hotkeys remain active
@@ -4007,16 +4040,37 @@ __modules["Components/Keybind"] = function()
     
         function Object:GetValue(): Key? return Model:GetValue() end
         function Object:GetDefault(): Key? return Model:GetDefault() end
+        function Object:GetConflicts(): {KeybindManager.Binding}
+            return KeybindManager._getConflictsForBinding(self)
+        end
+        function Object:HasConflict(): boolean
+            return #self:GetConflicts() > 0
+        end
         function Object:SetValue(Value: Key?, Silent: boolean?): boolean
             if self:IsDestroyed() then return false end
             assert(Silent == nil or type(Silent) == "boolean", "[AstralFlow] Silent must be a boolean")
-            local Changed = Model:SetValue(Value, true)
+            local Validated = ValueModel.ValidateKey(Value)
+            if Model:GetValue() == Validated then return false end
+            local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
+            if not Allowed then
+                if Recording and not Silent then ShowFeedback(Conflicts) end
+                return false
+            end
+            local Cleared = KeybindManager._applyReplacements(Conflicts)
+            local Changed = Model:SetValue(Validated, true)
             if not Changed then return false end
             Recording = false
+            ClearFeedback()
             KeybindManager._releaseRecording(self)
             Update(true)
-            if not Silent then self:_invokeCallback(OnChanged, Model:GetValue()) end
+            if not Silent then
+                self:_invokeCallback(OnChanged, Model:GetValue())
+                KeybindManager._notifyReplacements(Cleared)
+            end
             return true
+        end
+        function Object:_notifyReplacement()
+            self:_invokeCallback(OnChanged, nil)
         end
         function Object:Clear(Silent: boolean?): boolean return self:SetValue(nil, Silent) end
         function Object:Reset(Silent: boolean?): boolean return self:SetValue(Model:GetDefault(), Silent) end
@@ -4025,6 +4079,7 @@ __modules["Components/Keybind"] = function()
             if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording or not CanRecord() then return false end
             if UserInputService:GetFocusedTextBox() or Dialog._hasMountedModal() then return false end
             KeybindManager._claimRecording(self)
+            ClearFeedback()
             Recording = true
             Update(true)
             return true
@@ -4032,6 +4087,7 @@ __modules["Components/Keybind"] = function()
         function Object:CancelRecording(): boolean
             if not self:IsRecording() then return false end
             Recording = false
+            ClearFeedback()
             KeybindManager._releaseRecording(self)
             Update(true)
             return true
@@ -4076,6 +4132,7 @@ __modules["Components/Keybind"] = function()
             BaseComponent.SetVisible(self, Visible)
             if not self:IsDestroyed() and not Visible then
                 Recording = false
+                ClearFeedback()
                 KeybindManager._releaseRecording(self)
                 Hovered = false
                 Update(false)
@@ -4084,6 +4141,7 @@ __modules["Components/Keybind"] = function()
         function Object:_dispose(DestroyRoot: boolean)
             if self:IsDestroyed() then return end
             Recording = false
+            ClearFeedback()
             KeybindManager._unregisterComponent(self)
             OnChanged = nil
             Model:Destroy()
@@ -4093,7 +4151,7 @@ __modules["Components/Keybind"] = function()
         Object:_setEnabledHandler(function(Enabled: boolean)
             Root.Interactable = Enabled
             Root.Selectable = Enabled
-            if not Enabled then Recording = false; KeybindManager._releaseRecording(Object); Hovered = false end
+            if not Enabled then Recording = false; ClearFeedback(); KeybindManager._releaseRecording(Object); Hovered = false end
             Update(false)
         end)
         Object:_trackConnection(Root.MouseEnter:Connect(function()
@@ -4124,7 +4182,9 @@ __modules["Components/Keybind"] = function()
         Object:SetIcon(Config.Icon)
         UpdateLayout()
         Update(false)
+        local Cleared = KeybindManager._applyReplacements(InitialConflicts)
         KeybindManager._registerComponent(Object)
+        if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
         return Object :: KeybindObject
     end
     
@@ -6819,7 +6879,7 @@ end
 -- Module: Core/KeybindManager
 __modules["Core/KeybindManager"] = function()
     
-    -- AstralFlow UI | Stage 10.3.2 | Centralized keyboard manager
+    -- AstralFlow UI | Stage 10.3.4 | Conflict resolution policies
     local UserInputService = game:GetService("UserInputService")
     local GuiService = game:GetService("GuiService")
     local ValueModel = __require("Core/KeybindValue")
@@ -6834,6 +6894,8 @@ __modules["Core/KeybindManager"] = function()
     local Windows: {any} = {}
     local InputConnection: RBXScriptConnection? = nil
     local FocusConnection: RBXScriptConnection? = nil
+    export type ConflictPolicy = "Allow" | "Reject" | "Replace"
+    local Policy: ConflictPolicy = "Allow"
     
     function KeybindManager._releaseRecording(Object: any)
         if RecordingOwner == Object then RecordingOwner = nil end
@@ -6864,8 +6926,11 @@ __modules["Core/KeybindManager"] = function()
                 Owner:CancelRecording()
                 Owner:Clear()
             elseif Key ~= nil and Key ~= Enum.KeyCode.Unknown and pcall(ValueModel.ValidateKey, Key) then
-                Owner:CancelRecording()
-                Owner:SetValue(Key)
+                if Owner:GetValue() == Key then
+                    Owner:CancelRecording()
+                else
+                    Owner:SetValue(Key) -- rejected assignment intentionally stays recording
+                end
             end
             -- Capture consumes the event even if the requested key is invalid.
             return true
@@ -6986,6 +7051,155 @@ __modules["Core/KeybindManager"] = function()
             RecordingOwner:CancelRecording()
         end
         RecordingOwner = Object
+    end
+    
+    -- Snapshots describe live registrations; no cached key index can become stale.
+    -- Disabled/hidden bindings still reserve their assigned key. Unbound entries
+    -- appear in the registry but never form conflicts.
+    export type BindingKind = "WindowToggle" | "Component"
+    export type Binding = {
+        Kind: BindingKind,
+        Object: any,
+        Window: any?,
+        Name: string,
+        Key: Key?,
+    }
+    export type Conflict = { Key: Key, Bindings: {Binding} }
+    
+    local function FindWindow(Object: any): any?
+        for _, Window in Windows do
+            if not Window.IsClosed and Object.Root:IsDescendantOf(Window.Root) then
+                return Window
+            end
+        end
+        return nil
+    end
+    
+    function KeybindManager._getBindings(): {Binding}
+        local Result: {Binding} = {}
+        for _, Window in Windows do
+            if not Window.IsClosed then
+                table.insert(Result, {
+                    Kind = "WindowToggle", Object = Window, Window = Window,
+                    Name = Window._title.Text, Key = Window:GetToggleKey(),
+                })
+            end
+        end
+        for _, Object in Registered do
+            if not Object:IsDestroyed() then
+                table.insert(Result, {
+                    Kind = "Component", Object = Object, Window = FindWindow(Object),
+                    Name = Object:GetName(), Key = Object:GetValue(),
+                })
+            end
+        end
+        return Result
+    end
+    
+    function KeybindManager._getWindowBindings(Window: any): {Binding}
+        local Result: {Binding} = {}
+        if not table.find(Windows, Window) or Window.IsClosed then return Result end
+        for _, Entry in KeybindManager._getBindings() do
+            if Entry.Window == Window then table.insert(Result, Entry) end
+        end
+        return Result
+    end
+    
+    function KeybindManager._getBindingsForKey(Value: Key?, Exclude: any?): {Binding}
+        local Result: {Binding} = {}
+        local Validated = ValueModel.ValidateKey(Value)
+        if Validated == nil then return Result end
+        for _, Entry in KeybindManager._getBindings() do
+            if Entry.Key == Validated and Entry.Object ~= Exclude then
+                table.insert(Result, Entry)
+            end
+        end
+        return Result
+    end
+    
+    function KeybindManager._hasConflict(Value: Key?): boolean
+        return #KeybindManager._getBindingsForKey(Value) > 1
+    end
+    
+    -- Unregistered/destroyed/unbound objects have no conflicts.
+    function KeybindManager._getConflictsForBinding(Object: any): {Binding}
+        for _, Entry in KeybindManager._getBindings() do
+            if Entry.Object == Object then
+                return KeybindManager._getBindingsForKey(Entry.Key, Object)
+            end
+        end
+        return {}
+    end
+    
+    function KeybindManager._getConflicts(): {Conflict}
+        local Groups: {[Key]: Conflict} = {}
+        local Order: {Conflict} = {}
+        for _, Entry in KeybindManager._getBindings() do
+            local Assigned = Entry.Key
+            if Assigned ~= nil then
+                local Group = Groups[Assigned]
+                if not Group then
+                    Group = {Key = Assigned, Bindings = {}}
+                    Groups[Assigned] = Group
+                    table.insert(Order, Group)
+                end
+                table.insert(Group.Bindings, Entry)
+            end
+        end
+        local Result: {Conflict} = {}
+        for _, Group in Order do
+            if #Group.Bindings > 1 then table.insert(Result, Group) end
+        end
+        return Result
+    end
+    
+    -- Policy changes are prospective; existing duplicate assignments are untouched.
+    function KeybindManager._setConflictPolicy(Value: ConflictPolicy): boolean
+        assert(Value == "Allow" or Value == "Reject" or Value == "Replace",
+            "[AstralFlow] Invalid keybind conflict policy")
+        if Policy == Value then return false end
+        Policy = Value
+        return true
+    end
+    
+    function KeybindManager._getConflictPolicy(): ConflictPolicy
+        return Policy
+    end
+    
+    -- Preflight all conflicts before mutating any binding. Window keys are protected
+    -- from replacement, even if another conflicting component could be cleared.
+    function KeybindManager._planAssignment(Value: Key?, Object: any?): (boolean, {Binding})
+        local Validated = ValueModel.ValidateKey(Value)
+        if Validated == nil or Policy == "Allow" then return true, {} end
+        local Conflicts = KeybindManager._getBindingsForKey(Validated, Object)
+        if #Conflicts == 0 then return true, {} end
+        if Policy == "Reject" then return false, Conflicts end
+        for _, Entry in Conflicts do
+            if Entry.Kind == "WindowToggle" then return false, Conflicts end
+        end
+        return true, Conflicts
+    end
+    
+    -- Clear silently before publishing callbacks so callbacks observe a committed
+    -- registry. The initiating operation controls whether replacement is silent.
+    function KeybindManager._applyReplacements(Conflicts: {Binding}): {any}
+        local Cleared: {any} = {}
+        for _, Entry in Conflicts do
+            local Object = Entry.Object
+            if Entry.Kind == "Component" and not Object:IsDestroyed()
+                and Object:GetValue() == Entry.Key and Object:Clear(true) then
+                table.insert(Cleared, Object)
+            end
+        end
+        return Cleared
+    end
+    
+    function KeybindManager._notifyReplacements(Cleared: {any})
+        for _, Object in Cleared do
+            if not Object:IsDestroyed() and Object:GetValue() == nil then
+                Object:_notifyReplacement()
+            end
+        end
     end
     
     -- Read-only diagnostic snapshot for regression tests (not public API).
@@ -9802,8 +10016,21 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return false end
         local Validated = KeybindValue.ValidateKey(Key)
         if self._toggleKey == Validated then return false end
+        local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
+        if not Allowed then return false end
+        local Cleared = KeybindManager._applyReplacements(Conflicts)
         self._toggleKey = Validated
+        KeybindManager._notifyReplacements(Cleared)
         return true
+    end
+    
+    -- Window scope includes the visibility toggle plus its component bindings.
+    function Window:GetKeybinds(): {KeybindManager.Binding}
+        return KeybindManager._getWindowBindings(self)
+    end
+    
+    function Window:GetKeybindCount(): number
+        return #KeybindManager._getWindowBindings(self)
     end
     
     -- Internal input seam for deterministic regression tests.
@@ -9922,6 +10149,8 @@ __modules["Core/Window"] = function()
     	size = Vector2.new(math.max(minimum.X, size.X), math.max(minimum.Y, size.Y))
     	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
     	local centered = clampToViewport((viewport - size) / 2, size, viewport)
+        local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
+        assert(Accepted, "[AstralFlow] Window toggle key conflicts with an existing binding")
     	local gui = make("ScreenGui", {
     		Name = "AstralFlowUI",
     		ResetOnSpawn = false,
@@ -10222,7 +10451,9 @@ __modules["Core/Window"] = function()
     	end
     
     
+        local Cleared = KeybindManager._applyReplacements(InitialConflicts)
         KeybindManager._registerWindow(self)
+        if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
     	return (self :: any) :: WindowObject
     end
     
@@ -16603,6 +16834,7 @@ __modules["init"] = function()
     -- Public library entry point.
     
     local Window = __require("Core/Window")
+    local KeybindManager = __require("Core/KeybindManager")
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Popup = __require("Overlays/Popup")
@@ -16614,6 +16846,11 @@ __modules["init"] = function()
     
     Library.Name = "AstralFlow UI"
     Library.Version = "0.1.0-alpha"
+    
+    export type KeybindConflictPolicy = KeybindManager.ConflictPolicy
+    export type KeybindBindingKind = KeybindManager.BindingKind
+    export type KeybindBinding = KeybindManager.Binding
+    export type KeybindConflict = KeybindManager.Conflict
     
     export type WindowConfig = Window.Config
     export type WindowObject = Window.WindowObject
@@ -16715,6 +16952,37 @@ __modules["init"] = function()
         CleanupWindows()
     
         return #Windows
+    end
+    
+    -- Global keybind management. Policy persists across DestroyAll, like an
+    -- explicit library preference; callers can restore Allow explicitly.
+    function Library:SetKeybindConflictPolicy(Policy: KeybindConflictPolicy): boolean
+        assert(not DestroyingAll, "[AstralFlow] Cannot change keybind policy during cleanup")
+        return KeybindManager._setConflictPolicy(Policy)
+    end
+    
+    function Library:GetKeybindConflictPolicy(): KeybindConflictPolicy
+        return KeybindManager._getConflictPolicy()
+    end
+    
+    function Library:GetKeybinds(): {KeybindBinding}
+        return KeybindManager._getBindings()
+    end
+    
+    function Library:GetKeybindCount(): number
+        return #KeybindManager._getBindings()
+    end
+    
+    function Library:GetKeybindsForKey(Key: Enum.KeyCode?): {KeybindBinding}
+        return KeybindManager._getBindingsForKey(Key)
+    end
+    
+    function Library:HasKeybindConflict(Key: Enum.KeyCode?): boolean
+        return KeybindManager._hasConflict(Key)
+    end
+    
+    function Library:GetKeybindConflicts(): {KeybindConflict}
+        return KeybindManager._getConflicts()
     end
     
     -- Global notification management
