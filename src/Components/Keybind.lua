@@ -1,11 +1,11 @@
 --!strict
--- AstralFlow UI | Stage 10.2.4 | Shared keyboard dispatch and modal protection
+-- AstralFlow UI | Stage 10.3.2 | Keybind component
 -- Registered through Section:CreateKeybind.
 local UserInputService = game:GetService("UserInputService")
-local GuiService = game:GetService("GuiService")
 
 local BaseComponent = require(script.Parent.BaseComponent)
 local ValueModel = require(script.Parent.Parent.Core.KeybindValue)
+local KeybindManager = require(script.Parent.Parent.Core.KeybindManager)
 local Theme = require(script.Parent.Parent.Core.Theme)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
@@ -34,156 +34,14 @@ export type KeybindObject = BaseComponent.ComponentObject & {
     SetOnChanged: (KeybindObject, ValueModel.ChangedCallback?) -> (),
 }
 
--- Shared across every row, including rows in different windows.
-local RecordingOwner: any = nil
-local Registered: {any} = {}
-local Windows: {any} = {}
-local InputConnection: RBXScriptConnection? = nil
-local FocusConnection: RBXScriptConnection? = nil
-
-local function ReleaseRecording(Object: any)
-    if RecordingOwner == Object then RecordingOwner = nil end
-end
-
-function Keybind._isRecording(): boolean
-    return RecordingOwner ~= nil
-end
-
-function Keybind._cancelRecording()
-    if RecordingOwner then RecordingOwner:CancelRecording() end
-end
-
--- Component-only seam retained for previous regression suites.
-function Keybind._dispatchKey(Key: Key, Processed: boolean?, Focused: boolean?): boolean
-    if Focused or Dialog._hasMountedModal() then
-        Keybind._cancelRecording()
-        return false
-    end
-    local Owner = RecordingOwner
-    if Owner and Key == Enum.KeyCode.Escape then
-        Owner:CancelRecording()
-        return true
-    end
-    if Processed then return false end
-    if Owner then
-        if Key == Enum.KeyCode.Backspace then
-            Owner:CancelRecording()
-            Owner:Clear()
-        elseif Key ~= nil and Key ~= Enum.KeyCode.Unknown and pcall(ValueModel.ValidateKey, Key) then
-            Owner:CancelRecording()
-            Owner:SetValue(Key)
-        end
-        -- Capture consumes the event even if the requested key is invalid.
-        return true
-    end
-    if Key == nil or Key == Enum.KeyCode.Unknown or not pcall(ValueModel.ValidateKey, Key) then
-        return false
-    end
-    local Activated = false
-    for _, Object in table.clone(Registered) do
-        if RecordingOwner or Dialog._hasMountedModal() then break end
-        if Object:_activateKey(Key) then Activated = true end
-    end
-    return Activated
-end
-
--- Outside means outside the containing window, not merely outside the row.
--- Resolve the top-level GuiObject dynamically so moves/resizes are respected.
-function Keybind._dispatchPointer(Position: Vector2): boolean
-    local Owner = RecordingOwner
-    if not Owner then return false end
-
-    local Panel: GuiObject = Owner.Root
-    local Ancestor = Panel.Parent
-    while Ancestor and Ancestor:IsA("GuiObject") do
-        Panel = Ancestor
-        Ancestor = Panel.Parent
-    end
-
-    local Point = Position
-    if Ancestor and Ancestor:IsA("ScreenGui") and not Ancestor.IgnoreGuiInset then
-        local Inset = GuiService:GetGuiInset()
-        Point -= Inset
-    end
-    local Origin = Panel.AbsolutePosition
-    local Size = Panel.AbsoluteSize
-    if Point.X >= Origin.X and Point.X < Origin.X + Size.X
-        and Point.Y >= Origin.Y and Point.Y < Origin.Y + Size.Y then
-        return false
-    end
-    return Owner:CancelRecording()
-end
-
--- A single physical keyboard event is routed exactly once. Capture owns the
--- entire event, including when its change callback exits recording immediately.
-function Keybind._dispatchKeyboard(Key: Key, Processed: boolean?, Focused: boolean?): boolean
-    if Focused or Dialog._hasMountedModal() then
-        Keybind._cancelRecording()
-        return false
-    end
-    if RecordingOwner then
-        return Keybind._dispatchKey(Key, Processed, false)
-    end
-    if Processed then return false end
-
-    local Activated = false
-    for _, Window in table.clone(Windows) do
-        if RecordingOwner or Dialog._hasMountedModal() then break end
-        if Window:_dispatchToggleKey(Key, false, false) then Activated = true end
-    end
-    if not RecordingOwner and not Dialog._hasMountedModal() then
-        if Keybind._dispatchKey(Key, false, false) then Activated = true end
-    end
-    return Activated
-end
-
-local function EnsureInput()
-    if InputConnection then return end
-    InputConnection = UserInputService.InputBegan:Connect(function(Input, Processed)
-        if Input.UserInputType == Enum.UserInputType.Keyboard then
-            Keybind._dispatchKeyboard(Input.KeyCode, Processed, UserInputService:GetFocusedTextBox() ~= nil)
-        elseif Input.UserInputType == Enum.UserInputType.MouseButton1
-            or Input.UserInputType == Enum.UserInputType.MouseButton2
-            or Input.UserInputType == Enum.UserInputType.Touch then
-            local Position = if Input.UserInputType == Enum.UserInputType.Touch
-                then Vector2.new(Input.Position.X, Input.Position.Y)
-                else UserInputService:GetMouseLocation()
-            Keybind._dispatchPointer(Position)
-        end
-    end)
-    FocusConnection = UserInputService.TextBoxFocused:Connect(Keybind._cancelRecording)
-end
-
-local function ReleaseInputIfUnused()
-    if #Registered == 0 and #Windows == 0 then
-        if InputConnection then InputConnection:Disconnect(); InputConnection = nil end
-        if FocusConnection then FocusConnection:Disconnect(); FocusConnection = nil end
-    end
-end
-
-function Keybind._registerWindow(Window: any)
-    if table.find(Windows, Window) then return end
-    table.insert(Windows, Window)
-    EnsureInput()
-end
-
-function Keybind._unregisterWindow(Window: any)
-    local Index = table.find(Windows, Window)
-    if Index then table.remove(Windows, Index) end
-    ReleaseInputIfUnused()
-end
-
-local function Register(Object: any)
-    table.insert(Registered, Object)
-    EnsureInput()
-end
-
-local function Unregister(Object: any)
-    ReleaseRecording(Object)
-    local Index = table.find(Registered, Object)
-    if Index then table.remove(Registered, Index) end
-    ReleaseInputIfUnused()
-end
+-- Compatibility seams for the existing regression suites.
+Keybind._dispatchKey = KeybindManager._dispatchKey
+Keybind._dispatchPointer = KeybindManager._dispatchPointer
+Keybind._dispatchKeyboard = KeybindManager._dispatchKeyboard
+Keybind._isRecording = KeybindManager._isRecording
+Keybind._cancelRecording = KeybindManager._cancelRecording
+Keybind._registerWindow = KeybindManager._registerWindow
+Keybind._unregisterWindow = KeybindManager._unregisterWindow
 
 function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): KeybindObject
     ValueModel.ValidateConfig(Config)
@@ -305,7 +163,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         local Changed = Model:SetValue(Value, true)
         if not Changed then return false end
         Recording = false
-        ReleaseRecording(self)
+        KeybindManager._releaseRecording(self)
         Update(true)
         if not Silent then self:_invokeCallback(OnChanged, Model:GetValue()) end
         return true
@@ -316,8 +174,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     function Object:StartRecording(): boolean
         if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording or not CanRecord() then return false end
         if UserInputService:GetFocusedTextBox() or Dialog._hasMountedModal() then return false end
-        if RecordingOwner then RecordingOwner:CancelRecording() end
-        RecordingOwner = self
+        KeybindManager._claimRecording(self)
         Recording = true
         Update(true)
         return true
@@ -325,7 +182,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     function Object:CancelRecording(): boolean
         if not self:IsRecording() then return false end
         Recording = false
-        ReleaseRecording(self)
+        KeybindManager._releaseRecording(self)
         Update(true)
         return true
     end
@@ -369,7 +226,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         BaseComponent.SetVisible(self, Visible)
         if not self:IsDestroyed() and not Visible then
             Recording = false
-            ReleaseRecording(self)
+            KeybindManager._releaseRecording(self)
             Hovered = false
             Update(false)
         end
@@ -377,7 +234,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     function Object:_dispose(DestroyRoot: boolean)
         if self:IsDestroyed() then return end
         Recording = false
-        Unregister(self)
+        KeybindManager._unregisterComponent(self)
         OnChanged = nil
         Model:Destroy()
         BaseComponent._dispose(self, DestroyRoot)
@@ -386,7 +243,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     Object:_setEnabledHandler(function(Enabled: boolean)
         Root.Interactable = Enabled
         Root.Selectable = Enabled
-        if not Enabled then Recording = false; ReleaseRecording(Object); Hovered = false end
+        if not Enabled then Recording = false; KeybindManager._releaseRecording(Object); Hovered = false end
         Update(false)
     end)
     Object:_trackConnection(Root.MouseEnter:Connect(function()
@@ -417,7 +274,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     Object:SetIcon(Config.Icon)
     UpdateLayout()
     Update(false)
-    Register(Object)
+    KeybindManager._registerComponent(Object)
     return Object :: KeybindObject
 end
 

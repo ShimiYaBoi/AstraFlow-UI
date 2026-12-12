@@ -11,7 +11,7 @@ local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
 local KeybindValue = require(script.Parent.KeybindValue)
-local Keybind = require(script.Parent.Parent.Components.Keybind)
+local KeybindManager = require(script.Parent.KeybindManager)
 local NotificationManager = require(script.Parent.NotificationManager)
 
 local DialogOverlay = require(script.Parent.Parent.Overlays.Dialog)
@@ -258,7 +258,7 @@ function Window:Dialog(Settings: DialogConfig?): DialogObject
     -- Validate before replacing the old modal.
     local Resolved = DialogOverlay.ResolveConfig(Settings)
     self._dialogTransition = true
-    Keybind._cancelRecording()
+    KeybindManager._cancelRecording()
     self._cancelGesture()
 
     local Success, Result = pcall(function()
@@ -563,7 +563,7 @@ end
 
 -- Internal input seam for deterministic regression tests.
 function Window:_dispatchToggleKey(Key: Enum.KeyCode, Processed: boolean?, Focused: boolean?): boolean
-    if self.IsClosed or Processed or Focused or Keybind._isRecording()
+    if self.IsClosed or Processed or Focused or KeybindManager._isRecording()
         or self:_isModalLocked() or DialogOverlay._hasMountedModal()
         or self._toggleKey == nil or Key ~= self._toggleKey then
         return false
@@ -626,7 +626,7 @@ function Window:Close()
 
     self.IsClosed = true
     self._toggleKey = nil
-    Keybind._unregisterWindow(self)
+    KeybindManager._unregisterWindow(self)
     self._cancelGesture()
     self:_disposeActiveDialog("Destroyed")
 
@@ -977,7 +977,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	end
 
 
-    Keybind._registerWindow(self)
+    KeybindManager._registerWindow(self)
 	return (self :: any) :: WindowObject
 end
 
