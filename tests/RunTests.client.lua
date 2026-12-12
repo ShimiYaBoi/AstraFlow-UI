@@ -87,6 +87,13 @@ for _, Entry in {
     {"ColorPickerInput", 30},
     {"ColorPickerIntegration", 30},
 
+    -- Stage 10.5 ProgressBar regression
+    {"ProgressBarValue", 30, true},
+    {"ProgressBarVisual", 30},
+    {"ProgressBarAnimation", 30},
+    {"ProgressBarIndeterminate", 30},
+    {"ProgressBarIntegration", 30},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

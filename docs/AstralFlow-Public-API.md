@@ -1,10 +1,10 @@
 # AstralFlow UI — Public API Reference
 
 **Version:** 0.1.0-alpha  
-**Milestone:** Stage 10.4.6 — ColorPicker API & Lifecycle Integration (verified); 10.4.7 regression pending  
+**Milestone:** Stage 10.5.6 — ProgressBar API & Lifecycle Integration (verified); 10.5.7 regression pending  
 **Status:** Development snapshot, not a final release.
 
-This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.4.6. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
+This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.5.6. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
 
 ## Contents
 
@@ -222,6 +222,7 @@ Section:CreateParagraph(Config: ParagraphConfig): ParagraphObject
 Section:CreateDivider(Config: DividerConfig?): DividerObject
 Section:CreateKeybind(Config: KeybindConfig): KeybindObject
 Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
+Section:CreateProgressBar(Config: ProgressBarConfig): ProgressBarObject
 Section:ColorPicker(Config: ColorPickerConfig): ColorPickerObject
 Section:GetComponent(Name: string): ComponentObject?
 Section:GetComponents(): { ComponentObject }
@@ -634,6 +635,66 @@ Picker:SetHex("#FF8800")
 Picker:Reset(true)
 ```
 
+### ProgressBar
+
+Create with `Section:CreateProgressBar(Config)`. Read-only, programmatically controlled progress.
+
+```luau
+export type DisplayMode = "Percentage" | "Fraction" | "Value" | "None"
+export type Config = BaseComponent.Config & {
+    Description: string?, Icon: string?,
+    Min: number?, Max: number?, Default: number?,
+    DisplayMode: DisplayMode?, Suffix: string?, Precision: number?,
+    Color: Color3?, Animated: boolean?, AnimationDuration: number?,
+    Indeterminate: boolean?, Callback: ((number) -> ())?,
+}
+```
+
+Defaults: range 0–100, value Min, Percentage, empty suffix, precision 0, theme accent, animated true, duration 0.25 seconds, indeterminate false.
+
+```luau
+ProgressBar:GetValue(): number
+ProgressBar:GetDefault(): number
+ProgressBar:SetValue(Value: number, Silent: boolean?): boolean
+ProgressBar:Increment(Amount: number?, Silent: boolean?): boolean
+ProgressBar:Decrement(Amount: number?, Silent: boolean?): boolean
+ProgressBar:Reset(Silent: boolean?): boolean
+ProgressBar:Complete(Silent: boolean?): boolean
+ProgressBar:IsComplete(): boolean
+ProgressBar:GetRange(): (number, number)
+ProgressBar:SetRange(Min: number, Max: number, Silent: boolean?): boolean
+ProgressBar:GetProgress(): number
+ProgressBar:SetProgress(Progress: number, Silent: boolean?): boolean
+ProgressBar:GetPercentage(): number
+ProgressBar:SetPercentage(Percentage: number, Silent: boolean?): boolean
+ProgressBar:SetDisplayMode(Mode: DisplayMode)
+ProgressBar:GetDisplayMode(): DisplayMode
+ProgressBar:SetSuffix(Suffix: string)
+ProgressBar:SetPrecision(Precision: number)
+ProgressBar:SetAnimated(Animated: boolean)
+ProgressBar:SetAnimationDuration(Duration: number)
+ProgressBar:SetColor(Color: Color3?)
+ProgressBar:GetColor(): Color3
+ProgressBar:SetIndeterminate(Enabled: boolean)
+ProgressBar:IsIndeterminate(): boolean
+ProgressBar:SetName(Name: string)
+ProgressBar:SetDescription(Value: string?)
+ProgressBar:SetIcon(Value: string?)
+ProgressBar:SetCallback(Callback: ((number) -> ())?)
+```
+
+All base component methods apply. Values clamp to the finite range; range must be increasing. Normalized progress clamps to 0–1 and percentage to 0–100. Increment/decrement accept finite nonnegative amounts, default 1. SetRange reports range changes and invokes callback only if current value is clamped. Reset retains the initially clamped default, clamped again to current range. Other value setters report whether value changed. Silent updates suppress callbacks. Precision 0–6; suffix applies to Value and Fraction. Invalid API values raise errors without changing state. Labels update immediately; fill animation is interruptible and snaps when hidden, disabled or animations are off. Indeterminate displays a 30% segment moving in a 1.4s loop and Loading... unless mode None; stores values normally and restores determinate fill when disabled. Hidden or disabled stops the loop; static segment when animations are disabled. SetColor(nil) restores theme accent; custom color applies to icon, label and fill, disabled visuals muted. GetColor returns effective configured/theme color. Destruction releases animations and connections.
+
+```lua
+local P = Section:CreateProgressBar({
+    Name = "Loading", Icon = "download", Max = 50, DisplayMode = "Fraction",
+})
+P:SetValue(25)
+P:SetIndeterminate(true)
+P:SetIndeterminate(false)
+P:Complete()
+```
+
 ## Keybind management
 
 ### Policies
@@ -1033,12 +1094,11 @@ These features are planned, **not yet implemented**.
 
 | Milestone | Planned feature |
 | --- | --- |
-| 10.4.7 | Permanent ColorPicker regression |
-| 10.5 | ProgressBar |
+| 10.5.7 | Permanent ProgressBar regression |
 | Future | Mobile visibility toggle pill |
 
 ---
 
-Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.4.6: 326/326 tests, plus manual verification, as reported by the project owner.
+Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.5.6: 326/326 tests, plus manual verification, as reported by the project owner.
 
-Stage 10.2 full regression: 2140/2140 tests, 67/67 suite executions passed. Stage 10.3.7 regression passed as reported by the project owner. Stage 10.4.7 expected: 2575 tests across 82 suite executions; runtime verification pending.
+Stage 10.2 full regression: 2140/2140 tests, 67/67 suite executions passed. Stage 10.3.7 regression passed as reported by the project owner. Stage 10.4.7 regression passed as reported by the project owner. Stage 10.5.7 expected: 2845 tests across 91 suite executions; runtime verification pending.

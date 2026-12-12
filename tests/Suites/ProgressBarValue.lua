@@ -1,0 +1,38 @@
+-- Stage 10.5.7 | Permanent regression: ProgressBarValue
+return function(Context)
+    local Model=require(game:GetService("ReplicatedStorage"):WaitForChild("AstralFlow"):WaitForChild("Core"):WaitForChild("ProgressBarValue"))
+    local function New(C) return Model.new(C or {Name="Progress"}) end
+    local function Reject(F) assert(not pcall(F),"Expected validation failure") end
+    local function Near(A,B) assert(math.abs(A-B)<.00001,tostring(A).." ~= "..tostring(B)) end
+    local function Test(Name,F) Context:Test(Name,F) end
+    Test("Default configuration",function() local P=New(); local A,B=P:GetRange(); assert(A==0 and B==100 and P:GetValue()==0 and P:GetDefault()==0 and P:GetDisplayMode()=="Percentage") end)
+    Test("Custom configuration",function() local P=New({Name="P",Min=-10,Max=50,Default=20}); assert(P:GetValue()==20 and P:GetDefault()==20); Near(P:GetProgress(),.5) end)
+    Test("Default uses minimum",function() assert(New({Name="P",Min=10}):GetValue()==10) end)
+    Test("Default clamped",function() assert(New({Name="P",Default=200}):GetDefault()==100) end)
+    Test("Invalid name and options",function() Reject(function() New({Name=""}) end); for _,K in {"Description","Icon","Visible","Enabled","Color","Animated","Indeterminate","Callback","Suffix","AnimationDuration"} do local C={Name="P"}; C[K]="bad"; if K=="Description" or K=="Icon" or K=="Suffix" then C[K]=1 end; Reject(function() New(C) end) end end)
+    Test("Invalid ranges",function() for _,R in {{1,1},{2,1},{0,math.huge},{0,0/0},{-1e308,1e308}} do Reject(function() New({Name="P",Min=R[1],Max=R[2]}) end) end end)
+    Test("Invalid default",function() Reject(function() New({Name="P",Default=0/0}) end); Reject(function() New({Name="P",Default="bad"}) end) end)
+    Test("SetValue",function() local P=New(); assert(P:SetValue(25) and P:GetValue()==25 and not P:SetValue(25)) end)
+    Test("Clamp values",function() local P=New(); assert(P:SetValue(1000) and P:GetValue()==100); assert(P:SetValue(-100) and P:GetValue()==0) end)
+    Test("Reject nonfinite value",function() local P=New(); for _,V in {math.huge,-math.huge,0/0,"bad"} do Reject(function() P:SetValue(V) end) end; assert(P:GetValue()==0) end)
+    Test("Increment and decrement",function() local P=New(); assert(P:Increment() and P:GetValue()==1); P:Increment(12.5); assert(P:GetValue()==13.5); P:Decrement(.5); P:Decrement(); assert(P:GetValue()==12) end)
+    Test("Amount validation and clamp",function() local P=New(); Reject(function() P:Increment(-1) end); Reject(function() P:Decrement(math.huge) end); assert(not P:Increment(0)); P:Increment(200); assert(P:IsComplete()); P:Decrement(200); assert(P:GetValue()==0) end)
+    Test("Reset retains initial default",function() local P=New({Name="P",Default=30}); P:SetValue(80); assert(P:Reset() and P:GetValue()==30 and P:GetDefault()==30) end)
+    Test("Complete",function() local P=New(); assert(not P:IsComplete() and P:Complete() and P:IsComplete() and not P:Complete()) end)
+    Test("SetRange preserves in-range value",function() local P=New({Name="P",Default=30}); assert(P:SetRange(10,50) and P:GetValue()==30 and not P:SetRange(10,50)); Near(P:GetProgress(),.5) end)
+    Test("SetRange clamps and preserves default",function() local P=New({Name="P",Default=20}); P:SetRange(40,80); assert(P:GetValue()==40 and P:GetDefault()==20 and not P:Reset()); P:SetRange(0,100); assert(P:Reset() and P:GetValue()==20) end)
+    Test("Invalid range atomic",function() local P=New(); Reject(function() P:SetRange(100,0) end); local A,B=P:GetRange(); assert(A==0 and B==100 and P:GetValue()==0) end)
+    Test("Normalized progress custom range",function() local P=New({Name="P",Min=-20,Max=80}); P:SetProgress(.25); Near(P:GetValue(),5); Near(P:GetProgress(),.25) end)
+    Test("Normalized progress clamp",function() local P=New(); P:SetProgress(2); assert(P:GetValue()==100); P:SetProgress(-1); assert(P:GetValue()==0) end)
+    Test("Percentage round trip",function() local P=New({Name="P",Min=10,Max=210}); P:SetPercentage(75); Near(P:GetValue(),160); Near(P:GetPercentage(),75) end)
+    Test("Invalid progress and percentage",function() local P=New(); Reject(function() P:SetProgress(0/0) end); Reject(function() P:SetPercentage(math.huge) end); assert(P:GetValue()==0) end)
+    Test("Percentage formatting",function() local P=New({Name="P",Max=200,Default=150}); assert(P:GetDisplayText()=="75%") end)
+    Test("Fraction and suffix formatting",function() local P=New({Name="P",Max=200,Default=150,DisplayMode="Fraction",Suffix=" MB"}); assert(P:GetDisplayText()=="150 / 200 MB") end)
+    Test("Value precision and None",function() local P=New({Name="P",Default=12.346,DisplayMode="Value",Precision=2}); P:SetSuffix(" MB"); assert(P:GetDisplayText()=="12.35 MB"); P:SetDisplayMode("None"); assert(P:GetDisplayText()=="" and P:GetValue()==12.346) end)
+    Test("Invalid display settings",function() local P=New(); Reject(function() P:SetDisplayMode("Bad") end); Reject(function() P:SetPrecision(-1) end); Reject(function() P:SetPrecision(7) end); Reject(function() P:SetPrecision(.5) end); Reject(function() P:SetSuffix(1) end); assert(P:GetDisplayText()=="0%") end)
+    Test("Callback and identical value",function() local N=0; local P=New(); P:SetCallback(function(V) assert(V==25 and P:GetValue()==V); N+=1 end); P:SetValue(25); P:SetValue(25); assert(N==1) end)
+    Test("Range callback only on clamping",function() local N=0; local P=New({Name="P",Default=50,Callback=function() N+=1 end}); P:SetRange(0,200); assert(N==0); P:SetRange(60,100); assert(N==1 and P:GetValue()==60) end)
+    Test("Silent and invalid silent",function() local N=0; local P=New({Name="P",Callback=function() N+=1 end}); P:SetValue(20,true); P:Increment(1,true); P:Decrement(1,true); P:SetProgress(.5,true); P:SetPercentage(25,true); P:Complete(true); P:SetRange(0,50,true); P:Reset(true); Reject(function() P:SetValue(30,1) end); assert(N==0 and P:GetValue()==0) end)
+    Test("Callback replacement and error containment",function() local P=New(); P:SetCallback(function() error("Expected test warning") end); assert(P:SetValue(10)); local N=0; P:SetCallback(function() N+=1 end); P:SetValue(20); P:SetCallback(nil); P:SetValue(30); assert(N==1) end)
+    Test("Destroyed model inert",function() local P=New(); P:SetValue(20); P:Destroy(); P:Destroy(); assert(not P:SetValue(30) and not P:Increment() and not P:Decrement() and not P:Reset() and not P:Complete() and not P:SetRange(0,50) and not P:SetProgress(.5) and not P:SetPercentage(50) and P:GetValue()==20) end)
+end

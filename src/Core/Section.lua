@@ -19,6 +19,8 @@ local Keybind = require(script.Parent.Parent.Components.Keybind)
 
 local ColorPicker = require(script.Parent.Parent.Components.ColorPicker)
 
+local ProgressBar = require(script.Parent.Parent.Components.ProgressBar)
+
 local Section = {}
 Section.__index = Section
 
@@ -77,6 +79,9 @@ export type KeybindObject = Keybind.KeybindObject
 
 export type ColorPickerConfig = ColorPicker.Config
 export type ColorPickerObject = ColorPicker.ColorPickerObject
+
+export type ProgressBarConfig = ProgressBar.Config
+export type ProgressBarObject = ProgressBar.ProgressBarObject
 
 function Section.new(
     Config: Config,
@@ -474,6 +479,13 @@ function Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
 end
 
 Section.ColorPicker = Section.CreateColorPicker
+
+function Section:CreateProgressBar(Config: ProgressBarConfig): ProgressBarObject
+    assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ProgressBar in a destroyed section")
+    local Object = ProgressBar.new(Config, self.Content, self._palette)
+    self:_registerComponent(Object)
+    return Object
+end
 
 -- Component management
 
