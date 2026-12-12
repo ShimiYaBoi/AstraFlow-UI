@@ -1,0 +1,57 @@
+-- Stage 10.2.5 | Modular-only shared routing regression
+return function(Context)
+    local Library=Context.Library
+    local Keybind=require(game:GetService("ReplicatedStorage"):WaitForChild("AstralFlow").Components.Keybind)
+    local K=Enum.KeyCode
+    local function Clear()
+        Library:DestroyAll()
+        task.wait()
+    end
+    Context:Defer(Clear)
+    local function New(Config)
+        local W=Library:CreateWindow(Config or {Title="Routing test"})
+        local T=W:CreateTab({Name="Main"})
+        local S=T:CreateSection({Name="Bindings"})
+        W:SelectTab(T)
+        return W,S
+    end
+    local function Press(Key,Processed,Focused) return Keybind._dispatchKeyboard(Key,Processed,Focused) end
+    local function Test(Name,F)
+        Context:Test(Name,function()
+            Clear()
+            local Ok,Err=xpcall(F,debug.traceback)
+            Clear()
+            if not Ok then error(Err,0) end
+        end)
+    end
+    Test("Window with no rows responds",function() local W=New(); assert(Press(K.RightShift) and not W:IsVisible()); assert(Press(K.RightShift) and W:IsVisible()) end)
+    Test("Unmatched key ignored",function() local W=New(); assert(not Press(K.Q) and W:IsVisible()) end)
+    Test("Capture consumes toggle key",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); assert(A:StartRecording()); assert(Press(K.RightShift) and W:IsVisible() and A:GetValue()==K.RightShift and not A:IsRecording()) end)
+    Test("Same assigned key capture consumes event",function() local W,S=New(); local A=S:CreateKeybind({Name="A",Default=K.RightShift}); A:StartRecording(); Press(K.RightShift); assert(W:IsVisible() and not A:IsRecording()) end)
+    Test("Capture globally protects other windows",function() local W,S=New(); local B=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); Press(K.RightShift); assert(W:IsVisible() and B:IsVisible() and A:GetValue()==K.RightShift) end)
+    Test("Capture suppresses component activation",function() local W,S=New(); local N=0; local A=S:CreateKeybind({Name="A"}); S:CreateKeybind({Name="B",Default=K.RightShift,Callback=function() N+=1 end}); A:StartRecording(); Press(K.RightShift); assert(N==0 and W:IsVisible()) end)
+    Test("Capture callback cannot leak event",function() local W,S=New(); local N=0; local A=S:CreateKeybind({Name="A",OnChanged=function() N+=1 end}); A:StartRecording(); Press(K.RightShift); assert(N==1 and W:IsVisible()) end)
+    Test("Next press toggles normally",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); Press(K.RightShift); assert(W:IsVisible()); Press(K.RightShift); assert(not W:IsVisible()) end)
+    Test("Escape cancels without toggling",function() local W,S=New(); local A=S:CreateKeybind({Name="A",Default=K.Q}); A:StartRecording(); Press(K.Escape); assert(W:IsVisible() and not A:IsRecording() and A:GetValue()==K.Q) end)
+    Test("Backspace clears without toggling",function() local W,S=New(); local A=S:CreateKeybind({Name="A",Default=K.Q}); A:StartRecording(); Press(K.Backspace); assert(W:IsVisible() and not A:IsRecording() and A:GetValue()==nil) end)
+    Test("Processed key suppresses toggle",function() local W=New(); assert(not Press(K.RightShift,true) and W:IsVisible()) end)
+    Test("Processed capture keeps owner",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); assert(not Press(K.RightShift,true) and A:IsRecording() and W:IsVisible() and A:GetValue()==nil) end)
+    Test("Focused input suppresses toggle",function() local W=New(); assert(not Press(K.RightShift,false,true) and W:IsVisible()) end)
+    Test("Focus suppresses hidden window reopening",function() local W=New(); W:Hide(); assert(not Press(K.RightShift,false,true) and not W:IsVisible()); assert(Press(K.RightShift) and W:IsVisible()) end)
+    Test("Focus cancels capture",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); assert(not Press(K.RightShift,false,true) and not A:IsRecording() and A:GetValue()==nil and W:IsVisible()) end)
+    Test("Focus suppresses component callback",function() local W,S=New(); local N=0; S:CreateKeybind({Name="A",Default=K.E,Callback=function() N+=1 end}); assert(not Press(K.E,false,true) and N==0) end)
+    Test("Modal blocks own toggle",function() local W=New(); local D=W:Dialog({Title="Modal"}); assert(not Press(K.RightShift) and W:IsVisible()); D:Destroy(); assert(Press(K.RightShift) and not W:IsVisible()) end)
+    Test("Modal globally blocks other window",function() local A=New(); local B=New({Title="Other",ToggleKey=K.Insert}); local D=A:Dialog({Title="Modal"}); assert(not Press(K.Insert) and B:IsVisible()); D:Destroy(); assert(Press(K.Insert) and not B:IsVisible()) end)
+    Test("Modal blocks hidden window reopening",function() local A=New(); local B=New({Title="Other",ToggleKey=K.Insert}); B:Hide(); local D=A:Dialog({Title="Modal"}); assert(not Press(K.Insert) and not B:IsVisible()); D:Destroy(); assert(Press(K.Insert) and B:IsVisible()) end)
+    Test("Opening modal cancels capture globally",function() local A,S=New(); local B=New(); local R=S:CreateKeybind({Name="A",Default=K.Q}); R:StartRecording(); local D=B:Dialog({Title="Modal"}); assert(not R:IsRecording() and R:GetValue()==K.Q); D:Destroy() end)
+    Test("Cannot start capture under modal",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); local D=W:Dialog({Title="Modal"}); assert(not A:StartRecording()); D:Destroy(); assert(A:StartRecording()) end)
+    Test("Modal suppresses component activation",function() local W,S=New(); local N=0; S:CreateKeybind({Name="A",Default=K.E,Callback=function() N+=1 end}); local D=W:Dialog({Title="Modal"}); assert(not Press(K.E) and N==0); D:Destroy(); assert(Press(K.E) and N==1) end)
+    Test("Direct toggle seam respects recording",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); assert(not W:_dispatchToggleKey(K.RightShift) and W:IsVisible() and A:IsRecording()) end)
+    Test("Direct toggle seam respects focus",function() local W=New(); assert(not W:_dispatchToggleKey(K.RightShift,false,true) and W:IsVisible()) end)
+    Test("Distinct keys dispatch independently",function() local A=New({ToggleKey=K.Q}); local B=New({ToggleKey=K.E}); Press(K.Q); assert(not A:IsVisible() and B:IsVisible()); Press(K.E); assert(not B:IsVisible()) end)
+    Test("Duplicate toggle keys still independent",function() local A=New(); local B=New(); Press(K.RightShift); assert(not A:IsVisible() and not B:IsVisible()) end)
+    Test("Window remains registered after last row destroyed",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:Destroy(); assert(Press(K.RightShift) and not W:IsVisible()) end)
+    Test("Closing one window leaves other working",function() local A=New(); local B=New(); A:Close(); assert(Press(K.RightShift) and not B:IsVisible() and A.IsClosed) end)
+    Test("Closing all removes dispatch targets",function() local W,S=New(); local A=S:CreateKeybind({Name="A",Default=K.E}); W:Close(); assert(A:IsDestroyed() and not Press(K.RightShift) and not Press(K.E)); local B=New(); assert(Press(K.RightShift) and not B:IsVisible()) end)
+    Test("Runtime reassignment uses shared routing",function() local W=New(); W:SetToggleKey(K.Insert); assert(not Press(K.RightShift) and Press(K.Insert) and not W:IsVisible()); W:SetToggleKey(nil); assert(not Press(K.Insert)); W:Show() end)
+end

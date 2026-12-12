@@ -1,5 +1,5 @@
 --!strict
--- AstralFlow UI | Stage 10.1.5 | Public component integration
+-- AstralFlow UI | Stage 10.2.4 | Shared keyboard dispatch and modal protection
 -- Registered through Section:CreateKeybind.
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
@@ -10,6 +10,7 @@ local Theme = require(script.Parent.Parent.Core.Theme)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
+local Dialog = require(script.Parent.Parent.Overlays.Dialog)
 
 local Keybind = {}
 
@@ -36,6 +37,7 @@ export type KeybindObject = BaseComponent.ComponentObject & {
 -- Shared across every row, including rows in different windows.
 local RecordingOwner: any = nil
 local Registered: {any} = {}
+local Windows: {any} = {}
 local InputConnection: RBXScriptConnection? = nil
 local FocusConnection: RBXScriptConnection? = nil
 
@@ -43,10 +45,18 @@ local function ReleaseRecording(Object: any)
     if RecordingOwner == Object then RecordingOwner = nil end
 end
 
--- Internal deterministic input seam; real keyboard events use this same path.
+function Keybind._isRecording(): boolean
+    return RecordingOwner ~= nil
+end
+
+function Keybind._cancelRecording()
+    if RecordingOwner then RecordingOwner:CancelRecording() end
+end
+
+-- Component-only seam retained for previous regression suites.
 function Keybind._dispatchKey(Key: Key, Processed: boolean?, Focused: boolean?): boolean
-    if Focused then
-        if RecordingOwner then RecordingOwner:CancelRecording() end
+    if Focused or Dialog._hasMountedModal() then
+        Keybind._cancelRecording()
         return false
     end
     local Owner = RecordingOwner
@@ -71,7 +81,7 @@ function Keybind._dispatchKey(Key: Key, Processed: boolean?, Focused: boolean?):
     end
     local Activated = false
     for _, Object in table.clone(Registered) do
-        if RecordingOwner then break end
+        if RecordingOwner or Dialog._hasMountedModal() then break end
         if Object:_activateKey(Key) then Activated = true end
     end
     return Activated
@@ -104,36 +114,75 @@ function Keybind._dispatchPointer(Position: Vector2): boolean
     return Owner:CancelRecording()
 end
 
+-- A single physical keyboard event is routed exactly once. Capture owns the
+-- entire event, including when its change callback exits recording immediately.
+function Keybind._dispatchKeyboard(Key: Key, Processed: boolean?, Focused: boolean?): boolean
+    if Focused or Dialog._hasMountedModal() then
+        Keybind._cancelRecording()
+        return false
+    end
+    if RecordingOwner then
+        return Keybind._dispatchKey(Key, Processed, false)
+    end
+    if Processed then return false end
+
+    local Activated = false
+    for _, Window in table.clone(Windows) do
+        if RecordingOwner or Dialog._hasMountedModal() then break end
+        if Window:_dispatchToggleKey(Key, false, false) then Activated = true end
+    end
+    if not RecordingOwner and not Dialog._hasMountedModal() then
+        if Keybind._dispatchKey(Key, false, false) then Activated = true end
+    end
+    return Activated
+end
+
+local function EnsureInput()
+    if InputConnection then return end
+    InputConnection = UserInputService.InputBegan:Connect(function(Input, Processed)
+        if Input.UserInputType == Enum.UserInputType.Keyboard then
+            Keybind._dispatchKeyboard(Input.KeyCode, Processed, UserInputService:GetFocusedTextBox() ~= nil)
+        elseif Input.UserInputType == Enum.UserInputType.MouseButton1
+            or Input.UserInputType == Enum.UserInputType.MouseButton2
+            or Input.UserInputType == Enum.UserInputType.Touch then
+            local Position = if Input.UserInputType == Enum.UserInputType.Touch
+                then Vector2.new(Input.Position.X, Input.Position.Y)
+                else UserInputService:GetMouseLocation()
+            Keybind._dispatchPointer(Position)
+        end
+    end)
+    FocusConnection = UserInputService.TextBoxFocused:Connect(Keybind._cancelRecording)
+end
+
+local function ReleaseInputIfUnused()
+    if #Registered == 0 and #Windows == 0 then
+        if InputConnection then InputConnection:Disconnect(); InputConnection = nil end
+        if FocusConnection then FocusConnection:Disconnect(); FocusConnection = nil end
+    end
+end
+
+function Keybind._registerWindow(Window: any)
+    if table.find(Windows, Window) then return end
+    table.insert(Windows, Window)
+    EnsureInput()
+end
+
+function Keybind._unregisterWindow(Window: any)
+    local Index = table.find(Windows, Window)
+    if Index then table.remove(Windows, Index) end
+    ReleaseInputIfUnused()
+end
+
 local function Register(Object: any)
     table.insert(Registered, Object)
-    if not InputConnection then
-        InputConnection = UserInputService.InputBegan:Connect(function(Input, Processed)
-            if Input.UserInputType == Enum.UserInputType.Keyboard then
-                Keybind._dispatchKey(Input.KeyCode, Processed, UserInputService:GetFocusedTextBox() ~= nil)
-            elseif Input.UserInputType == Enum.UserInputType.MouseButton1
-                or Input.UserInputType == Enum.UserInputType.MouseButton2
-                or Input.UserInputType == Enum.UserInputType.Touch then
-                -- Processed clicks also count: a click on another UI is outside this window.
-                local Position = if Input.UserInputType == Enum.UserInputType.Touch
-                    then Vector2.new(Input.Position.X, Input.Position.Y)
-                    else UserInputService:GetMouseLocation()
-                Keybind._dispatchPointer(Position)
-            end
-        end)
-        FocusConnection = UserInputService.TextBoxFocused:Connect(function()
-            if RecordingOwner then RecordingOwner:CancelRecording() end
-        end)
-    end
+    EnsureInput()
 end
 
 local function Unregister(Object: any)
     ReleaseRecording(Object)
     local Index = table.find(Registered, Object)
     if Index then table.remove(Registered, Index) end
-    if #Registered == 0 then
-        if InputConnection then InputConnection:Disconnect(); InputConnection = nil end
-        if FocusConnection then FocusConnection:Disconnect(); FocusConnection = nil end
-    end
+    ReleaseInputIfUnused()
 end
 
 function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): KeybindObject
@@ -266,7 +315,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     function Object:IsRecording(): boolean return not self:IsDestroyed() and Recording end
     function Object:StartRecording(): boolean
         if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording or not CanRecord() then return false end
-        if UserInputService:GetFocusedTextBox() then return false end
+        if UserInputService:GetFocusedTextBox() or Dialog._hasMountedModal() then return false end
         if RecordingOwner then RecordingOwner:CancelRecording() end
         RecordingOwner = self
         Recording = true

@@ -1,10 +1,10 @@
 # AstralFlow UI — Public API Reference
 
 **Version:** 0.1.0-alpha  
-**Milestone:** Stage 10.2.2 — Window Visibility Management & Hide Button (verified)  
+**Milestone:** Stage 10.2.4 — Capture, Focus & Modal Integration (verified); 10.2.5 regression pending  
 **Status:** Development snapshot, not a final release.
 
-This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.2.2. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
+This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.2.4. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
 
 ## Contents
 
@@ -94,6 +94,7 @@ export type Config = {
     Title: string?,
     Subtitle: string?,
     Icon: string?,
+    ToggleKey: Enum.KeyCode?,
     Parent: Instance?,
     Size: Vector2?,
     MinSize: Vector2?,
@@ -140,6 +141,8 @@ Window:IsVisible(): boolean
 Window:Show(): boolean
 Window:Hide(): boolean
 Window:Toggle(): boolean
+Window:GetToggleKey(): Enum.KeyCode?
+Window:SetToggleKey(Key: Enum.KeyCode?): boolean
 Window:Minimize()
 Window:Maximize()
 Window:Restore()
@@ -157,7 +160,9 @@ Window:Destroy() -- alias for Close()
 - Hide preserves position, size, selected tab, theme, component values, and minimize/maximize state.
 - Active modal dialogs block hiding; opening a modal while hidden is rejected.
 - Hiding cancels recording; assigned component hotkeys remain active.
-- At this milestone, reopening requires a programmatic `Show()` or `Toggle()` call. The default RightShift toggle arrives in 10.2.3.
+- RightShift is the default toggle key. Supply `ToggleKey` in configuration or call `SetToggleKey()` at runtime. Constructor nil means default; runtime nil disables toggling. Invalid keys are rejected without changing the previous binding.
+- A shared dispatcher gives recording exclusive ownership of the entire keypress. Focused TextBoxes, processed input and mounted modals suppress window toggles and component activation.
+- Duplicate assigned keys may still trigger multiple actions until conflict handling in 10.3.
 - State properties: `IsMinimized`, `IsMaximized`, `IsClosed` (booleans).
 
 ## Tab
@@ -543,7 +548,7 @@ Keybind:SetCallback(Callback: ValueModel.ActivationCallback?)
 Keybind:SetOnChanged(Callback: ValueModel.ChangedCallback?)
 ```
 
-`Key` is `Enum.KeyCode`. `Callback` receives the activated key; `OnChanged` receives the new key or nil. Escape cancels; Backspace clears. Only one row can record at a time. Clicking outside the window, switching tabs, hiding/minimizing the window or hiding/disabling/destroying the row cancels capture. Processed keyboard events and focused text boxes suppress normal activation. Duplicate assigned keys can activate independently until conflict management in Stage 10.3.
+`Key` is `Enum.KeyCode`. `Callback` receives the activated key; `OnChanged` receives the new key or nil. Escape cancels; Backspace clears. Only one row can record at a time. Clicking outside the window, switching tabs, hiding/minimizing the window or hiding/disabling/destroying the row cancels capture. Processed keyboard events, focused text boxes and mounted modal dialogs suppress normal activation. Opening a modal cancels recording. Duplicate assigned keys can activate independently until conflict management in Stage 10.3.
 
 ```lua
 local Binding = Section:CreateKeybind({
@@ -904,12 +909,10 @@ export type IconData = {
 
 ## Upcoming API
 
-These features are planned, **not available in Stage 10.2.2**.
+These features are planned, **not yet implemented**.
 
 | Milestone | Planned feature |
 | --- | --- |
-| 10.2.3 | Window ToggleKey configuration (default RightShift), SetToggleKey and GetToggleKey |
-| 10.2.4 | Capture, focus and modal integration for window toggling |
 | 10.2.5 | Visibility keybind regression and visual verification |
 | 10.3 | Keybind management and conflict handling |
 | 10.4 | ColorPicker |
@@ -918,4 +921,4 @@ These features are planned, **not available in Stage 10.2.2**.
 
 ---
 
-Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.2.2: 136/136 tests, plus manual verification, as reported by the project owner.
+Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.2.4: 191/191 tests, plus manual verification, as reported by the project owner.

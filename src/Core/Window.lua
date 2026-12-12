@@ -10,6 +10,8 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
+local KeybindValue = require(script.Parent.KeybindValue)
+local Keybind = require(script.Parent.Parent.Components.Keybind)
 local NotificationManager = require(script.Parent.NotificationManager)
 
 local DialogOverlay = require(script.Parent.Parent.Overlays.Dialog)
@@ -21,6 +23,7 @@ export type Config = {
     Title: string?,
     Subtitle: string?,
     Icon: string?,
+    ToggleKey: Enum.KeyCode?,
     Parent: Instance?,
     Size: Vector2?,
     MinSize: Vector2?,
@@ -71,6 +74,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_titleBar: Frame,
     _titleIcon: ImageLabel,
     _iconName: string?,
+    _toggleKey: Enum.KeyCode?,
 	_title: TextLabel,
 	_subtitle: TextLabel,
 	_themeName: string,
@@ -254,6 +258,7 @@ function Window:Dialog(Settings: DialogConfig?): DialogObject
     -- Validate before replacing the old modal.
     local Resolved = DialogOverlay.ResolveConfig(Settings)
     self._dialogTransition = true
+    Keybind._cancelRecording()
     self._cancelGesture()
 
     local Success, Result = pcall(function()
@@ -543,6 +548,29 @@ function Window:Toggle(): boolean
     return self:Show()
 end
 
+-- nil clears the binding at runtime; omission in Config uses RightShift.
+function Window:GetToggleKey(): Enum.KeyCode?
+    return self._toggleKey
+end
+
+function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
+    if self.IsClosed then return false end
+    local Validated = KeybindValue.ValidateKey(Key)
+    if self._toggleKey == Validated then return false end
+    self._toggleKey = Validated
+    return true
+end
+
+-- Internal input seam for deterministic regression tests.
+function Window:_dispatchToggleKey(Key: Enum.KeyCode, Processed: boolean?, Focused: boolean?): boolean
+    if self.IsClosed or Processed or Focused or Keybind._isRecording()
+        or self:_isModalLocked() or DialogOverlay._hasMountedModal()
+        or self._toggleKey == nil or Key ~= self._toggleKey then
+        return false
+    end
+    return self:Toggle()
+end
+
 function Window:Minimize()
 	if self.IsClosed or self.IsMinimized then
 		return
@@ -597,6 +625,8 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    self._toggleKey = nil
+    Keybind._unregisterWindow(self)
     self._cancelGesture()
     self:_disposeActiveDialog("Destroyed")
 
@@ -632,6 +662,8 @@ Window.Destroy = Window.Close
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
     assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
+
+    local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
 
     local themeName = config.Theme or "Dark"
     local palette = Theme.Resolve(themeName, config.Accent)
@@ -804,6 +836,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_titleBar = header,
         _titleIcon = titleIcon,
         _iconName = nil :: string?,
+        _toggleKey = ToggleKey,
 		_title = title,
 		_subtitle = subtitle,
 		_themeName = themeName,
@@ -944,6 +977,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	end
 
 
+    Keybind._registerWindow(self)
 	return (self :: any) :: WindowObject
 end
 
