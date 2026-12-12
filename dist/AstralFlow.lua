@@ -3849,7 +3849,7 @@ end
 -- Module: Components/Keybind
 __modules["Components/Keybind"] = function()
     
-    -- AstralFlow UI | Stage 10.1.5 | Public component integration
+    -- AstralFlow UI | Stage 10.2.4 | Shared keyboard dispatch and modal protection
     -- Registered through Section:CreateKeybind.
     local UserInputService = game:GetService("UserInputService")
     local GuiService = game:GetService("GuiService")
@@ -3860,6 +3860,7 @@ __modules["Components/Keybind"] = function()
     local UI = __require("Utilities/Instance")
     local Icons = __require("Utilities/Icons")
     local Animation = __require("Utilities/Tween")
+    local Dialog = __require("Overlays/Dialog")
     
     local Keybind = {}
     
@@ -3886,6 +3887,7 @@ __modules["Components/Keybind"] = function()
     -- Shared across every row, including rows in different windows.
     local RecordingOwner: any = nil
     local Registered: {any} = {}
+    local Windows: {any} = {}
     local InputConnection: RBXScriptConnection? = nil
     local FocusConnection: RBXScriptConnection? = nil
     
@@ -3893,10 +3895,18 @@ __modules["Components/Keybind"] = function()
         if RecordingOwner == Object then RecordingOwner = nil end
     end
     
-    -- Internal deterministic input seam; real keyboard events use this same path.
+    function Keybind._isRecording(): boolean
+        return RecordingOwner ~= nil
+    end
+    
+    function Keybind._cancelRecording()
+        if RecordingOwner then RecordingOwner:CancelRecording() end
+    end
+    
+    -- Component-only seam retained for previous regression suites.
     function Keybind._dispatchKey(Key: Key, Processed: boolean?, Focused: boolean?): boolean
-        if Focused then
-            if RecordingOwner then RecordingOwner:CancelRecording() end
+        if Focused or Dialog._hasMountedModal() then
+            Keybind._cancelRecording()
             return false
         end
         local Owner = RecordingOwner
@@ -3921,7 +3931,7 @@ __modules["Components/Keybind"] = function()
         end
         local Activated = false
         for _, Object in table.clone(Registered) do
-            if RecordingOwner then break end
+            if RecordingOwner or Dialog._hasMountedModal() then break end
             if Object:_activateKey(Key) then Activated = true end
         end
         return Activated
@@ -3954,36 +3964,75 @@ __modules["Components/Keybind"] = function()
         return Owner:CancelRecording()
     end
     
+    -- A single physical keyboard event is routed exactly once. Capture owns the
+    -- entire event, including when its change callback exits recording immediately.
+    function Keybind._dispatchKeyboard(Key: Key, Processed: boolean?, Focused: boolean?): boolean
+        if Focused or Dialog._hasMountedModal() then
+            Keybind._cancelRecording()
+            return false
+        end
+        if RecordingOwner then
+            return Keybind._dispatchKey(Key, Processed, false)
+        end
+        if Processed then return false end
+    
+        local Activated = false
+        for _, Window in table.clone(Windows) do
+            if RecordingOwner or Dialog._hasMountedModal() then break end
+            if Window:_dispatchToggleKey(Key, false, false) then Activated = true end
+        end
+        if not RecordingOwner and not Dialog._hasMountedModal() then
+            if Keybind._dispatchKey(Key, false, false) then Activated = true end
+        end
+        return Activated
+    end
+    
+    local function EnsureInput()
+        if InputConnection then return end
+        InputConnection = UserInputService.InputBegan:Connect(function(Input, Processed)
+            if Input.UserInputType == Enum.UserInputType.Keyboard then
+                Keybind._dispatchKeyboard(Input.KeyCode, Processed, UserInputService:GetFocusedTextBox() ~= nil)
+            elseif Input.UserInputType == Enum.UserInputType.MouseButton1
+                or Input.UserInputType == Enum.UserInputType.MouseButton2
+                or Input.UserInputType == Enum.UserInputType.Touch then
+                local Position = if Input.UserInputType == Enum.UserInputType.Touch
+                    then Vector2.new(Input.Position.X, Input.Position.Y)
+                    else UserInputService:GetMouseLocation()
+                Keybind._dispatchPointer(Position)
+            end
+        end)
+        FocusConnection = UserInputService.TextBoxFocused:Connect(Keybind._cancelRecording)
+    end
+    
+    local function ReleaseInputIfUnused()
+        if #Registered == 0 and #Windows == 0 then
+            if InputConnection then InputConnection:Disconnect(); InputConnection = nil end
+            if FocusConnection then FocusConnection:Disconnect(); FocusConnection = nil end
+        end
+    end
+    
+    function Keybind._registerWindow(Window: any)
+        if table.find(Windows, Window) then return end
+        table.insert(Windows, Window)
+        EnsureInput()
+    end
+    
+    function Keybind._unregisterWindow(Window: any)
+        local Index = table.find(Windows, Window)
+        if Index then table.remove(Windows, Index) end
+        ReleaseInputIfUnused()
+    end
+    
     local function Register(Object: any)
         table.insert(Registered, Object)
-        if not InputConnection then
-            InputConnection = UserInputService.InputBegan:Connect(function(Input, Processed)
-                if Input.UserInputType == Enum.UserInputType.Keyboard then
-                    Keybind._dispatchKey(Input.KeyCode, Processed, UserInputService:GetFocusedTextBox() ~= nil)
-                elseif Input.UserInputType == Enum.UserInputType.MouseButton1
-                    or Input.UserInputType == Enum.UserInputType.MouseButton2
-                    or Input.UserInputType == Enum.UserInputType.Touch then
-                    -- Processed clicks also count: a click on another UI is outside this window.
-                    local Position = if Input.UserInputType == Enum.UserInputType.Touch
-                        then Vector2.new(Input.Position.X, Input.Position.Y)
-                        else UserInputService:GetMouseLocation()
-                    Keybind._dispatchPointer(Position)
-                end
-            end)
-            FocusConnection = UserInputService.TextBoxFocused:Connect(function()
-                if RecordingOwner then RecordingOwner:CancelRecording() end
-            end)
-        end
+        EnsureInput()
     end
     
     local function Unregister(Object: any)
         ReleaseRecording(Object)
         local Index = table.find(Registered, Object)
         if Index then table.remove(Registered, Index) end
-        if #Registered == 0 then
-            if InputConnection then InputConnection:Disconnect(); InputConnection = nil end
-            if FocusConnection then FocusConnection:Disconnect(); FocusConnection = nil end
-        end
+        ReleaseInputIfUnused()
     end
     
     function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): KeybindObject
@@ -4116,7 +4165,7 @@ __modules["Components/Keybind"] = function()
         function Object:IsRecording(): boolean return not self:IsDestroyed() and Recording end
         function Object:StartRecording(): boolean
             if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording or not CanRecord() then return false end
-            if UserInputService:GetFocusedTextBox() then return false end
+            if UserInputService:GetFocusedTextBox() or Dialog._hasMountedModal() then return false end
             if RecordingOwner then RecordingOwner:CancelRecording() end
             RecordingOwner = self
             Recording = true
@@ -9163,6 +9212,8 @@ __modules["Core/Window"] = function()
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
+    local KeybindValue = __require("Core/KeybindValue")
+    local Keybind = __require("Components/Keybind")
     local NotificationManager = __require("Core/NotificationManager")
     
     local DialogOverlay = __require("Overlays/Dialog")
@@ -9174,6 +9225,7 @@ __modules["Core/Window"] = function()
         Title: string?,
         Subtitle: string?,
         Icon: string?,
+        ToggleKey: Enum.KeyCode?,
         Parent: Instance?,
         Size: Vector2?,
         MinSize: Vector2?,
@@ -9224,6 +9276,7 @@ __modules["Core/Window"] = function()
     	_titleBar: Frame,
         _titleIcon: ImageLabel,
         _iconName: string?,
+        _toggleKey: Enum.KeyCode?,
     	_title: TextLabel,
     	_subtitle: TextLabel,
     	_themeName: string,
@@ -9407,6 +9460,7 @@ __modules["Core/Window"] = function()
         -- Validate before replacing the old modal.
         local Resolved = DialogOverlay.ResolveConfig(Settings)
         self._dialogTransition = true
+        Keybind._cancelRecording()
         self._cancelGesture()
     
         local Success, Result = pcall(function()
@@ -9696,6 +9750,29 @@ __modules["Core/Window"] = function()
         return self:Show()
     end
     
+    -- nil clears the binding at runtime; omission in Config uses RightShift.
+    function Window:GetToggleKey(): Enum.KeyCode?
+        return self._toggleKey
+    end
+    
+    function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
+        if self.IsClosed then return false end
+        local Validated = KeybindValue.ValidateKey(Key)
+        if self._toggleKey == Validated then return false end
+        self._toggleKey = Validated
+        return true
+    end
+    
+    -- Internal input seam for deterministic regression tests.
+    function Window:_dispatchToggleKey(Key: Enum.KeyCode, Processed: boolean?, Focused: boolean?): boolean
+        if self.IsClosed or Processed or Focused or Keybind._isRecording()
+            or self:_isModalLocked() or DialogOverlay._hasMountedModal()
+            or self._toggleKey == nil or Key ~= self._toggleKey then
+            return false
+        end
+        return self:Toggle()
+    end
+    
     function Window:Minimize()
     	if self.IsClosed or self.IsMinimized then
     		return
@@ -9750,6 +9827,8 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        self._toggleKey = nil
+        Keybind._unregisterWindow(self)
         self._cancelGesture()
         self:_disposeActiveDialog("Destroyed")
     
@@ -9785,6 +9864,8 @@ __modules["Core/Window"] = function()
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
         assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
+    
+        local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
     
         local themeName = config.Theme or "Dark"
         local palette = Theme.Resolve(themeName, config.Accent)
@@ -9957,6 +10038,7 @@ __modules["Core/Window"] = function()
     		_titleBar = header,
             _titleIcon = titleIcon,
             _iconName = nil :: string?,
+            _toggleKey = ToggleKey,
     		_title = title,
     		_subtitle = subtitle,
     		_themeName = themeName,
@@ -10097,6 +10179,7 @@ __modules["Core/Window"] = function()
     	end
     
     
+        Keybind._registerWindow(self)
     	return (self :: any) :: WindowObject
     end
     
