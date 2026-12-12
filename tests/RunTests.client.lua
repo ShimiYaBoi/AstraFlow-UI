@@ -7,94 +7,103 @@ local Suites = script.Parent.Suites
 local Mode = "Both"
 
 assert(
-    Mode == "Both"
-        or Mode == "Modular"
-        or Mode == "Standalone"
+	Mode == "Both"
+		or Mode == "Modular"
+		or Mode == "Standalone"
 )
 
 for _, Entry in {
-    {"Navigation", 14},
-    {"BaseComponent", 20, true},
-    {"Button", 25},
-    {"Toggle", 32},
-    {"Slider", 39},
-    {"Input", 43},
-    {"Dropdown", 50},
-    {"Information", 48},
-    {"PublicAPI", 13},
-    {"PublicAnimation", 16},
-    {"AnimationDiagnostics", 24, true},
-    {"MixedIntegration", 30},
+	{"Navigation", 14},
+	{"BaseComponent", 20, true},
+	{"Button", 25},
+	{"Toggle", 32},
+	{"Slider", 39},
+	{"Input", 43},
+	{"Dropdown", 50},
+	{"Information", 48},
+	{"PublicAPI", 13},
+	{"PublicAnimation", 16},
+	{"AnimationDiagnostics", 24, true},
+	{"MixedIntegration", 30},
 
-    -- Notification regression suites
+	-- Notification regression suites
 
-    {"NotificationFoundation", 24},
-    {"NotificationObject", 142, true},
-    {"NotificationIntegration", 50, true},
-    {"NotificationPublicAPI", 21},
+	{"NotificationFoundation", 24},
+	{"NotificationObject", 142, true},
+	{"NotificationIntegration", 50, true},
+	{"NotificationPublicAPI", 21},
 
-    -- Notification queue regression suites
+	-- Notification queue regression suites
 
-    {"NotificationQueuedLifecycle", 40, true},
-    {"NotificationQueue", 40},
-    {"NotificationQueuePublicAPI", 40},
-    {"NotificationQueueEdgeCases", 30, true},
+	{"NotificationQueuedLifecycle", 40, true},
+	{"NotificationQueue", 40},
+	{"NotificationQueuePublicAPI", 40},
+	{"NotificationQueueEdgeCases", 30, true},
 
-    -- Dialog regression suites
-    {"DialogFoundation", 60, true},
-    {"DialogVisuals", 24, true},
-    {"DialogInteraction", 30, true},
-    {"DialogWindowIntegration", 40},
-    {"DialogEdgeCases", 30},
+	-- Dialog regression suites
+	{"DialogFoundation", 60, true},
+	{"DialogVisuals", 24, true},
+	{"DialogInteraction", 30, true},
+	{"DialogWindowIntegration", 40},
+	{"DialogEdgeCases", 30},
 
-    -- Interactive Dialog regression suites (direct Dialog.new coverage)
-    {"DialogValueManagement", 40, true},
-    {"DialogInput", 40, true},
-    {"DialogOptions", 40, true},
-    {"DialogValidation", 40, true},
-    {"DialogInteractiveEdgeCases", 40, true},
+	-- Interactive Dialog regression suites (direct Dialog.new coverage)
+	{"DialogValueManagement", 40, true},
+	{"DialogInput", 40, true},
+	{"DialogOptions", 40, true},
+	{"DialogValidation", 40, true},
+	{"DialogInteractiveEdgeCases", 40, true},
 
-    -- Popup regression suites
-    {"PopupFoundation", 32, true},
-    {"PopupVisuals", 24, true},
-    {"PopupMotion", 22, true},
-    {"PopupLibraryIntegration", 26},
-    {"PopupLayerPriority", 8},
-} do
-    Runner:RegisterSuite({
-        Name = Entry[1],
-        ExpectedTests = Entry[2],
-        ModularOnly = Entry[3],
-        Run = require(Suites[Entry[1]]),
-    })
+	-- Popup regression suites
+	{"PopupFoundation", 32, true},
+	{"PopupVisuals", 24, true},
+	{"PopupMotion", 22, true},
+	{"PopupLibraryIntegration", 26},
+	{"PopupLayerPriority", 8},
+
+	-- Stage 9.7: unified global notifications and public overlays
+	{"GlobalNotificationManager", 26, true},
+	{"GlobalNotificationPublicAPI", 25},
+	{"GlobalNotificationConfiguration", 30},
+	{"PublicOverlayAPI", 20},
+	{"UnifiedNotification", 25},
+	{"OverlayLifecycleIntegration", 29},
+	} do
+	Runner:RegisterSuite({
+		Name = Entry[1],
+		ExpectedTests = Entry[2],
+		ModularOnly = Entry[3],
+		Run = require(Suites[Entry[1]]),
+	})
 end
 
 local Distributions = {}
 
 if Mode ~= "Standalone" then
-    local M = RS:WaitForChild("AstralFlow")
+	local M = RS:WaitForChild("AstralFlow")
 
-    table.insert(Distributions, {
-        Name = "Modular",
-        Library = require(M),
-        Animation = require(M.Utilities.Tween),
-        BaseComponent = require(
-            M.Components.BaseComponent
-        ),
-    })
+	table.insert(Distributions, {
+		Name = "Modular",
+		Library = require(M),
+		Animation = require(M.Utilities.Tween),
+		BaseComponent = require(
+			M.Components.BaseComponent
+		),
+	})
 end
 
 if Mode ~= "Modular" then
-    table.insert(Distributions, {
-        Name = "Standalone",
-        Library = require(
-            RS:WaitForChild("AstralFlowStandalone")
-        ),
-    })
+	table.insert(Distributions, {
+		Name = "Standalone",
+		Library = require(
+			RS:WaitForChild("AstralFlowStandalone")
+		),
+	})
 end
 
 assert(
-    Runner:Run(Distributions).Success,
-    "Regression failed"
+	Runner:Run(Distributions).Success,
+	"Regression failed"
 )
+
 
