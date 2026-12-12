@@ -6278,6 +6278,259 @@ __modules["Components/Toggle"] = function()
     return Toggle
 end
 
+-- Module: Core/GlobalNotificationManager
+__modules["Core/GlobalNotificationManager"] = function()
+    
+    -- AstralFlow UI | Core/GlobalNotificationManager.lua
+    -- Owns the independent notification host; delegates queue and toast behavior.
+    
+    local Players = game:GetService("Players")
+    local NotificationManager = __require("Core/NotificationManager")
+    local Notification = __require("Overlays/Notification")
+    local Theme = __require("Core/Theme")
+    
+    local GlobalNotificationManager = {}
+    GlobalNotificationManager.__index = GlobalNotificationManager
+    
+    type Manager = NotificationManager.NotificationManagerObject
+    export type NotificationConfig = NotificationManager.NotificationConfig
+    export type NotificationObject = NotificationManager.NotificationObject
+    
+    export type GlobalNotificationManagerObject = typeof(setmetatable({} :: {
+        _manager: Manager?,
+        _gui: ScreenGui?,
+        _connection: RBXScriptConnection?,
+        _ancestryConnection: RBXScriptConnection?,
+        _containerConnection: RBXScriptConnection?,
+        _releasing: boolean,
+        _palette: Theme.Palette,
+        _capacity: number,
+        _generation: number,
+        _resetting: boolean,
+        _destroyed: boolean,
+    }, GlobalNotificationManager))
+    
+    function GlobalNotificationManager.new(
+        Palette: Theme.Palette,
+        MaxVisibleNotifications: number?
+    ): GlobalNotificationManagerObject
+        assert(type(Palette) == "table", "[AstralFlow] Invalid global notification palette")
+        return setmetatable({
+            _manager = nil,
+            _gui = nil,
+            _connection = nil,
+            _ancestryConnection = nil,
+            _containerConnection = nil,
+            _releasing = false,
+            _palette = table.clone(Palette),
+            _capacity = NotificationManager.ResolveCapacity(MaxVisibleNotifications),
+            _generation = 0,
+            _resetting = false,
+            _destroyed = false,
+        }, GlobalNotificationManager)
+    end
+    
+    function GlobalNotificationManager._release(self: GlobalNotificationManagerObject, DestroyGui: boolean)
+        if self._releasing then return end
+        self._releasing = true
+        self._generation += 1
+        local Connection = self._connection
+        local AncestryConnection = self._ancestryConnection
+        local ContainerConnection = self._containerConnection
+        local ManagerObject = self._manager
+        local Gui = self._gui
+        self._connection = nil
+        self._ancestryConnection = nil
+        self._containerConnection = nil
+        self._manager = nil
+        self._gui = nil
+        if Connection then Connection:Disconnect() end
+        if AncestryConnection then AncestryConnection:Disconnect() end
+        if ContainerConnection then ContainerConnection:Disconnect() end
+    
+        local Ok, Problem = true, nil :: any
+        if ManagerObject then
+            Ok, Problem = pcall(ManagerObject.Destroy, ManagerObject)
+        end
+        local GuiOk, GuiProblem = true, nil :: any
+        if DestroyGui and Gui then
+            GuiOk, GuiProblem = pcall(Gui.Destroy, Gui)
+        end
+        self._releasing = false
+        if not Ok then error(Problem, 2) end
+        if not GuiOk then error(GuiProblem, 2) end
+    end
+    
+    function GlobalNotificationManager._getManager(self: GlobalNotificationManagerObject): Manager?
+        if self._releasing or self._resetting or self._destroyed then return nil end
+        local ManagerObject = self._manager
+        local Gui = self._gui
+        if ManagerObject and Gui then
+            local Player = Players.LocalPlayer
+            if not ManagerObject:IsDestroyed()
+                and Player ~= nil
+                and Gui.Parent == Player:FindFirstChild("PlayerGui")
+                and Gui.Parent ~= nil
+                and ManagerObject.Container.Parent == Gui then
+                return ManagerObject
+            end
+            self:_release(true)
+        end
+        return nil
+    end
+    
+    function GlobalNotificationManager._ensureManager(self: GlobalNotificationManagerObject): Manager
+        assert(not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification manager is unavailable")
+        local Existing = self:_getManager()
+        if Existing then return Existing end
+        assert(not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification manager is unavailable")
+    
+        local Generation = self._generation
+        local Player = Players.LocalPlayer
+        assert(Player, "[AstralFlow] Global notifications must run on the client")
+        local Parent = Player:WaitForChild("PlayerGui")
+    
+        assert(Generation == self._generation and not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification creation interrupted by cleanup")
+    
+        -- Another caller may have mounted the host while PlayerGui was loading.
+        Existing = self:_getManager()
+        if Existing then return Existing end
+        assert(Generation == self._generation, "[AstralFlow] Global notification host changed")
+    
+        local Gui = Instance.new("ScreenGui")
+        Gui.Name = "AstralFlowGlobalNotifications"
+        Gui.ResetOnSpawn = false
+        Gui.IgnoreGuiInset = true
+        Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        Gui.DisplayOrder = 290
+    
+        local Ok, Result = pcall(NotificationManager.new, Gui, self._palette, self._capacity)
+        if not Ok then
+            Gui:Destroy()
+            error(Result, 2)
+        end
+        local ManagerObject = Result :: Manager
+        self._gui = Gui
+        self._manager = ManagerObject
+        self._connection = Gui.Destroying:Connect(function()
+            if self._gui == Gui then self:_release(false) end
+        end)
+    
+        self._ancestryConnection = Gui.AncestryChanged:Connect(function()
+            if self._gui == Gui and Gui.Parent ~= Parent then self:_release(true) end
+        end)
+        self._containerConnection = ManagerObject.Container.AncestryChanged:Connect(function()
+            if self._gui == Gui and ManagerObject.Container.Parent ~= Gui then self:_release(true) end
+        end)
+    
+        local Mounted, Problem = pcall(function()
+            Gui.Parent = Parent
+        end)
+        if not Mounted or self._gui ~= Gui or Gui.Parent ~= Parent
+            or Generation ~= self._generation or self._destroyed or self._resetting
+            or ManagerObject:IsDestroyed() or ManagerObject.Container.Parent ~= Gui then
+            if self._gui == Gui then self:_release(true) end
+            if not Mounted then error(Problem, 2) end
+            error("[AstralFlow] Global notification host removed while mounting", 2)
+        end
+        return ManagerObject
+    end
+    
+    function GlobalNotificationManager.Notify(self: GlobalNotificationManagerObject, Config: NotificationConfig?): NotificationObject
+        assert(not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification manager is unavailable")
+        -- Validate before mounting; preserve default-icon behavior by forwarding original options.
+        Notification.ResolveConfig(Config)
+        return self:_ensureManager():Notify(Config)
+    end
+    
+    function GlobalNotificationManager.GetNotifications(self: GlobalNotificationManagerObject): { NotificationObject }
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetNotifications() else {}
+    end
+    
+    function GlobalNotificationManager.GetNotificationCount(self: GlobalNotificationManagerObject): number
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetNotificationCount() else 0
+    end
+    
+    function GlobalNotificationManager.GetVisibleNotifications(self: GlobalNotificationManagerObject): { NotificationObject }
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetVisibleNotifications() else {}
+    end
+    
+    function GlobalNotificationManager.GetVisibleNotificationCount(self: GlobalNotificationManagerObject): number
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetVisibleNotificationCount() else 0
+    end
+    
+    function GlobalNotificationManager.GetQueuedNotifications(self: GlobalNotificationManagerObject): { NotificationObject }
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetQueuedNotifications() else {}
+    end
+    
+    function GlobalNotificationManager.GetQueuedNotificationCount(self: GlobalNotificationManagerObject): number
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetQueuedNotificationCount() else 0
+    end
+    
+    function GlobalNotificationManager.ClearNotifications(self: GlobalNotificationManagerObject)
+        local ManagerObject = self:_getManager()
+        if ManagerObject then ManagerObject:ClearNotifications() end
+    end
+    
+    function GlobalNotificationManager.SetMaxVisibleNotifications(self: GlobalNotificationManagerObject, Value: number)
+        assert(not self._destroyed and not self._resetting and not self._releasing, "[AstralFlow] Global notification manager is unavailable")
+        assert(type(Value) == "number", "[AstralFlow] Capacity must be a number")
+        self._capacity = NotificationManager.ResolveCapacity(Value)
+        local ManagerObject = self:_getManager()
+        if ManagerObject then ManagerObject:SetMaxVisibleNotifications(self._capacity) end
+    end
+    
+    function GlobalNotificationManager.GetMaxVisibleNotifications(self: GlobalNotificationManagerObject): number
+        return self._capacity
+    end
+    
+    function GlobalNotificationManager.SetPalette(self: GlobalNotificationManagerObject, Palette: Theme.Palette)
+        assert(not self._destroyed and not self._resetting and not self._releasing, "[AstralFlow] Global notification manager is unavailable")
+        assert(type(Palette) == "table", "[AstralFlow] Invalid global notification palette")
+        self._palette = table.clone(Palette)
+        local ManagerObject = self:_getManager()
+        if ManagerObject then ManagerObject:SetPalette(self._palette) end
+    end
+    
+    function GlobalNotificationManager.GetPalette(self: GlobalNotificationManagerObject): Theme.Palette
+        return table.clone(self._palette)
+    end
+    
+    function GlobalNotificationManager.IsCleaningUp(self: GlobalNotificationManagerObject): boolean
+        return self._resetting or self._releasing
+    end
+    
+    function GlobalNotificationManager.IsDestroyed(self: GlobalNotificationManagerObject): boolean
+        return self._destroyed
+    end
+    
+    function GlobalNotificationManager.Reset(self: GlobalNotificationManagerObject)
+        if self._destroyed or self._resetting or self._releasing then return end
+        self._resetting = true
+        local Ok, Problem = pcall(self._release, self, true)
+        self._resetting = false
+        if not Ok then error(Problem, 2) end
+    end
+    
+    function GlobalNotificationManager.Destroy(self: GlobalNotificationManagerObject)
+        if self._destroyed then return end
+        self._destroyed = true
+        self:_release(true)
+    end
+    
+    return GlobalNotificationManager
+end
+
 -- Module: Core/Navigation
 __modules["Core/Navigation"] = function()
     
@@ -8404,9 +8657,20 @@ __modules["Core/Window"] = function()
     
     type TabObject = Navigation.TabObject
     type NavigationObject = Navigation.NavigationObject
-    type NotificationManagerObject = NotificationManager.NotificationManagerObject
+    export type NotificationAPI = {
+        Notify: (NotificationConfig?) -> NotificationObject,
+        GetNotifications: () -> { NotificationObject },
+        GetNotificationCount: () -> number,
+        ClearNotifications: () -> (),
+        SetMaxVisibleNotifications: (number) -> (),
+        GetMaxVisibleNotifications: () -> number,
+        GetVisibleNotifications: () -> { NotificationObject },
+        GetVisibleNotificationCount: () -> number,
+        GetQueuedNotifications: () -> { NotificationObject },
+        GetQueuedNotificationCount: () -> number,
+    }
     
-    type WindowObject = typeof(setmetatable({} :: {
+    export type WindowObject = typeof(setmetatable({} :: {
     	Gui: ScreenGui,
     	Root: Frame,
     	Content: Frame,
@@ -8438,7 +8702,7 @@ __modules["Core/Window"] = function()
     	_hovered: { [TextButton]: boolean },
     	_body: Frame,
     	_navigation: NavigationObject,
-    	_notificationManager: NotificationManagerObject,
+    	_notificationAPI: NotificationAPI,
     	_activeDialog: DialogObject?,
     	_dialogTransition: boolean,
     	_cancelGesture: () -> (),
@@ -8652,15 +8916,15 @@ __modules["Core/Window"] = function()
             "[AstralFlow] Cannot create a notification in a closed window"
         )
     
-        return self._notificationManager:Notify(Config)
+        return self._notificationAPI.Notify(Config)
     end
     
     function Window:GetNotifications(): { NotificationObject }
-        return self._notificationManager:GetNotifications()
+        return self._notificationAPI.GetNotifications()
     end
     
     function Window:GetNotificationCount(): number
-        return self._notificationManager:GetNotificationCount()
+        return self._notificationAPI.GetNotificationCount()
     end
     
     function Window:ClearNotifications()
@@ -8668,7 +8932,7 @@ __modules["Core/Window"] = function()
             return
         end
     
-        self._notificationManager:ClearNotifications()
+        self._notificationAPI.ClearNotifications()
     end
     
     function Window:SetMaxVisibleNotifications(Value: number)
@@ -8676,29 +8940,29 @@ __modules["Core/Window"] = function()
             return
         end
     
-        self._notificationManager:SetMaxVisibleNotifications(
+        self._notificationAPI.SetMaxVisibleNotifications(
             Value
         )
     end
     
     function Window:GetMaxVisibleNotifications(): number
-        return self._notificationManager:GetMaxVisibleNotifications()
+        return self._notificationAPI.GetMaxVisibleNotifications()
     end
     
     function Window:GetVisibleNotifications(): { NotificationObject }
-        return self._notificationManager:GetVisibleNotifications()
+        return self._notificationAPI.GetVisibleNotifications()
     end
     
     function Window:GetVisibleNotificationCount(): number
-        return self._notificationManager:GetVisibleNotificationCount()
+        return self._notificationAPI.GetVisibleNotificationCount()
     end
     
     function Window:GetQueuedNotifications(): { NotificationObject }
-        return self._notificationManager:GetQueuedNotifications()
+        return self._notificationAPI.GetQueuedNotifications()
     end
     
     function Window:GetQueuedNotificationCount(): number
-        return self._notificationManager:GetQueuedNotificationCount()
+        return self._notificationAPI.GetQueuedNotificationCount()
     end
     
     function Window:SetTitle(title: string)
@@ -8782,7 +9046,7 @@ __modules["Core/Window"] = function()
     		self:_updateControl(button, true)
     	end
     	self._navigation:SetPalette(palette)
-    	self._notificationManager:SetPalette(palette)
+    
     	local DialogObject = self:GetActiveDialog()
     	if DialogObject then DialogObject:_applyTheme(palette) end
     end
@@ -8913,16 +9177,6 @@ __modules["Core/Window"] = function()
             )
         end
     
-    	local NotificationSuccess, NotificationError = pcall(function()
-        	self._notificationManager:Destroy()
-    	end)
-    
-    	if not NotificationSuccess then
-        	warn(
-            	"[AstralFlow] Notification cleanup failed:",
-    			NotificationError
-        	)
-    	end
     
         Animation.Cancel(self.Root)
     
@@ -8935,13 +9189,8 @@ __modules["Core/Window"] = function()
     
     Window.Destroy = Window.Close
     
-    function Window.new(config: Config): WindowObject
+    function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
-    
-        local notificationCapacity =
-            NotificationManager.ResolveCapacity(
-                config.MaxVisibleNotifications
-            )
     
         local themeName = config.Theme or "Dark"
         local palette = Theme.Resolve(themeName, config.Accent)
@@ -9069,11 +9318,6 @@ __modules["Core/Window"] = function()
         content,
         palette
     )
-    	local notificationManager = NotificationManager.new(
-    		gui,
-    		palette,
-    		notificationCapacity
-    	)
     	local grip = make("TextButton", {
     		Name = "ResizeHandle",
     		AnchorPoint = Vector2.new(1, 1),
@@ -9119,7 +9363,7 @@ __modules["Core/Window"] = function()
     		_hovered = {} :: { [TextButton]: boolean },
     		_body = body,
     		_navigation = navigation,
-    		_notificationManager = notificationManager,
+    		_notificationAPI = Notifications,
     		_activeDialog = nil :: DialogObject?,
     		_dialogTransition = false,
     		_cancelGesture = function() end,
@@ -9248,6 +9492,7 @@ __modules["Core/Window"] = function()
     end
     
     return Window
+    
     
 end
 
@@ -15629,6 +15874,8 @@ __modules["init"] = function()
     local Icons = __require("Utilities/Icons")
     local Popup = __require("Overlays/Popup")
     local PopupManager = __require("Core/PopupManager")
+    local GlobalNotificationManager = __require("Core/GlobalNotificationManager")
+    local NotificationManager = __require("Core/NotificationManager")
     
     local Library = {}
     
@@ -15636,16 +15883,34 @@ __modules["init"] = function()
     Library.Version = "0.1.0-alpha"
     
     export type WindowConfig = Window.Config
-    export type WindowObject = typeof(Window.new({}))
+    export type WindowObject = Window.WindowObject
     export type Palette = Theme.Palette
+    export type DialogConfig = Window.DialogConfig
+    export type DialogObject = Window.DialogObject
     export type PopupConfig = Popup.Config
     export type PopupObject = Popup.PopupObject
+    export type NotificationConfig = GlobalNotificationManager.NotificationConfig
+    export type NotificationObject = GlobalNotificationManager.NotificationObject
     
+    export type NotificationConfiguration = {
+        Theme: string?,
+        Accent: Color3?,
+        MaxVisibleNotifications: number?,
+    }
+    
+    local GlobalThemeOverride: string? = nil
+    local GlobalAccentOverride: Color3? = nil
     local Windows: { WindowObject } = {}
     local DefaultTheme = "Dark"
     local Popups = PopupManager.new()
+    local GlobalNotifications = GlobalNotificationManager.new(Theme.Get(DefaultTheme))
     local DestroyingAll = false
     local DestroyGeneration = 0
+    local SharedNotificationAPI: Window.NotificationAPI
+    
+    local function ResolveGlobalPalette(): Palette
+        return Theme.Resolve(GlobalThemeOverride or DefaultTheme, GlobalAccentOverride)
+    end
     
     local function RemoveWindow(Object: WindowObject)
         local Index = table.find(Windows, Object)
@@ -15677,7 +15942,14 @@ __modules["init"] = function()
             Settings.Theme = DefaultTheme
         end
     
-        local Object = Window.new(Settings)
+        -- Legacy constructor capacity is an explicit update to the shared queue.
+        local RequestedCapacity = Settings.MaxVisibleNotifications
+        if RequestedCapacity ~= nil then
+            assert(not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during cleanup")
+            NotificationManager.ResolveCapacity(RequestedCapacity)
+        end
+    
+        local Object = Window.new(Settings, SharedNotificationAPI)
         if Generation ~= DestroyGeneration or DestroyingAll then
             Object:Close()
             error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
@@ -15692,6 +15964,10 @@ __modules["init"] = function()
                 Object:Close()
             end
         end)
+    
+        if RequestedCapacity ~= nil then
+            self:SetMaxVisibleNotifications(RequestedCapacity)
+        end
     
         return Object
     end
@@ -15708,11 +15984,154 @@ __modules["init"] = function()
         return #Windows
     end
     
+    -- Global notification management
+    
+    function Library:Notify(Config: NotificationConfig?): NotificationObject
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot create a notification during cleanup")
+        if GlobalNotifications:GetNotificationCount() == 0 then
+            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        end
+        return GlobalNotifications:Notify(Config)
+    end
+    
+    function Library:GetNotifications(): { NotificationObject }
+        return GlobalNotifications:GetNotifications()
+    end
+    
+    function Library:GetNotificationCount(): number
+        return GlobalNotifications:GetNotificationCount()
+    end
+    
+    function Library:GetVisibleNotifications(): { NotificationObject }
+        return GlobalNotifications:GetVisibleNotifications()
+    end
+    
+    function Library:GetVisibleNotificationCount(): number
+        return GlobalNotifications:GetVisibleNotificationCount()
+    end
+    
+    function Library:GetQueuedNotifications(): { NotificationObject }
+        return GlobalNotifications:GetQueuedNotifications()
+    end
+    
+    function Library:GetQueuedNotificationCount(): number
+        return GlobalNotifications:GetQueuedNotificationCount()
+    end
+    
+    function Library:GetMaxVisibleNotifications(): number
+        return GlobalNotifications:GetMaxVisibleNotifications()
+    end
+    
+    function Library:ClearNotifications()
+        GlobalNotifications:ClearNotifications()
+    end
+    
+    function Library:SetMaxVisibleNotifications(Value: number)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
+        GlobalNotifications:SetMaxVisibleNotifications(Value)
+    end
+    
+    -- Global notification configuration
+    
+    function Library:ConfigureNotifications(Config: NotificationConfiguration)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
+        assert(type(Config) == "table", "[AstralFlow] Notification configuration must be a table")
+    
+        -- Validate the entire patch before changing any state.
+        for Key in pairs(Config) do
+            assert(Key == "Theme" or Key == "Accent" or Key == "MaxVisibleNotifications",
+                "[AstralFlow] Unknown notification configuration property: " .. tostring(Key))
+        end
+    
+        local NextTheme = GlobalThemeOverride
+        local NextAccent = GlobalAccentOverride
+        local NextCapacity = GlobalNotifications:GetMaxVisibleNotifications()
+    
+        if Config.Theme ~= nil then
+            assert(type(Config.Theme) == "string" and Theme.Exists(Config.Theme),
+                "[AstralFlow] Invalid global notification theme")
+            NextTheme = Config.Theme
+        end
+        if Config.Accent ~= nil then
+            assert(typeof(Config.Accent) == "Color3", "[AstralFlow] Accent must be a Color3")
+            NextAccent = Config.Accent
+        end
+        if Config.MaxVisibleNotifications ~= nil then
+            NextCapacity = NotificationManager.ResolveCapacity(Config.MaxVisibleNotifications)
+        end
+    
+        local ChangesPalette = Config.Theme ~= nil or Config.Accent ~= nil
+        local NextPalette = Theme.Resolve(NextTheme or DefaultTheme, NextAccent)
+        GlobalThemeOverride = NextTheme
+        GlobalAccentOverride = NextAccent
+    
+        -- Recolor queued objects before a capacity increase promotes them.
+        if ChangesPalette then GlobalNotifications:SetPalette(NextPalette) end
+        if Config.MaxVisibleNotifications ~= nil then
+            GlobalNotifications:SetMaxVisibleNotifications(NextCapacity)
+        end
+    end
+    
+    function Library:GetNotificationConfiguration(): NotificationConfiguration
+        return {
+            Theme = GlobalThemeOverride,
+            Accent = GlobalAccentOverride,
+            MaxVisibleNotifications = GlobalNotifications:GetMaxVisibleNotifications(),
+        }
+    end
+    
+    function Library:ResetNotificationConfiguration()
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
+        GlobalThemeOverride = nil
+        GlobalAccentOverride = nil
+        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        GlobalNotifications:SetMaxVisibleNotifications(NotificationManager.ResolveCapacity(nil))
+    end
+    
+    -- Window compatibility methods use this same library-level notification API.
+    SharedNotificationAPI = {
+        Notify = function(Config: NotificationConfig?)
+            return Library:Notify(Config)
+        end,
+        GetNotifications = function()
+            return Library:GetNotifications()
+        end,
+        GetNotificationCount = function()
+            return Library:GetNotificationCount()
+        end,
+        ClearNotifications = function()
+            return Library:ClearNotifications()
+        end,
+        SetMaxVisibleNotifications = function(Value: number)
+            return Library:SetMaxVisibleNotifications(Value)
+        end,
+        GetMaxVisibleNotifications = function()
+            return Library:GetMaxVisibleNotifications()
+        end,
+        GetVisibleNotifications = function()
+            return Library:GetVisibleNotifications()
+        end,
+        GetVisibleNotificationCount = function()
+            return Library:GetVisibleNotificationCount()
+        end,
+        GetQueuedNotifications = function()
+            return Library:GetQueuedNotifications()
+        end,
+        GetQueuedNotificationCount = function()
+            return Library:GetQueuedNotificationCount()
+        end,
+    }
+    
     -- Popup management
     
     function Library:CreatePopup(Config: PopupConfig?): PopupObject
         assert(not DestroyingAll, "[AstralFlow] Cannot create a Popup during library cleanup")
         return Popups:Create(Config, DefaultTheme)
+    end
+    
+    -- Concise overlay factory; shares the existing validation, registry and cleanup.
+    function Library:Popup(Config: PopupConfig?): PopupObject
+        return self:CreatePopup(Config)
     end
     
     function Library:GetPopups(): { PopupObject }
@@ -15749,6 +16168,7 @@ __modules["init"] = function()
             end
         end
         Record(pcall(Popups.DestroyAll, Popups))
+        Record(pcall(GlobalNotifications.Reset, GlobalNotifications))
         DestroyingAll = false
         if Failed then error(FirstError, 2) end
     end
@@ -15771,12 +16191,16 @@ __modules["init"] = function()
     end
     
     function Library:SetDefaultTheme(Name: string)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change theme during cleanup")
         assert(
             Theme.Exists(Name),
             "[AstralFlow] Unknown theme: " .. Name
         )
     
         DefaultTheme = Name
+        if GlobalNotifications:GetNotificationCount() == 0 then
+            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        end
     end
     
     function Library:GetDefaultTheme(): string
@@ -15785,6 +16209,7 @@ __modules["init"] = function()
     
     function Library:SetTheme(Name: string)
         self:SetDefaultTheme(Name)
+        GlobalNotifications:SetPalette(ResolveGlobalPalette())
     
         for _, Object in self:GetWindows() do
             Object:SetTheme(Name)
