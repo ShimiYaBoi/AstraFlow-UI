@@ -1,0 +1,921 @@
+# AstralFlow UI — Public API Reference
+
+**Version:** 0.1.0-alpha  
+**Milestone:** Stage 10.2.2 — Window Visibility Management & Hide Button (verified)  
+**Status:** Development snapshot, not a final release.
+
+This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.2.2. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
+
+## Contents
+
+- [Getting started](#getting-started)
+- [Library](#library)
+- [Window](#window)
+- [Tab](#tab)
+- [Section](#section)
+- [Components](#components)
+- [Notifications](#notifications)
+- [Modal dialogs](#modal-dialogs)
+- [Standalone popups](#standalone-popups)
+- [Shared types](#shared-types)
+- [Upcoming API](#upcoming-api)
+
+## Getting started
+
+```lua
+local Library = require(game:GetService("ReplicatedStorage"):WaitForChild("AstralFlow"))
+local Window = Library:CreateWindow({
+    Title = "AstralFlow UI",
+    Icon = "orbit",
+    Theme = "Dark",
+    Size = Vector2.new(680, 440),
+})
+local Tab = Window:CreateTab({Name = "Main", Icon = "settings"})
+local Section = Tab:CreateSection({Name = "General"})
+Section:CreateButton({
+    Name = "Notify",
+    Callback = function()
+        Library:Notify({Title = "Success", Type = "Success"})
+    end,
+})
+```
+
+Hierarchy: Library → Window → Tab → Section → Component. Notifications and standalone popups belong to the library; modal dialogs belong to a window.
+
+## Library
+
+`Library.Name` and `Library.Version` expose the library name and version. Built-in themes are Dark and Light.
+
+### Public methods
+
+```luau
+Library:CreateWindow(Config: WindowConfig?): WindowObject
+Library:GetWindows(): { WindowObject }
+Library:GetWindowCount(): number
+Library:Notify(Config: NotificationConfig?): NotificationObject
+Library:GetNotifications(): { NotificationObject }
+Library:GetNotificationCount(): number
+Library:GetVisibleNotifications(): { NotificationObject }
+Library:GetVisibleNotificationCount(): number
+Library:GetQueuedNotifications(): { NotificationObject }
+Library:GetQueuedNotificationCount(): number
+Library:GetMaxVisibleNotifications(): number
+Library:ClearNotifications()
+Library:SetMaxVisibleNotifications(Value: number)
+Library:ConfigureNotifications(Config: NotificationConfiguration)
+Library:GetNotificationConfiguration(): NotificationConfiguration
+Library:ResetNotificationConfiguration()
+Library:CreatePopup(Config: PopupConfig?): PopupObject
+Library:Popup(Config: PopupConfig?): PopupObject
+Library:GetPopups(): { PopupObject }
+Library:GetPopupCount(): number
+Library:DestroyAllPopups()
+Library:DestroyAll()
+Library:RegisterTheme(Name: string, Colors: Palette)
+Library:GetThemes(): { string }
+Library:GetTheme(Name: string?): Palette
+Library:SetDefaultTheme(Name: string)
+Library:GetDefaultTheme(): string
+Library:SetTheme(Name: string)
+Library:GetVersion(): string
+Library:GetIcon(Name: string): Icons.IconData?
+Library:GetIcons(): { string }
+Library:HasIcon(Name: string): boolean
+```
+
+The notification and popup methods are detailed in their respective sections below.
+
+## Window
+
+### Configuration
+
+```luau
+export type Config = {
+    Title: string?,
+    Subtitle: string?,
+    Icon: string?,
+    Parent: Instance?,
+    Size: Vector2?,
+    MinSize: Vector2?,
+    Accent: Color3?,
+    Theme: string?,
+    MaxVisibleNotifications: number?,
+}
+```
+
+### Public methods
+
+```luau
+Window:CreateTab(Config: TabConfig): TabObject
+Window:GetTab(Name: string): TabObject?
+Window:GetTabs(): { TabObject }
+Window:GetActiveTab(): TabObject?
+Window:SelectTab(Target: string | TabObject)
+Window:GetTabCount(): number
+Window:RemoveTab(Target: string | TabObject): boolean
+Window:ClearTabs()
+Window:GetActiveDialog(): DialogObject?
+Window:HasActiveDialog(): boolean
+Window:Dialog(Settings: DialogConfig?): DialogObject
+Window:DismissDialog(): boolean
+Window:Notify(Config: NotificationConfig?): NotificationObject
+Window:GetNotifications(): { NotificationObject }
+Window:GetNotificationCount(): number
+Window:ClearNotifications()
+Window:SetMaxVisibleNotifications(Value: number)
+Window:GetMaxVisibleNotifications(): number
+Window:GetVisibleNotifications(): { NotificationObject }
+Window:GetVisibleNotificationCount(): number
+Window:GetQueuedNotifications(): { NotificationObject }
+Window:GetQueuedNotificationCount(): number
+Window:SetTitle(title: string)
+Window:GetIcon(): string?
+Window:SetIcon(Name: string?)
+Window:SetTheme(name: string)
+Window:GetTheme(): string
+Window:GetPalette(): Theme.Palette
+Window:SetAccent(accent: Color3)
+Window:ResetAccent()
+Window:IsVisible(): boolean
+Window:Show(): boolean
+Window:Hide(): boolean
+Window:Toggle(): boolean
+Window:Minimize()
+Window:Maximize()
+Window:Restore()
+Window:Close()
+```
+
+```luau
+Window:Destroy() -- alias for Close()
+```
+
+### Lifecycle and state
+
+- The X control calls `Hide()`, not `Close()`. `Close()` and `Destroy()` permanently destroy the window.
+- `Show()`, `Hide()`, and `Toggle()` return true when the visibility changes; otherwise false.
+- Hide preserves position, size, selected tab, theme, component values, and minimize/maximize state.
+- Active modal dialogs block hiding; opening a modal while hidden is rejected.
+- Hiding cancels recording; assigned component hotkeys remain active.
+- At this milestone, reopening requires a programmatic `Show()` or `Toggle()` call. The default RightShift toggle arrives in 10.2.3.
+- State properties: `IsMinimized`, `IsMaximized`, `IsClosed` (booleans).
+
+## Tab
+
+### Configuration
+
+```luau
+export type Config = {
+    Name: string,
+    Icon: string?,
+}
+```
+
+```luau
+Tab:CreateSection(Config: SectionConfig): SectionObject
+Tab:GetSection(Name: string): SectionObject?
+Tab:GetSections(): { SectionObject }
+Tab:GetSectionCount(): number
+Tab:RemoveSection(Target: string | SectionObject): boolean
+Tab:ClearSections()
+Tab:IsDestroyed(): boolean
+Tab:Destroy()
+```
+
+## Section
+
+### Configuration
+
+```luau
+export type Config = {
+    Name: string,
+    Icon: string?,
+}
+```
+
+```luau
+Section:SetVisible(Visible: boolean)
+Section:IsVisible(): boolean
+Section:GetPalette(): Theme.Palette
+Section:CreateButton(Config: ButtonConfig): ButtonObject
+Section:CreateToggle(Config: ToggleConfig): ToggleObject
+Section:CreateSlider(Config: SliderConfig): SliderObject
+Section:CreateInput(Config: InputConfig): InputObject
+Section:CreateDropdown(Config: DropdownConfig): DropdownObject
+Section:CreateLabel(Config: LabelConfig): LabelObject
+Section:CreateParagraph(Config: ParagraphConfig): ParagraphObject
+Section:CreateDivider(Config: DividerConfig?): DividerObject
+Section:CreateKeybind(Config: KeybindConfig): KeybindObject
+Section:GetComponent(Name: string): ComponentObject?
+Section:GetComponents(): { ComponentObject }
+Section:GetComponentCount(): number
+Section:RemoveComponent(Target: string | ComponentObject): boolean
+Section:ClearComponents()
+Section:Destroy()
+```
+
+Component lookup and removal accept the documented name/object targets. Section theme and accent changes propagate automatically to registered components. The `IsDestroyed` boolean property indicates section destruction.
+
+## Components
+
+Every component inherits the following BaseComponent methods. The common configuration requires `Name` and accepts optional `Visible` and `Enabled`; Divider is the exception, with an optional name.
+
+```luau
+export type Config = {
+    Name: string,
+    Visible: boolean?,
+    Enabled: boolean?,
+}
+```
+
+```luau
+Component:GetPalette(): Theme.Palette
+Component:GetName(): string
+Component:GetType(): string
+Component:SetVisible(Visible: boolean)
+Component:IsVisible(): boolean
+Component:SetEnabled(Enabled: boolean)
+Component:IsEnabled(): boolean
+Component:IsDestroyed(): boolean
+Component:Destroy()
+```
+
+### Button
+
+Create with `Section:CreateButton(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Description: string?,
+    Icon: string?,
+    Callback: (() -> ())?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Button:SetName(Name: string)
+Button:SetDescription(Value: string?)
+Button:SetIcon(Value: string?)
+Button:SetCallback(Value: (() -> ())?)
+Button:Fire(): boolean
+```
+
+### Toggle
+
+Create with `Section:CreateToggle(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Description: string?,
+    Icon: string?,
+    Default: boolean?,
+    Callback: ((boolean) -> ())?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Toggle:GetValue(): boolean
+Toggle:SetValue(NewValue: boolean, Silent: boolean?): boolean
+Toggle:Toggle(Silent: boolean?): boolean
+Toggle:SetName(Name: string)
+Toggle:SetDescription(NewDescription: string?)
+Toggle:SetIcon(NewIcon: string?)
+Toggle:SetCallback(NewCallback: ((boolean) -> ())?)
+```
+
+### Slider
+
+Create with `Section:CreateSlider(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Description: string?,
+    Icon: string?,
+
+    Min: number?,
+    Max: number?,
+    Default: number?,
+    Increment: number?,
+
+    Suffix: string?,
+
+    Callback: ((number) -> ())?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Slider:GetValue(): number
+Slider:SetValue(NewValue: number, Silent: boolean?): boolean
+Slider:GetRange(): (number, number)
+Slider:SetRange(NewMin: number, NewMax: number, Silent: boolean?)
+Slider:GetIncrement(): number
+Slider:SetIncrement(NewIncrement: number, Silent: boolean?)
+Slider:SetSuffix(NewSuffix: string)
+Slider:SetName(Name: string)
+Slider:SetDescription(NewDescription: string?)
+Slider:SetIcon(NewIcon: string?)
+Slider:SetCallback(NewCallback: ((number) -> ())?)
+```
+
+### Input
+
+Create with `Section:CreateInput(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Description: string?,
+    Icon: string?,
+
+    Default: string?,
+    Placeholder: string?,
+
+    MaxLength: number?,
+    Numeric: boolean?,
+    AllowEmpty: boolean?,
+    ClearOnSubmit: boolean?,
+
+    CallbackMode: CallbackMode?,
+    Callback: ((string) -> ())?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Input:GetValue(): string
+Input:SetValue(NewValue: string, Silent: boolean?): boolean
+Input:Clear(Silent: boolean?): boolean
+Input:Submit(): boolean
+Input:Focus(): boolean
+Input:ReleaseFocus()
+Input:IsFocused(): boolean
+Input:SetPlaceholder(Placeholder: string)
+Input:SetMaxLength(NewMaxLength: number?)
+Input:SetName(Name: string)
+Input:SetDescription(NewDescription: string?)
+Input:SetIcon(NewIcon: string?)
+Input:SetCallback(NewCallback: ((string) -> ())?)
+```
+
+Input callback modes: `"Submit"`, `"FocusLost"`, and `"Changed"`.
+
+### Dropdown
+
+Create with `Section:CreateDropdown(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Description: string?,
+    Icon: string?,
+
+    Options: {string}?,
+    Default: Value,
+
+    Multi: boolean?,
+    Searchable: boolean?,
+
+    Placeholder: string?,
+    MaxVisibleOptions: number?,
+    CloseOnSelect: boolean?,
+
+    Callback: ((Value) -> ())?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Dropdown:GetValue(): Value
+Dropdown:SetValue(NewValue: Value, Silent: boolean?): boolean
+Dropdown:Clear(Silent: boolean?): boolean
+Dropdown:SelectAll(Silent: boolean?): boolean
+Dropdown:GetOptions(): {string}
+Dropdown:HasOption(Option: string): boolean
+Dropdown:SetOptions(NewOptions: {string}, Silent: boolean?): boolean
+Dropdown:AddOption(Option: string): boolean
+Dropdown:RemoveOption(Option: string, Silent: boolean?): boolean
+Dropdown:Open(): boolean
+Dropdown:Close(): boolean
+Dropdown:Toggle(): boolean
+Dropdown:IsOpen(): boolean
+Dropdown:SetSearch(NewQuery: string)
+Dropdown:SetPlaceholder(NewPlaceholder: string)
+Dropdown:SetName(Name: string)
+Dropdown:SetDescription(NewDescription: string?)
+Dropdown:SetIcon(NewIcon: string?)
+Dropdown:SetCallback(NewCallback: ((Value) -> ())?)
+```
+
+`Value` is `string | {string} | nil`. Multi-selection accepts a list of selected options.
+
+### Label
+
+Create with `Section:CreateLabel(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Text: string?,
+    Icon: string?,
+    Color: Color3?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Label:GetText(): string
+Label:SetText(NewText: string)
+Label:GetColor(): Color3
+Label:SetColor(Color: Color3?)
+Label:ResetColor()
+Label:SetName(Name: string)
+Label:SetIcon(NewIcon: string?)
+```
+
+### Paragraph
+
+Create with `Section:CreateParagraph(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = BaseComponent.Config & {
+    Text: string?,
+    Icon: string?,
+    Color: Color3?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Paragraph:GetText(): string
+Paragraph:SetText(NewText: string)
+Paragraph:GetColor(): Color3
+Paragraph:SetColor(Color: Color3?)
+Paragraph:ResetColor()
+Paragraph:SetName(Name: string)
+Paragraph:SetIcon(NewIcon: string?)
+```
+
+### Divider
+
+Create with `Section:CreateDivider(Config?)`.
+
+#### Configuration
+
+```luau
+export type Config = {
+    Name: string?,
+    Text: string?,
+    Color: Color3?,
+
+    Visible: boolean?,
+    Enabled: boolean?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Divider:GetText(): string
+Divider:SetText(NewText: string)
+Divider:GetColor(): Color3
+Divider:SetColor(Color: Color3?)
+Divider:ResetColor()
+Divider:SetName(NewName: string)
+```
+
+All configuration fields are optional; use `Section:CreateDivider()` for a plain divider.
+
+### Keybind
+
+Create with `Section:CreateKeybind(Config)`.
+
+#### Configuration
+
+```luau
+export type Config = {
+    Name: string,
+    Description: string?,
+    Icon: string?,
+    Default: Key?,
+    Enabled: boolean?,
+    Visible: boolean?,
+    Callback: ActivationCallback?,
+    OnChanged: ChangedCallback?,
+}
+```
+
+#### Additional public methods
+
+```luau
+Keybind:GetValue(): Key?
+Keybind:GetDefault(): Key?
+Keybind:SetValue(Value: Key?, Silent: boolean?): boolean
+Keybind:Clear(Silent: boolean?): boolean
+Keybind:Reset(Silent: boolean?): boolean
+Keybind:IsRecording(): boolean
+Keybind:StartRecording(): boolean
+Keybind:CancelRecording(): boolean
+Keybind:SetName(Name: string)
+Keybind:SetDescription(Value: string?)
+Keybind:SetIcon(Value: string?)
+Keybind:SetCallback(Callback: ValueModel.ActivationCallback?)
+Keybind:SetOnChanged(Callback: ValueModel.ChangedCallback?)
+```
+
+`Key` is `Enum.KeyCode`. `Callback` receives the activated key; `OnChanged` receives the new key or nil. Escape cancels; Backspace clears. Only one row can record at a time. Clicking outside the window, switching tabs, hiding/minimizing the window or hiding/disabling/destroying the row cancels capture. Processed keyboard events and focused text boxes suppress normal activation. Duplicate assigned keys can activate independently until conflict management in Stage 10.3.
+
+```lua
+local Binding = Section:CreateKeybind({
+    Name = "Sprint",
+    Default = Enum.KeyCode.LeftShift,
+    Icon = "keyboard",
+    Callback = function(Key) print("Activated", Key.Name) end,
+    OnChanged = function(Key) print("Changed", Key and Key.Name or "None") end,
+})
+Binding:SetValue(Enum.KeyCode.Q)
+```
+
+## Notifications
+
+Create using `Library:Notify(Config?)` or `Window:Notify(Config?)`. Both refer to one shared global notification queue. Window hiding does not hide global notifications.
+
+### Configuration
+
+```luau
+export type Config = {
+    Title: string?,
+    Description: string?,
+    Type: NotificationType?,
+    Duration: number?,
+    Icon: string?,
+}
+```
+
+```luau
+type NotificationType = "Info" | "Success" | "Warning" | "Error"
+type NotificationState = "Queued" | "Entering" | "Visible" | "Dismissing" | "Destroyed"
+```
+
+### Global management
+
+The methods below are available on both Library and Window.
+
+```luau
+Library:Notify(Config: NotificationConfig?): NotificationObject
+Library:GetNotifications(): { NotificationObject }
+Library:GetNotificationCount(): number
+Library:GetVisibleNotifications(): { NotificationObject }
+Library:GetVisibleNotificationCount(): number
+Library:GetQueuedNotifications(): { NotificationObject }
+Library:GetQueuedNotificationCount(): number
+Library:GetMaxVisibleNotifications(): number
+Library:ClearNotifications()
+Library:SetMaxVisibleNotifications(Value: number)
+```
+
+### Library-only configuration
+
+```luau
+export type NotificationConfiguration = {
+    Theme: string?,
+    Accent: Color3?,
+    MaxVisibleNotifications: number?,
+}
+```
+
+```luau
+Library:ConfigureNotifications(Config: NotificationConfiguration)
+Library:GetNotificationConfiguration(): NotificationConfiguration
+Library:ResetNotificationConfiguration()
+```
+
+### Notification object methods
+
+```luau
+Notification:GetTitle(): string
+Notification:GetDescription(): string
+Notification:GetType(): NotificationType
+Notification:GetDuration(): number
+Notification:GetIcon(): string
+Notification:GetConfig(): ResolvedConfig
+Notification:SetTitle(Title: string): boolean
+Notification:SetDescription(Description: string): boolean
+Notification:SetType(Kind: NotificationType): boolean
+Notification:SetIcon(Icon: string?): boolean
+Notification:SetDuration(Duration: number): boolean
+Notification:ResetTimer(): boolean
+Notification:GetColor(): Color3
+Notification:GetIconData(): Icons.IconData?
+Notification:IsPersistent(): boolean
+Notification:GetPalette(): Theme.Palette
+Notification:IsTimerRunning(): boolean
+Notification:GetRemainingTime(): number
+Notification:GetProgress(): number
+Notification:GetState(): NotificationState
+Notification:IsQueued(): boolean
+Notification:IsEntering(): boolean
+Notification:IsDismissing(): boolean
+Notification:Dismiss(): boolean
+Notification:IsDestroyed(): boolean
+Notification:Destroy()
+```
+
+### Example
+
+```lua
+local Notification = Library:Notify({
+    Title = "Success",
+    Description = "Settings saved.",
+    Type = "Success",
+    Duration = 5,
+    Icon = "check-circle",
+})
+```
+
+## Modal dialogs
+
+Create using `Window:Dialog(Config?)`. A window owns its active modal.
+
+### Configuration
+
+```luau
+export type Config = {
+	Style: DialogStyle?,
+
+	Title: string?,
+	Description: string?,
+	Icon: string?,
+	IconColor: Color3?,
+	Width: number?,
+
+	ShowCloseButton: boolean?,
+	CloseOnBackdrop: boolean?,
+	CloseOnEscape: boolean?,
+
+	Callback: ResultCallback?,
+	OnClose: ((CloseReason) -> ())?,
+	OnChanged: ChangedCallback?,
+
+	ButtonText: string?,
+	ConfirmText: string?,
+	CancelText: string?,
+	ConfirmStyle: DialogButtonStyle?,
+
+	Placeholder: string?,
+	Default: DialogValue?,
+	Required: boolean?,
+	MaxLength: number?,
+	Validate: ValidationCallback?,
+
+	Options: { string }?,
+	Multi: boolean?,
+
+	Buttons: { ButtonConfig }?,
+}
+```
+
+```luau
+type DialogStyle = "Info" | "Confirm" | "Input" | "Options" | "Custom"
+type DialogButtonStyle = "Primary" | "Secondary" | "Danger"
+type DialogValue = string | {string}
+type DialogState = "Entering" | "Visible" | "Dismissing" | "Destroyed"
+type CloseReason = "Button" | "CloseButton" | "Backdrop" | "Escape" | "Programmatic" | "Replaced" | "Minimized" | "Destroyed"
+type ResultCallback = (...any) -> ()
+type ValidationCallback = (DialogValue?) -> (boolean, string?)
+type ChangedCallback = (DialogValue?) -> ()
+```
+
+```luau
+export type ButtonConfig = {
+	Name: string,
+	Style: DialogButtonStyle?,
+	Callback: (() -> ())?,
+	CloseOnClick: boolean?,
+	Disabled: boolean?,
+	Icon: string?,
+}
+```
+
+### Window modal management
+
+```luau
+Window:GetActiveDialog(): DialogObject?
+Window:HasActiveDialog(): boolean
+Window:Dialog(Settings: DialogConfig?): DialogObject
+Window:DismissDialog(): boolean
+```
+
+### Dialog object methods
+
+```luau
+Dialog:GetStyle(): DialogStyle
+Dialog:GetTitle(): string
+Dialog:GetDescription(): string
+Dialog:GetIcon(): string
+Dialog:GetIconColor(): Color3
+Dialog:GetIconData(): Icons.IconData?
+Dialog:GetWidth(): number
+Dialog:GetConfig(): ResolvedConfig
+Dialog:GetButtons(): { ResolvedButtonConfig }
+Dialog:GetOptions(): { string }
+Dialog:GetDefault(): DialogValue?
+Dialog:SetTitle(Value: string): boolean
+Dialog:SetDescription(Value: string): boolean
+Dialog:SetIcon(Value: string?): boolean
+Dialog:SetIconColor(Value: Color3?): boolean
+Dialog:SetWidth(Value: number): boolean
+Dialog:GetPalette(): Theme.Palette
+Dialog:GetState(): DialogState
+Dialog:IsEntering(): boolean
+Dialog:IsVisible(): boolean
+Dialog:IsDismissing(): boolean
+Dialog:IsDestroyed(): boolean
+Dialog:GetCloseReason(): CloseReason?
+Dialog:IsValid(): boolean
+Dialog:GetValidationError(): string?
+Dialog:GetValue(): DialogValue?
+Dialog:SetValue(Value: DialogValue?): boolean
+Dialog:ResetValue(): boolean
+Dialog:ClearValue(): boolean
+Dialog:Submit(): boolean
+Dialog:Dismiss(): boolean
+Dialog:Destroy()
+```
+
+### Example
+
+```lua
+Window:Dialog({
+    Style = "Confirm",
+    Title = "Confirm action",
+    Description = "Reset your settings?",
+    ConfirmText = "Confirm",
+    CancelText = "Cancel",
+    ConfirmStyle = "Danger",
+    Callback = function(Result) print(Result) end,
+})
+```
+
+## Standalone popups
+
+Create using `Library:CreatePopup(Config?)` or `Library:Popup(Config?)`. Popups are independent of windows.
+
+### Configuration
+
+```luau
+export type Config = {
+    Title: string?,
+    Description: string?,
+    Icon: string?,
+    Image: string?,
+    Theme: string?,
+    Accent: Color3?,
+    Size: Vector2?,
+    MinSize: Vector2?,
+    MaxSize: Vector2?,
+    Position: Vector2?,
+    Parent: Instance?,
+    Draggable: boolean?,
+    Resizable: boolean?,
+    Animations: boolean?,
+    Buttons: { ButtonConfig }?,
+    OnClose: ((CloseReason) -> ())?,
+}
+```
+
+```luau
+export type ButtonConfig = {
+    Name: string,
+    Style: ButtonStyle?,
+    Callback: (() -> ())?,
+    CloseOnClick: boolean?,
+    Disabled: boolean?,
+    Icon: string?,
+}
+```
+
+```luau
+type ButtonStyle = "Primary" | "Secondary" | "Danger"
+type State = "Visible" | "Hidden" | "Destroyed"
+type CloseReason = "Closed" | "Destroyed"
+```
+
+### Global management
+
+```luau
+Library:CreatePopup(Config: PopupConfig?): PopupObject
+Library:Popup(Config: PopupConfig?): PopupObject
+Library:GetPopups(): { PopupObject }
+Library:GetPopupCount(): number
+Library:DestroyAllPopups()
+```
+
+### Popup object methods
+
+```luau
+Popup:BringToFront(): boolean
+Popup:GetTitle(): string
+Popup:GetDescription(): string
+Popup:GetIcon(): string?
+Popup:GetImage(): string?
+Popup:GetSize(): Vector2
+Popup:GetMinSize(): Vector2
+Popup:GetMaxSize(): Vector2?
+Popup:GetPosition(): Vector2?
+Popup:IsDraggable(): boolean
+Popup:IsResizable(): boolean
+Popup:GetButtons(): { Button }
+Popup:GetTheme(): string
+Popup:GetPalette(): Theme.Palette
+Popup:GetState(): State
+Popup:GetCloseReason(): CloseReason?
+Popup:IsVisible(): boolean
+Popup:IsDestroyed(): boolean
+Popup:SetTitle(Title: string): boolean
+Popup:SetDescription(Description: string): boolean
+Popup:SetTheme(Name: string): boolean
+Popup:SetAccent(Accent: Color3?): boolean
+Popup:Show(): boolean
+Popup:Hide(): boolean
+Popup:Toggle(): boolean
+Popup:Close(): boolean
+Popup:Destroy(): boolean
+```
+
+### Example
+
+```lua
+local Popup = Library:CreatePopup({
+    Title = "Update available",
+    Description = "A new version is available.",
+    Icon = "package",
+    Size = Vector2.new(400, 240),
+    Draggable = true,
+    Resizable = true,
+    Buttons = {
+        {Name = "Later", Style = "Secondary", CloseOnClick = true},
+        {Name = "Update", Style = "Primary", Callback = function()
+            print("Updating...")
+        end},
+    },
+})
+```
+
+## Shared types
+
+### Theme palette
+
+```luau
+export type Palette = {
+    [string]: Color3
+}
+```
+
+### Icon data
+
+```luau
+export type IconData = {
+    Image: string,
+    ImageRectSize: Vector2,
+    ImageRectOffset: Vector2,
+}
+```
+
+## Upcoming API
+
+These features are planned, **not available in Stage 10.2.2**.
+
+| Milestone | Planned feature |
+| --- | --- |
+| 10.2.3 | Window ToggleKey configuration (default RightShift), SetToggleKey and GetToggleKey |
+| 10.2.4 | Capture, focus and modal integration for window toggling |
+| 10.2.5 | Visibility keybind regression and visual verification |
+| 10.3 | Keybind management and conflict handling |
+| 10.4 | ColorPicker |
+| 10.5 | ProgressBar |
+| Future | Mobile visibility toggle pill |
+
+---
+
+Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.2.2: 136/136 tests, plus manual verification, as reported by the project owner.

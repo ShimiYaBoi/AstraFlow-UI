@@ -15,6 +15,7 @@ local Dropdown = require(script.Parent.Parent.Components.Dropdown)
 local Label = require(script.Parent.Parent.Components.Label)
 local Paragraph = require(script.Parent.Parent.Components.Paragraph)
 local Divider = require(script.Parent.Parent.Components.Divider)
+local Keybind = require(script.Parent.Parent.Components.Keybind)
 
 local Section = {}
 Section.__index = Section
@@ -68,6 +69,9 @@ export type ParagraphObject = Paragraph.ParagraphObject
 
 export type DividerConfig = Divider.Config
 export type DividerObject = Divider.DividerObject
+
+export type KeybindConfig = Keybind.Config
+export type KeybindObject = Keybind.KeybindObject
 
 function Section.new(
     Config: Config,
@@ -442,6 +446,21 @@ function Section:CreateDivider(
 end
 
 
+function Section:CreateKeybind(
+    Config: KeybindConfig
+): KeybindObject
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a keybind in a destroyed section"
+    )
+
+    local Object = Keybind.new(Config, self.Content, self._palette)
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+
 -- Component management
 
 function Section:_registerComponent(
@@ -590,3 +609,4 @@ function Section:Destroy()
 end
 
 return Section
+
