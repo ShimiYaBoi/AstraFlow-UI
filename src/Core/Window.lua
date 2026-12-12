@@ -36,9 +36,20 @@ export type DialogObject = DialogOverlay.DialogObject
 
 type TabObject = Navigation.TabObject
 type NavigationObject = Navigation.NavigationObject
-type NotificationManagerObject = NotificationManager.NotificationManagerObject
+export type NotificationAPI = {
+    Notify: (NotificationConfig?) -> NotificationObject,
+    GetNotifications: () -> { NotificationObject },
+    GetNotificationCount: () -> number,
+    ClearNotifications: () -> (),
+    SetMaxVisibleNotifications: (number) -> (),
+    GetMaxVisibleNotifications: () -> number,
+    GetVisibleNotifications: () -> { NotificationObject },
+    GetVisibleNotificationCount: () -> number,
+    GetQueuedNotifications: () -> { NotificationObject },
+    GetQueuedNotificationCount: () -> number,
+}
 
-type WindowObject = typeof(setmetatable({} :: {
+export type WindowObject = typeof(setmetatable({} :: {
 	Gui: ScreenGui,
 	Root: Frame,
 	Content: Frame,
@@ -70,7 +81,7 @@ type WindowObject = typeof(setmetatable({} :: {
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
 	_navigation: NavigationObject,
-	_notificationManager: NotificationManagerObject,
+	_notificationAPI: NotificationAPI,
 	_activeDialog: DialogObject?,
 	_dialogTransition: boolean,
 	_cancelGesture: () -> (),
@@ -284,15 +295,15 @@ function Window:Notify(
         "[AstralFlow] Cannot create a notification in a closed window"
     )
 
-    return self._notificationManager:Notify(Config)
+    return self._notificationAPI.Notify(Config)
 end
 
 function Window:GetNotifications(): { NotificationObject }
-    return self._notificationManager:GetNotifications()
+    return self._notificationAPI.GetNotifications()
 end
 
 function Window:GetNotificationCount(): number
-    return self._notificationManager:GetNotificationCount()
+    return self._notificationAPI.GetNotificationCount()
 end
 
 function Window:ClearNotifications()
@@ -300,7 +311,7 @@ function Window:ClearNotifications()
         return
     end
 
-    self._notificationManager:ClearNotifications()
+    self._notificationAPI.ClearNotifications()
 end
 
 function Window:SetMaxVisibleNotifications(Value: number)
@@ -308,29 +319,29 @@ function Window:SetMaxVisibleNotifications(Value: number)
         return
     end
 
-    self._notificationManager:SetMaxVisibleNotifications(
+    self._notificationAPI.SetMaxVisibleNotifications(
         Value
     )
 end
 
 function Window:GetMaxVisibleNotifications(): number
-    return self._notificationManager:GetMaxVisibleNotifications()
+    return self._notificationAPI.GetMaxVisibleNotifications()
 end
 
 function Window:GetVisibleNotifications(): { NotificationObject }
-    return self._notificationManager:GetVisibleNotifications()
+    return self._notificationAPI.GetVisibleNotifications()
 end
 
 function Window:GetVisibleNotificationCount(): number
-    return self._notificationManager:GetVisibleNotificationCount()
+    return self._notificationAPI.GetVisibleNotificationCount()
 end
 
 function Window:GetQueuedNotifications(): { NotificationObject }
-    return self._notificationManager:GetQueuedNotifications()
+    return self._notificationAPI.GetQueuedNotifications()
 end
 
 function Window:GetQueuedNotificationCount(): number
-    return self._notificationManager:GetQueuedNotificationCount()
+    return self._notificationAPI.GetQueuedNotificationCount()
 end
 
 function Window:SetTitle(title: string)
@@ -414,7 +425,7 @@ function Window:_applyTheme()
 		self:_updateControl(button, true)
 	end
 	self._navigation:SetPalette(palette)
-	self._notificationManager:SetPalette(palette)
+
 	local DialogObject = self:GetActiveDialog()
 	if DialogObject then DialogObject:_applyTheme(palette) end
 end
@@ -545,16 +556,6 @@ function Window:Close()
         )
     end
 
-	local NotificationSuccess, NotificationError = pcall(function()
-    	self._notificationManager:Destroy()
-	end)
-
-	if not NotificationSuccess then
-    	warn(
-        	"[AstralFlow] Notification cleanup failed:",
-			NotificationError
-    	)
-	end
 
     Animation.Cancel(self.Root)
 
@@ -567,13 +568,8 @@ end
 
 Window.Destroy = Window.Close
 
-function Window.new(config: Config): WindowObject
+function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
-
-    local notificationCapacity =
-        NotificationManager.ResolveCapacity(
-            config.MaxVisibleNotifications
-        )
 
     local themeName = config.Theme or "Dark"
     local palette = Theme.Resolve(themeName, config.Accent)
@@ -701,11 +697,6 @@ function Window.new(config: Config): WindowObject
     content,
     palette
 )
-	local notificationManager = NotificationManager.new(
-		gui,
-		palette,
-		notificationCapacity
-	)
 	local grip = make("TextButton", {
 		Name = "ResizeHandle",
 		AnchorPoint = Vector2.new(1, 1),
@@ -751,7 +742,7 @@ function Window.new(config: Config): WindowObject
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
 		_navigation = navigation,
-		_notificationManager = notificationManager,
+		_notificationAPI = Notifications,
 		_activeDialog = nil :: DialogObject?,
 		_dialogTransition = false,
 		_cancelGesture = function() end,
@@ -880,4 +871,5 @@ function Window.new(config: Config): WindowObject
 end
 
 return Window
+
 

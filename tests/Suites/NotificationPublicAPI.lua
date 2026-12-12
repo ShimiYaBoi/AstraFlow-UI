@@ -1,6 +1,9 @@
 -- AstralFlow UI | NotificationPublicAPI
 return function(Context)
 	local Library = Context.Library
+	Library:ClearNotifications()
+	Library:SetDefaultTheme("Dark")
+	Library:ResetNotificationConfiguration()
 
 	local Window = Library:CreateWindow({
 		Title = "Notification Manager Test",
@@ -13,6 +16,8 @@ return function(Context)
 
 	local ExtraWindows = {}
 	Context:Defer(function()
+		Library:ClearNotifications()
+		Library:ResetNotificationConfiguration()
 		for _, Other in ExtraWindows do Other:Close() end
 		Window:Close()
 	end)
@@ -49,7 +54,7 @@ return function(Context)
 		table.clear(ExtraWindows)
 
 		Window:Restore()
-		Window:SetTheme("Dark")
+		Library:ConfigureNotifications({Theme = "Dark"})
 	end
 
 	local function Test(Name, Callback)
@@ -275,38 +280,23 @@ return function(Context)
 	end)
 
 	-- 38
-	Test("Different windows own independent registries", function()
+	Test("Different windows share one registry", function()
 		local Other = CreateExtraWindow()
-
 		local A = Create()
-		local B = Other:Notify({
-			Duration = 0,
-		})
-
-		assert(Window:GetNotificationCount() == 1)
-		assert(Other:GetNotificationCount() == 1)
-
-		assert(Window:GetNotifications()[1] == A)
-		assert(Other:GetNotifications()[1] == B)
-
-		assert(A.Root.Parent ~= B.Root.Parent)
+		local B = Other:Notify({Duration = 0})
+		assert(Window:GetNotificationCount() == 2 and Other:GetNotificationCount() == 2)
+		assert(Library:GetNotifications()[1] == A and Other:GetNotifications()[2] == B)
+		assert(A.Root.Parent == B.Root.Parent)
 	end)
 
 	-- 39
-	Test("Clearing one window preserves another", function()
+	Test("Clearing one window clears shared registry", function()
 		local Other = CreateExtraWindow()
-
-		Create()
-
-		local B = Other:Notify({
-			Duration = 0,
-		})
-
+		local A = Create()
+		local B = Other:Notify({Duration = 0})
 		Window:ClearNotifications()
-
-		assert(Window:GetNotificationCount() == 0)
-		assert(Other:GetNotificationCount() == 1)
-		assert(not B:IsDestroyed())
+		assert(A:IsDestroyed() and B:IsDestroyed())
+		assert(Other:GetNotificationCount() == 0 and Library:GetNotificationCount() == 0)
 	end)
 
 	-- 42
@@ -344,18 +334,21 @@ return function(Context)
 
 	Test("Theme changes propagate through public API", function()
 		local Object = Create({Type = "Success", Duration = 0})
-		Window:SetTheme("Light")
-		assert(Object:GetColor() == Window:GetPalette().Success)
+		Library:ConfigureNotifications({Theme = "Light"})
+		assert(Object:GetColor() == Library:GetTheme("Light").Success)
 	end)
 
-	Test("Closing window destroys notifications", function()
+	Test("Closing window preserves notifications", function()
 		local Other = CreateExtraWindow()
 		local Object = Other:Notify({Duration = 0})
 		Other:Close()
-		assert(Object:IsDestroyed())
-		assert(Other:GetNotificationCount() == 0)
+		assert(not Object:IsDestroyed() and Other:GetNotificationCount() == 1)
+		assert(Library:GetNotifications()[1] == Object)
 	end)
 
 	Clear()
 	Window:Close()
+	Library:ClearNotifications()
+	Library:ResetNotificationConfiguration()
 end
+

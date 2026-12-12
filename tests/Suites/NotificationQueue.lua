@@ -1,6 +1,9 @@
 -- AstralFlow UI | Permanent regression suite
 return function(Context)
 	local Library = Context.Library
+	Library:ClearNotifications()
+	Library:SetDefaultTheme("Dark")
+	Library:ResetNotificationConfiguration()
 
 	local Window = Library:CreateWindow({
 		Title = "Notification Queue Test",
@@ -9,7 +12,10 @@ return function(Context)
 		Size = Vector2.new(680, 440),
 	})
 
-	local Manager = Window._notificationManager
+	local Manager = Library
+	local function Container()
+		return assert(Library:GetVisibleNotifications()[1]).Root.Parent
+	end
 
 	local ExtraWindows = {}
 
@@ -49,12 +55,12 @@ return function(Context)
 
 	local function CheckCounts(Target, Visible, Queued)
 		assert(
-			#Target._visibleNotifications == Visible,
+			#Target:GetVisibleNotifications() == Visible,
 			"Unexpected visible count"
 		)
 
 		assert(
-			#Target._queuedNotifications == Queued,
+			#Target:GetQueuedNotifications() == Queued,
 			"Unexpected queued count"
 		)
 
@@ -67,7 +73,7 @@ return function(Context)
 	local function CheckInvariant(Target)
 		local Seen = {}
 
-		for _, Object in Target._visibleNotifications do
+		for _, Object in Target:GetVisibleNotifications() do
 			assert(not Seen[Object], "Duplicate object")
 			assert(not Object:IsQueued())
 			assert(not Object:IsDestroyed())
@@ -76,7 +82,7 @@ return function(Context)
 			Seen[Object] = true
 		end
 
-		for _, Object in Target._queuedNotifications do
+		for _, Object in Target:GetQueuedNotifications() do
 			assert(not Seen[Object], "Duplicate object")
 			assert(Object:IsQueued())
 			assert(not Object:IsDestroyed())
@@ -91,8 +97,8 @@ return function(Context)
 
 		assert(
 			#Registry ==
-				#Target._visibleNotifications
-				+ #Target._queuedNotifications
+				#Target:GetVisibleNotifications()
+				+ #Target:GetQueuedNotifications()
 		)
 
 		for _, Object in Registry do
@@ -157,7 +163,7 @@ return function(Context)
 
 		Window:Restore()
 		Window:SetTheme("Dark")
-		Window:ResetAccent()
+		Library:ResetNotificationConfiguration()
 
 		task.wait()
 	end
@@ -179,6 +185,8 @@ return function(Context)
 	end
 
 	Context:Defer(function()
+		Library:ClearNotifications()
+		Library:ResetNotificationConfiguration()
 		Clear()
 		Window:Close()
 	end)
@@ -187,7 +195,7 @@ return function(Context)
 	-- GROUP A: CAPACITY AND REGISTRATION
 
 	Test("Default capacity is five", function()
-		assert(Manager._maxVisibleNotifications == 5)
+		assert(Manager:GetMaxVisibleNotifications() == 5)
 
 		CheckCounts(Manager, 0, 0)
 	end)
@@ -196,7 +204,7 @@ return function(Context)
 		local Object = Create()
 
 		assert(Object:IsEntering())
-		assert(Object.Root.Parent == Manager.Container)
+		assert(Object.Root.Parent == Container())
 
 		CheckCounts(Manager, 1, 0)
 	end)
@@ -238,7 +246,7 @@ return function(Context)
 
 		for Index = 1, 5 do
 			assert(
-				Manager._queuedNotifications[Index]
+				Manager:GetQueuedNotifications()[Index]
 					== Objects[Index + 5]
 			)
 		end
@@ -247,12 +255,12 @@ return function(Context)
 	Test("Queued objects allocate no additional visuals", function()
 		Fill(5)
 
-		local Before = #Manager.Container:GetDescendants()
+		local Before = #Container():GetDescendants()
 
 		Fill(20)
 
 		assert(
-			#Manager.Container:GetDescendants() == Before
+			#Container():GetDescendants() == Before
 		)
 
 		CheckCounts(Manager, 5, 20)
@@ -261,7 +269,7 @@ return function(Context)
 	Test("Invalid configuration preserves registry", function()
 		Fill(7)
 
-		local Order = Manager._nextLayoutOrder
+		local Order = Manager:GetVisibleNotifications()[5].Root.LayoutOrder
 
 		ExpectError(function()
 			Create({
@@ -271,7 +279,7 @@ return function(Context)
 
 		CheckCounts(Manager, 5, 2)
 
-		assert(Manager._nextLayoutOrder == Order)
+		assert(Manager:GetVisibleNotifications()[5].Root.LayoutOrder == Order)
 	end)
 
 	Test("Registry snapshot remains isolated", function()
@@ -304,7 +312,7 @@ return function(Context)
 
 		Objects[1]:Destroy()
 
-		assert(Manager._visibleNotifications[5] == Queued)
+		assert(Manager:GetVisibleNotifications()[5] == Queued)
 		assert(Queued.Root ~= nil)
 	end)
 
@@ -409,7 +417,7 @@ return function(Context)
 
 		CheckCounts(Manager, 0, 0)
 
-		assert(Manager._nextLayoutOrder == 0)
+		assert(Manager:GetNotificationCount() == 0)
 
 		local New = Create()
 
@@ -426,8 +434,8 @@ return function(Context)
 		CheckDestroyed(Objects[7])
 		CheckCounts(Manager, 5, 2)
 
-		assert(Manager._queuedNotifications[1] == Objects[6])
-		assert(Manager._queuedNotifications[2] == Objects[8])
+		assert(Manager:GetQueuedNotifications()[1] == Objects[6])
+		assert(Manager:GetQueuedNotifications()[2] == Objects[8])
 	end)
 
 	Test("Queued dismissal removes object immediately", function()
@@ -510,7 +518,7 @@ return function(Context)
 	Test("Queued objects inherit updated theme", function()
 		local Objects = Fill(6)
 
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 		local Light = {
 			Accent = Color3.fromRGB(151, 105, 255),
 			Surface = Color3.fromRGB(237, 234, 245),
@@ -530,7 +538,7 @@ return function(Context)
 		local Objects = Fill(6)
 		local Accent = Color3.fromRGB(255, 120, 60)
 
-		Window:SetAccent(Accent)
+		Library:ConfigureNotifications({Accent = Accent})
 
 		assert(Objects[6]:GetColor() == Accent)
 
@@ -575,8 +583,8 @@ return function(Context)
 
 		CheckCounts(Manager, 0, 0)
 
-		assert(not Manager._isClearing)
-		assert(not Manager._isPromoting)
+		assert(Manager:GetQueuedNotificationCount() == 0)
+		assert(Manager:GetVisibleNotificationCount() == 0)
 	end)
 
 	Test("Creation works after clearing queue", function()
@@ -592,92 +600,41 @@ return function(Context)
 		CheckCounts(Manager, 5, 1)
 	end)
 
-	Test("Windows own independent queues", function()
+	Test("Windows share one queue", function()
 		Fill(8)
-
 		local Other = CreateExtraWindow()
-
-		for Index = 1, 7 do
-			Other:Notify({
-				Title = tostring(Index),
-				Duration = 0,
-			})
-		end
-
-		CheckCounts(Manager, 5, 3)
-		CheckCounts(Other._notificationManager, 5, 2)
+		for _ = 1, 7 do Other:Notify({Duration = 0}) end
+		CheckCounts(Manager, 5, 10)
+		CheckCounts(Other, 5, 10)
+		CheckInvariant(Other)
 	end)
 
-	Test("Clearing one window preserves another queue", function()
-		Fill(8)
-
+	Test("Clearing one window clears shared queue", function()
+		local A = Fill(8)
 		local Other = CreateExtraWindow()
-
-		for _ = 1, 6 do
-			Other:Notify({
-				Duration = 0,
-			})
-		end
-
+		local B = Other:Notify({Duration = 0})
 		Window:ClearNotifications()
-
-		CheckCounts(Manager, 0, 0)
-		CheckCounts(Other._notificationManager, 5, 1)
+		CheckCounts(Other, 0, 0)
+		for _, Object in A do CheckDestroyed(Object) end
+		CheckDestroyed(B)
 	end)
 
-	Test("Window closure destroys queued objects without activation", function()
+	Test("Window closure preserves queued objects", function()
 		local Other = CreateExtraWindow()
-		local OtherManager = Other._notificationManager
-		local Objects = {}
-
-		for Index = 1, 10 do
-			Objects[Index] = Other:Notify({
-				Duration = 0,
-			})
-		end
-
+		local Objects = Fill(10)
 		Other:Close()
-
-		for Index, Object in Objects do
-			CheckDestroyed(Object)
-
-			if Index > 5 then
-				assert(Object.Root == nil)
-			end
-		end
-
-		CheckCounts(OtherManager, 0, 0)
-
-		assert(OtherManager:IsDestroyed())
+		CheckCounts(Other, 5, 5)
+		for Index = 6, 10 do assert(Objects[Index]:IsQueued() and Objects[Index].Root == nil) end
+		Objects[1]:Destroy()
+		assert(not Objects[6]:IsQueued())
 	end)
 
-	Test("External container destruction clears queue", function()
-		local Other = CreateExtraWindow()
-		local OtherManager = Other._notificationManager
-		local Objects = {}
-
-		for Index = 1, 8 do
-			Objects[Index] = Other:Notify({
-				Duration = 0,
-			})
-		end
-
-		OtherManager.Container:Destroy()
-
-		WaitUntil(function()
-			return OtherManager:IsDestroyed()
-				and OtherManager:GetNotificationCount() == 0
-		end)
-
-		for Index, Object in Objects do
-			CheckDestroyed(Object)
-
-			if Index > 5 then
-				assert(Object.Root == nil)
-			end
-		end
-
-		CheckCounts(OtherManager, 0, 0)
+	Test("External container destruction clears shared queue", function()
+		local Objects = Fill(8)
+		Container():Destroy()
+		WaitUntil(function() return Library:GetNotificationCount() == 0 end)
+		for _, Object in Objects do CheckDestroyed(Object) end
+		for Index = 6, 8 do assert(Objects[Index].Root == nil) end
 	end)
 
 	Test("Minimized window continues queue promotion", function()
@@ -706,8 +663,8 @@ return function(Context)
 
 		CheckCounts(Manager, 0, 0)
 
-		assert(Manager._nextLayoutOrder == 0)
-		assert(not Manager._isPromoting)
+		assert(Manager:GetNotificationCount() == 0)
+		assert(Manager:GetVisibleNotificationCount() == 0)
 	end)
 
 	Test("Multiple expiration waves empty the queue", function()
@@ -761,3 +718,4 @@ return function(Context)
 		CheckInvariant(Manager)
 	end)
 end
+

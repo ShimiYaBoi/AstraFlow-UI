@@ -5,6 +5,9 @@ return function(Context)
 	local AstralFlow = RS:WaitForChild("AstralFlow")
 
 	local Library = Context.Library
+	Library:ClearNotifications()
+	Library:SetDefaultTheme("Dark")
+	Library:ResetNotificationConfiguration()
 
 	local NotificationManager = require(
 		AstralFlow.Core.NotificationManager
@@ -29,11 +32,37 @@ return function(Context)
 		MaxVisibleNotifications = 20,
 	})
 
-	local Manager = Window._notificationManager
+	local GlobalManager = require(AstralFlow.Core.GlobalNotificationManager)
+	-- White-box tests only: observe the actual manager behind the public API.
+	-- Restore the method even if the lookup fails.
+	local function GetManager()
+		local Original = GlobalManager._getManager
+		local Captured
+		GlobalManager._getManager = function(Self)
+			local Result = Original(Self)
+			if Result then Captured = Result end
+			return Result
+		end
+		local Ok, Problem = pcall(function()
+			Library:GetNotificationCount()
+			if not Captured then
+				local Sentinel = Library:Notify({Duration = 0})
+				Library:GetNotificationCount()
+				Sentinel:Destroy()
+			end
+		end)
+		GlobalManager._getManager = Original
+		assert(Ok, tostring(Problem))
+		assert(Captured)
+		return Captured
+	end
+	local Manager = GetManager()
 
 
 	local ExtraWindows = {}
 	Context:Defer(function()
+		Library:ClearNotifications()
+		Library:ResetNotificationConfiguration()
 		for _, Other in ExtraWindows do Other:Close() end
 		Window:Close()
 	end)
@@ -60,7 +89,8 @@ return function(Context)
 	end
 
 	local function Clear()
-		Window:ClearNotifications()
+		Library:ClearNotifications()
+		Manager = GetManager()
 
 		for _, Other in ExtraWindows do
 			Other:Close()
@@ -69,7 +99,7 @@ return function(Context)
 		table.clear(ExtraWindows)
 
 		Window:Restore()
-		Window:SetTheme("Dark")
+		Library:ConfigureNotifications({Theme = "Dark", Accent = Dark.Accent})
 	end
 
 	local function Test(Name, Callback)
@@ -482,7 +512,7 @@ return function(Context)
 
 	-- 29
 	Test("New notification inherits window palette", function()
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 
 		local Object = Create({
 			Type = "Success",
@@ -506,7 +536,7 @@ return function(Context)
 			Type = "Error",
 		})
 
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 
 		assert(A:GetColor() == Light.Accent)
 		assert(B:GetColor() == Light.Error)
@@ -533,7 +563,7 @@ return function(Context)
 		local Deadline = Object._timerDeadline
 		local Pending = Object._timerTask
 
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 
 		assert(Object._timerDeadline == Deadline)
 		assert(Object._timerTask == Pending)
@@ -546,7 +576,7 @@ return function(Context)
 
 		local Version = Object._animationVersion
 
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 
 		assert(Object:IsEntering())
 		assert(Object._animationVersion == Version)
@@ -567,7 +597,7 @@ return function(Context)
 
 		Object:Dismiss()
 
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 
 		assert(Object:IsDismissing())
 
@@ -590,7 +620,7 @@ return function(Context)
 
 		local Accent = Color3.fromRGB(255, 120, 60)
 
-		Other:SetAccent(Accent)
+		Library:ConfigureNotifications({Accent = Accent})
 
 		assert(Object:GetColor() == Accent)
 
@@ -609,9 +639,7 @@ return function(Context)
 			Duration = 0,
 		})
 
-		Other:SetAccent(
-			Color3.fromRGB(255, 120, 60)
-		)
+		Library:ConfigureNotifications({Accent = Color3.fromRGB(255, 120, 60)})
 
 		assert(Object:GetColor() == Dark.Success)
 	end)
@@ -649,57 +677,33 @@ return function(Context)
 	end)
 
 	-- 38
-	Test("Different windows own independent registries", function()
+	Test("Different windows share one registry", function()
 		local Other = CreateExtraWindow()
-
 		local A = Create()
-		local B = Other:Notify({
-			Duration = 0,
-		})
-
-		assert(Window:GetNotificationCount() == 1)
-		assert(Other:GetNotificationCount() == 1)
-
-		assert(Window:GetNotifications()[1] == A)
-		assert(Other:GetNotifications()[1] == B)
-
-		assert(A.Root.Parent ~= B.Root.Parent)
+		local B = Other:Notify({Duration = 0})
+		assert(Window:GetNotificationCount() == 2 and Other:GetNotificationCount() == 2)
+		assert(Library:GetNotifications()[1] == A and Other:GetNotifications()[2] == B)
+		assert(A.Root.Parent == B.Root.Parent)
 	end)
 
 	-- 39
-	Test("Clearing one window preserves another", function()
+	Test("Clearing one window clears shared registry", function()
 		local Other = CreateExtraWindow()
-
-		Create()
-
-		local B = Other:Notify({
-			Duration = 0,
-		})
-
+		local A = Create()
+		local B = Other:Notify({Duration = 0})
 		Window:ClearNotifications()
-
-		assert(Window:GetNotificationCount() == 0)
-		assert(Other:GetNotificationCount() == 1)
-		assert(not B:IsDestroyed())
+		assert(A:IsDestroyed() and B:IsDestroyed())
+		assert(Other:GetNotificationCount() == 0 and Library:GetNotificationCount() == 0)
 	end)
 
 	-- 40
-	Test("Window themes remain independent", function()
+	Test("Window themes do not recolor shared notifications", function()
 		local Other = CreateExtraWindow()
-
 		local A = Create()
-		local B = Other:Notify({
-			Duration = 0,
-		})
-
+		local B = Other:Notify({Duration = 0})
 		Window:SetTheme("Light")
-
-		assert(A:GetColor() == Light.Accent)
-
-		assert(
-			B._visuals.Card.BackgroundColor3
-				== Dark.Surface
-		)
+		assert(A:GetColor() == Dark.Accent and B:GetColor() == Dark.Accent)
+		assert(B._visuals.Card.BackgroundColor3 == Dark.Surface)
 	end)
 
 	-- 41
@@ -717,7 +721,7 @@ return function(Context)
 
 		assert(
 			Manager.Container.Parent
-				== Window.Gui
+				~= Window.Gui
 		)
 
 		Window:Restore()
@@ -741,59 +745,38 @@ return function(Context)
 	end)
 
 	-- 43
-	Test("Closing window destroys entering notifications", function()
+	Test("Closing window preserves entering notifications", function()
 		local Other = CreateExtraWindow()
-
-		local Object = Other:Notify({
-			Duration = 0,
-		})
-
+		local Object = Other:Notify({Duration = 10})
 		assert(Object:IsEntering())
-
 		Other:Close()
-
-		CheckDestroyed(Object)
-
-		assert(Other:GetNotificationCount() == 0)
+		assert(not Object:IsDestroyed())
+		assert(Other:GetNotificationCount() == 1)
 	end)
 
 	-- 44
-	Test("Closing window cancels active notification timers", function()
+	Test("Closing window preserves active notification timers", function()
 		local Other = CreateExtraWindow()
-
-		local Object = Other:Notify({
-			Duration = 10,
-		})
-
+		local Object = Other:Notify({Duration = 10})
 		WaitForVisible(Object)
-
-		local Fill = Object._visuals.ProgressFill
-
+		local Deadline = Object._timerDeadline
 		Other:Close()
-
-		CheckDestroyed(Object)
-
-		assert(not Animation.IsAnimating(Fill))
-		assert(Other:GetNotificationCount() == 0)
+		assert(not Object:IsDestroyed())
+		assert(Other:GetNotificationCount() == 1)
+		assert(Object:IsTimerRunning() and Object._timerDeadline == Deadline)
 	end)
 
 	-- 45
-	Test("Closing window destroys dismissing notifications", function()
+	Test("Closing window preserves dismissing notifications", function()
 		local Other = CreateExtraWindow()
-
-		local Object = Other:Notify({
-			Duration = 0,
-		})
-
+		local Object = Other:Notify({Duration = 10})
 		WaitForVisible(Object)
-
 		Object:Dismiss()
-
 		Other:Close()
-
-		CheckDestroyed(Object)
-
-		assert(Other:GetNotificationCount() == 0)
+		assert(not Object:IsDestroyed())
+		assert(Other:GetNotificationCount() == 1)
+		assert(Object:IsDismissing())
+		WaitForDestroyed(Object)
 	end)
 
 	-- 46
@@ -816,7 +799,7 @@ return function(Context)
 	Test("Destroyed manager rejects creation", function()
 		local Other = CreateExtraWindow()
 
-		local OtherManager = Other._notificationManager
+		local OtherManager = GetManager()
 
 		OtherManager:Destroy()
 
@@ -833,7 +816,7 @@ return function(Context)
 	Test("External container destruction cleans registry", function()
 		local Other = CreateExtraWindow()
 
-		local OtherManager = Other._notificationManager
+		local OtherManager = GetManager()
 
 		local A = Other:Notify({
 			Duration = 10,
@@ -900,4 +883,7 @@ return function(Context)
 
 	Clear()
 	Window:Close()
+	Library:ClearNotifications()
+	Library:ResetNotificationConfiguration()
 end
+

@@ -4,6 +4,9 @@ return function(Context)
 	local Players = game:GetService("Players")
 
 	local Library = Context.Library
+	Library:ClearNotifications()
+	Library:SetDefaultTheme("Dark")
+	Library:ResetNotificationConfiguration()
 	local NotificationManager, Theme
 	if Context.Distribution == "Modular" then
 		local AstralFlow = RS:WaitForChild("AstralFlow")
@@ -43,6 +46,8 @@ return function(Context)
 	end
 
 	local function Clear()
+		Library:ClearNotifications()
+		Library:ResetNotificationConfiguration()
 		for _, Window in Windows do
 			Window:Close()
 		end
@@ -636,20 +641,15 @@ return function(Context)
 
 	-- GROUP E: INTEGRATION AND LIFECYCLE
 
-	Test("Windows have independent capacities", function()
+	Test("Windows share capacity", function()
 		local First = CreateWindow(2)
 		local Second = CreateWindow(4)
-
 		Fill(First, 6)
 		Fill(Second, 6)
-
 		First:SetMaxVisibleNotifications(3)
-
-		assert(First:GetMaxVisibleNotifications() == 3)
-		assert(Second:GetMaxVisibleNotifications() == 4)
-
-		CheckCounts(First, 3, 3)
-		CheckCounts(Second, 4, 2)
+		assert(Second:GetMaxVisibleNotifications() == 3 and Library:GetMaxVisibleNotifications() == 3)
+		CheckCounts(First, 4, 8)
+		CheckCounts(Second, 4, 8)
 	end)
 
 	Test("Clear preserves configured capacity", function()
@@ -688,12 +688,13 @@ return function(Context)
 
 		Window:Close()
 
-		CheckCounts(Window, 0, 0)
+		CheckCounts(Window, 3, 5)
 
 		assert(Window:GetMaxVisibleNotifications() == 3)
 
 		Window:SetMaxVisibleNotifications(10)
 		Window:ClearNotifications()
+		CheckCounts(Window, 3, 5)
 
 		assert(Window:GetMaxVisibleNotifications() == 3)
 
@@ -702,3 +703,4 @@ return function(Context)
 		end)
 	end)
 end
+

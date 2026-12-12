@@ -4,6 +4,9 @@ return function(Context)
 
 	local AstralFlow = RS:WaitForChild("AstralFlow")
 	local Library = Context.Library
+	Library:ClearNotifications()
+	Library:SetDefaultTheme("Dark")
+	Library:ResetNotificationConfiguration()
 
 	local Notification = require(
 		AstralFlow.Overlays.Notification
@@ -19,6 +22,30 @@ return function(Context)
 
 	local Light = Theme.Get("Light")
 
+	local GlobalManager = require(AstralFlow.Core.GlobalNotificationManager)
+	-- White-box tests only: observe the actual manager behind the public API.
+	-- Restore the method even if the lookup fails.
+	local function GetManager()
+		local Original = GlobalManager._getManager
+		local Captured
+		GlobalManager._getManager = function(Self)
+			local Result = Original(Self)
+			if Result then Captured = Result end
+			return Result
+		end
+		local Ok, Problem = pcall(function()
+			Library:GetNotificationCount()
+			if not Captured then
+				local Sentinel = Library:Notify({Duration = 0})
+				Library:GetNotificationCount()
+				Sentinel:Destroy()
+			end
+		end)
+		GlobalManager._getManager = Original
+		assert(Ok, tostring(Problem))
+		assert(Captured)
+		return Captured
+	end
 	local Windows = {}
 	local Restorations = {}
 
@@ -71,6 +98,8 @@ return function(Context)
 		end
 
 		table.clear(Restorations)
+		Library:ClearNotifications()
+		Library:ResetNotificationConfiguration()
 
 		for _, Window in Windows do
 			Window:Close()
@@ -155,7 +184,7 @@ return function(Context)
 			RegistrySeen[Object] = true
 		end
 
-		local Manager = Window._notificationManager
+		local Manager = GetManager()
 
 		assert(not Manager._isPromoting)
 		assert(not Manager._isClearing)
@@ -271,7 +300,7 @@ return function(Context)
 		CheckDestroyed(Objects[2])
 		CheckCounts(Window, 0, 0)
 
-		local Manager = Window._notificationManager
+		local Manager = GetManager()
 
 		assert(Manager._nextLayoutOrder == 0)
 		assert(not Manager._isPromoting)
@@ -382,7 +411,7 @@ return function(Context)
 		local Window = CreateWindow(1)
 		local Objects = Fill(Window, 4)
 
-		local Manager = Window._notificationManager
+		local Manager = GetManager()
 		local Original = Objects[2]._activate
 
 		Override(Objects[2], "_activate", function(Self, Parent)
@@ -445,25 +474,17 @@ return function(Context)
 		CheckInvariant(Window)
 	end)
 
-	Test("Window closure during activation stops promotion", function()
+	Test("Window closure during activation preserves promotion", function()
 		local Window = CreateWindow(1)
 		local Objects = Fill(Window, 5)
-
-		Override(Objects[2], "_activate", function()
+		local Original = Objects[2]._activate
+		Override(Objects[2], "_activate", function(Self, Parent)
 			Window:Close()
-
-			return false
+			return Original(Self, Parent)
 		end)
-
 		Objects[1]:Destroy()
-
-		assert(Window.IsClosed)
-
-		for _, Object in Objects do
-			CheckDestroyed(Object)
-		end
-
-		CheckCounts(Window, 0, 0)
+		assert(Window.IsClosed and not Objects[2]:IsQueued())
+		CheckCounts(Window, 1, 3)
 		CheckInvariant(Window)
 	end)
 
@@ -570,7 +591,7 @@ return function(Context)
 		local Original = Objects[2]._activate
 
 		Override(Objects[2], "_activate", function(Self, Parent)
-			Window:SetTheme("Light")
+			Library:ConfigureNotifications({Theme = "Light"})
 
 			return Original(Self, Parent)
 		end)
@@ -623,29 +644,17 @@ return function(Context)
 
 	-- GROUP D: LIFECYCLE AND RESOURCE CLEANUP
 
-	Test("External ScreenGui destruction clears queue", function()
+	Test("External notification ScreenGui destruction clears queue", function()
 		local Window = CreateWindow(2)
 		local Objects = Fill(Window, 10)
-
-		Window.Gui:Destroy()
-
-		WaitUntil(function()
-			return Window.IsClosed
-				and Window:GetNotificationCount() == 0
-		end)
-
-		for _, Object in Objects do
-			CheckDestroyed(Object)
-		end
-
-		for Index = 3, 10 do
-			assert(Objects[Index].Root == nil)
-		end
-
-		CheckCounts(Window, 0, 0)
+		Objects[1].Root:FindFirstAncestorWhichIsA("ScreenGui"):Destroy()
+		WaitUntil(function() return Library:GetNotificationCount() == 0 end)
+		assert(not Window.IsClosed)
+		for _, Object in Objects do CheckDestroyed(Object) end
+		for Index = 3, 10 do assert(Objects[Index].Root == nil) end
 	end)
 
-	Test("Library DestroyAll clears independent queues", function()
+	Test("Library DestroyAll clears shared queue", function()
 		local First = CreateWindow(2)
 		local Second = CreateWindow(3)
 
@@ -690,7 +699,7 @@ return function(Context)
 
 	Test("Destroyed manager retains no queue references", function()
 		local Window = CreateWindow(2)
-		local Manager = Window._notificationManager
+		local Manager = GetManager()
 
 		Fill(Window, 20)
 
@@ -708,15 +717,11 @@ return function(Context)
 
 	Test("Destroyed manager ignores capacity changes", function()
 		local Window = CreateWindow(3)
-
 		Fill(Window, 10)
-
-		Window._notificationManager:Destroy()
-
-		Window:SetMaxVisibleNotifications(10)
-
-		assert(Window:GetMaxVisibleNotifications() == 3)
-
+		local Manager = GetManager()
+		Manager:Destroy()
+		Manager:SetMaxVisibleNotifications(10)
+		assert(Manager:GetMaxVisibleNotifications() == 3)
 		CheckCounts(Window, 0, 0)
 	end)
 
@@ -763,7 +768,7 @@ return function(Context)
 
 	Test("Repeated creation and clearing leaves no visuals", function()
 		local Window = CreateWindow(5)
-		local Manager = Window._notificationManager
+		local Manager = GetManager()
 
 		local Baseline = #Manager.Container:GetDescendants()
 
@@ -780,28 +785,21 @@ return function(Context)
 		end
 	end)
 
-	Test("Multiple windows preserve independent queue invariants", function()
+	Test("Multiple windows preserve shared queue invariants", function()
 		local First = CreateWindow(2)
 		local Second = CreateWindow(4)
 		local Third = CreateWindow(6)
-
 		Fill(First, 20)
 		Fill(Second, 20)
 		Fill(Third, 20)
-
 		First:SetMaxVisibleNotifications(8)
-
 		Second:GetVisibleNotifications()[1]:Destroy()
 		Second:GetQueuedNotifications()[1]:Destroy()
-
-		Third:ClearNotifications()
-
-		CheckCounts(First, 8, 12)
-		CheckCounts(Second, 4, 14)
-		CheckCounts(Third, 0, 0)
-
-		CheckInvariant(First)
+		CheckCounts(First, 8, 50)
 		CheckInvariant(Second)
+		Third:ClearNotifications()
+		CheckCounts(First, 0, 0)
+		CheckCounts(Second, 0, 0)
 		CheckInvariant(Third)
 	end)
 
@@ -814,7 +812,7 @@ return function(Context)
 		Objects[10]:Destroy()
 		Objects[1]:Dismiss()
 
-		Window:SetTheme("Light")
+		Library:ConfigureNotifications({Theme = "Light"})
 		Window:SetMaxVisibleNotifications(2)
 
 		Objects[2]:Destroy()
@@ -846,3 +844,4 @@ return function(Context)
 		CheckInvariant(Window)
 	end)
 end
+

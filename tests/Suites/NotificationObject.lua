@@ -1,5 +1,13 @@
 -- AstralFlow UI | Notification object regression
 
+local function TestContainer(Window)
+	local Container = Instance.new("Frame")
+	Container.Size = UDim2.fromOffset(320, 440)
+	Container.BackgroundTransparency = 1
+	Container.Parent = Window.Gui
+	return Container
+end
+
 local function RunObject(Context)
 	local RS = game:GetService("ReplicatedStorage")
 	local AstralFlow = RS:WaitForChild("AstralFlow")
@@ -418,7 +426,7 @@ local function RunVisual(Context)
 		Size = Vector2.new(680, 440),
 	})
 
-	local Manager = Window._notificationManager
+	local Manager = {Container = TestContainer(Window)}
 
 	local Dark = Theme.Get("Dark")
 	local Light = Theme.Get("Light")
@@ -859,7 +867,7 @@ local function RunAnimation(Context)
 		Size = Vector2.new(680, 440),
 	})
 
-	local Manager = Window._notificationManager
+	local Manager = {Container = TestContainer(Window)}
 
 	local Objects = {}
 	Context:Defer(function()
@@ -1313,7 +1321,7 @@ local function RunAnimation(Context)
 		local Object = Notification.new(
 			{},
 			Dark,
-			OtherWindow._notificationManager.Container
+			TestContainer(OtherWindow)
 		)
 
 		local Card = Object._visuals.Card
@@ -1335,7 +1343,7 @@ local function RunAnimation(Context)
 		local Object = Notification.new(
 			{},
 			Dark,
-			OtherWindow._notificationManager.Container
+			TestContainer(OtherWindow)
 		)
 
 		WaitForVisible(Object)
@@ -1380,7 +1388,7 @@ local function RunTimer(Context)
 		Size = Vector2.new(680, 440),
 	})
 
-	local Manager = Window._notificationManager
+	local Manager = {Container = TestContainer(Window)}
 
 	local Objects = {}
 	Context:Defer(function()
@@ -1961,7 +1969,7 @@ local function RunTimer(Context)
 				Duration = 5,
 			},
 			Dark,
-			OtherWindow._notificationManager.Container
+			TestContainer(OtherWindow)
 		)
 
 		table.insert(Objects, Object)
@@ -2010,7 +2018,7 @@ local function RunSetter(Context)
 		Size = Vector2.new(680, 440),
 	})
 
-	local Manager = Window._notificationManager
+	local Manager = {Container = TestContainer(Window)}
 
 	local Objects = {}
 	Context:Defer(function()
@@ -2824,3 +2832,4 @@ return function(Context)
 	RunTimer(Context)
 	RunSetter(Context)
 end
+

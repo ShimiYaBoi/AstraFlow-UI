@@ -27,7 +27,9 @@ return function(Context)
 		Size = Vector2.new(680, 440),
 	})
 
-	local Parent = Window._notificationManager.Container
+	local Parent = Instance.new("Frame")
+	Parent.Size = UDim2.fromOffset(320, 440)
+	Parent.Parent = Window.Gui
 
 	local Objects = {}
 
@@ -696,3 +698,4 @@ return function(Context)
 		assert(not Object:_activate(Parent))
 	end)
 end
+
