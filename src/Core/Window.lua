@@ -557,8 +557,21 @@ function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
     if self.IsClosed then return false end
     local Validated = KeybindValue.ValidateKey(Key)
     if self._toggleKey == Validated then return false end
+    local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
+    if not Allowed then return false end
+    local Cleared = KeybindManager._applyReplacements(Conflicts)
     self._toggleKey = Validated
+    KeybindManager._notifyReplacements(Cleared)
     return true
+end
+
+-- Window scope includes the visibility toggle plus its component bindings.
+function Window:GetKeybinds(): {KeybindManager.Binding}
+    return KeybindManager._getWindowBindings(self)
+end
+
+function Window:GetKeybindCount(): number
+    return #KeybindManager._getWindowBindings(self)
 end
 
 -- Internal input seam for deterministic regression tests.
@@ -677,6 +690,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	size = Vector2.new(math.max(minimum.X, size.X), math.max(minimum.Y, size.Y))
 	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
 	local centered = clampToViewport((viewport - size) / 2, size, viewport)
+    local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
+    assert(Accepted, "[AstralFlow] Window toggle key conflicts with an existing binding")
 	local gui = make("ScreenGui", {
 		Name = "AstralFlowUI",
 		ResetOnSpawn = false,
@@ -977,7 +992,9 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	end
 
 
+    local Cleared = KeybindManager._applyReplacements(InitialConflicts)
     KeybindManager._registerWindow(self)
+    if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
 	return (self :: any) :: WindowObject
 end
 

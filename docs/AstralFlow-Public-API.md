@@ -1,10 +1,10 @@
 # AstralFlow UI — Public API Reference
 
 **Version:** 0.1.0-alpha  
-**Milestone:** Stage 10.2.4 — Capture, Focus & Modal Integration (verified); 10.2.5 regression pending  
+**Milestone:** Stage 10.3.6 — Public API & Lifecycle Integration (verified); 10.3.7 regression pending  
 **Status:** Development snapshot, not a final release.
 
-This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.2.4. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
+This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.3.6. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
 
 ## Contents
 
@@ -14,6 +14,7 @@ This reference documents the implemented public API from the Stage 9 source and 
 - [Tab](#tab)
 - [Section](#section)
 - [Components](#components)
+- [Keybind management](#keybind-management)
 - [Notifications](#notifications)
 - [Modal dialogs](#modal-dialogs)
 - [Standalone popups](#standalone-popups)
@@ -52,6 +53,13 @@ Hierarchy: Library → Window → Tab → Section → Component. Notifications a
 Library:CreateWindow(Config: WindowConfig?): WindowObject
 Library:GetWindows(): { WindowObject }
 Library:GetWindowCount(): number
+Library:SetKeybindConflictPolicy(Policy: KeybindConflictPolicy): boolean
+Library:GetKeybindConflictPolicy(): KeybindConflictPolicy
+Library:GetKeybinds(): {KeybindBinding}
+Library:GetKeybindCount(): number
+Library:GetKeybindsForKey(Key: Enum.KeyCode?): {KeybindBinding}
+Library:HasKeybindConflict(Key: Enum.KeyCode?): boolean
+Library:GetKeybindConflicts(): {KeybindConflict}
 Library:Notify(Config: NotificationConfig?): NotificationObject
 Library:GetNotifications(): { NotificationObject }
 Library:GetNotificationCount(): number
@@ -141,6 +149,8 @@ Window:IsVisible(): boolean
 Window:Show(): boolean
 Window:Hide(): boolean
 Window:Toggle(): boolean
+Window:GetKeybinds(): {KeybindBinding}
+Window:GetKeybindCount(): number
 Window:GetToggleKey(): Enum.KeyCode?
 Window:SetToggleKey(Key: Enum.KeyCode?): boolean
 Window:Minimize()
@@ -162,7 +172,7 @@ Window:Destroy() -- alias for Close()
 - Hiding cancels recording; assigned component hotkeys remain active.
 - RightShift is the default toggle key. Supply `ToggleKey` in configuration or call `SetToggleKey()` at runtime. Constructor nil means default; runtime nil disables toggling. Invalid keys are rejected without changing the previous binding.
 - A shared dispatcher gives recording exclusive ownership of the entire keypress. Focused TextBoxes, processed input and mounted modals suppress window toggles and component activation.
-- Duplicate assigned keys may still trigger multiple actions until conflict handling in 10.3.
+- Duplicate assignments trigger multiple actions under the default Allow policy. Reject and Replace constrain subsequent assignments.
 - State properties: `IsMinimized`, `IsMaximized`, `IsClosed` (booleans).
 
 ## Tab
@@ -535,6 +545,8 @@ export type Config = {
 ```luau
 Keybind:GetValue(): Key?
 Keybind:GetDefault(): Key?
+Keybind:HasConflict(): boolean
+Keybind:GetConflicts(): {KeybindBinding}
 Keybind:SetValue(Value: Key?, Silent: boolean?): boolean
 Keybind:Clear(Silent: boolean?): boolean
 Keybind:Reset(Silent: boolean?): boolean
@@ -548,7 +560,7 @@ Keybind:SetCallback(Callback: ValueModel.ActivationCallback?)
 Keybind:SetOnChanged(Callback: ValueModel.ChangedCallback?)
 ```
 
-`Key` is `Enum.KeyCode`. `Callback` receives the activated key; `OnChanged` receives the new key or nil. Escape cancels; Backspace clears. Only one row can record at a time. Clicking outside the window, switching tabs, hiding/minimizing the window or hiding/disabling/destroying the row cancels capture. Processed keyboard events, focused text boxes and mounted modal dialogs suppress normal activation. Opening a modal cancels recording. Duplicate assigned keys can activate independently until conflict management in Stage 10.3.
+`Key` is `Enum.KeyCode`. `Callback` receives the activated key; `OnChanged` receives the new key or nil. Escape cancels; Backspace clears. Only one row can record at a time. Clicking outside the window, switching tabs, hiding/minimizing the window or hiding/disabling/destroying the row cancels capture. Processed keyboard events, focused text boxes and mounted modal dialogs suppress normal activation. Opening a modal cancels recording. Duplicate assigned keys activate independently under Allow. Reject and Replace enforce policy on subsequent assignments. During recording, a rejected non-silent assignment shows Key in use or Window key in use for 1.2 seconds and permits immediate retry.
 
 ```lua
 local Binding = Section:CreateKeybind({
@@ -559,6 +571,53 @@ local Binding = Section:CreateKeybind({
     OnChanged = function(Key) print("Changed", Key and Key.Name or "None") end,
 })
 Binding:SetValue(Enum.KeyCode.Q)
+```
+
+## Keybind management
+
+### Policies
+
+| Policy | Assignment behavior |
+| --- | --- |
+| Allow (default) | Accepts duplicate assignments |
+| Reject | Refuses a key already assigned to another binding |
+| Replace | Clears conflicting component assignments; refuses any conflict with another window toggle key |
+
+Policies apply prospectively to constructor defaults, recording, SetValue, Reset and SetToggleKey. Conflicting constructors raise an error before registration. Conflicting setters return false without changing the old value; recording remains active. Silent setters suppress replacement callbacks. Changing policy does not resolve existing duplicates retroactively and DestroyAll preserves policy.
+
+### Public types
+
+```luau
+export type KeybindConflictPolicy = "Allow" | "Reject" | "Replace"
+export type KeybindBindingKind = "WindowToggle" | "Component"
+export type KeybindBinding = {
+    Kind: KeybindBindingKind,
+    Object: any,
+    Window: any?,
+    Name: string,
+    Key: Enum.KeyCode?,
+}
+export type KeybindConflict = {
+    Key: Enum.KeyCode,
+    Bindings: {KeybindBinding},
+}
+```
+
+Registry results are fresh snapshots, with live object references. Counts include unbound entries and each window toggle. Window-scoped queries include its own toggle plus its components. Disabled and hidden assignments reserve keys; unbound entries do not conflict. Component conflict queries exclude the requesting binding. Invalid query keys are rejected; nil returns no matches.
+
+### Example
+
+```lua
+Library:SetKeybindConflictPolicy("Reject")
+for _, Group in Library:GetKeybindConflicts() do
+    print(Group.Key.Name)
+    for _, Binding in Group.Bindings do
+        print(Binding.Kind, Binding.Name)
+    end
+end
+
+-- Explicitly restore the default policy.
+Library:SetKeybindConflictPolicy("Allow")
 ```
 
 ## Notifications
@@ -913,12 +972,13 @@ These features are planned, **not yet implemented**.
 
 | Milestone | Planned feature |
 | --- | --- |
-| 10.2.5 | Visibility keybind regression and visual verification |
-| 10.3 | Keybind management and conflict handling |
+| 10.3.7 | Final keybind management regression and visual verification |
 | 10.4 | ColorPicker |
 | 10.5 | ProgressBar |
 | Future | Mobile visibility toggle pill |
 
 ---
 
-Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.2.4: 191/191 tests, plus manual verification, as reported by the project owner.
+Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.3.6: 326/326 tests, plus manual verification, as reported by the project owner.
+
+Stage 10.2 full regression: 2140/2140 tests, 67/67 suite executions passed. Stage 10.3.7 expected: 2305 tests, 73 suite executions; runtime verification pending.

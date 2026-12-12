@@ -72,6 +72,14 @@ for _, Entry in {
     -- Stage 10.2 final regression
     {"WindowKeybindPublicAPI", 25},
     {"KeyboardRoutingIntegration", 30, true},
+
+    -- Stage 10.3 keybind manager regression
+    {"KeybindManagerLifecycle", 25, true},
+    {"KeybindRegistry", 25, true},
+    {"KeybindConflictPolicies", 30, true},
+    {"KeybindConflictFeedback", 25, true},
+    {"KeybindManagementPublicAPI", 30},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

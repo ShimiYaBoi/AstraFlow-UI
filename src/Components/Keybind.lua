@@ -1,5 +1,5 @@
 --!strict
--- AstralFlow UI | Stage 10.3.2 | Keybind component
+-- AstralFlow UI | Stage 10.3.6 | Public conflict queries
 -- Registered through Section:CreateKeybind.
 local UserInputService = game:GetService("UserInputService")
 
@@ -21,6 +21,8 @@ export type KeybindObject = BaseComponent.ComponentObject & {
     Icon: string?,
     GetValue: (KeybindObject) -> Key?,
     GetDefault: (KeybindObject) -> Key?,
+    HasConflict: (KeybindObject) -> boolean,
+    GetConflicts: (KeybindObject) -> {KeybindManager.Binding},
     SetValue: (KeybindObject, Key?, boolean?) -> boolean,
     Clear: (KeybindObject, boolean?) -> boolean,
     Reset: (KeybindObject, boolean?) -> boolean,
@@ -45,6 +47,8 @@ Keybind._unregisterWindow = KeybindManager._unregisterWindow
 
 function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): KeybindObject
     ValueModel.ValidateConfig(Config)
+    local Accepted, InitialConflicts = KeybindManager._planAssignment(Config.Default, nil)
+    assert(Accepted, "[AstralFlow] Keybind default conflicts with an existing binding")
     local Model = ValueModel.new(Config)
     local OnChanged = Config.OnChanged
     -- Visuals must update before change callbacks run.
@@ -104,6 +108,17 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
 
     local Recording = false
     local Hovered = false
+    local Feedback: string? = nil
+    local FeedbackTask: thread? = nil
+    local FEEDBACK_DURATION = 1.2
+
+    local function ClearFeedback()
+        if FeedbackTask then
+            task.cancel(FeedbackTask)
+            FeedbackTask = nil
+        end
+        Feedback = nil
+    end
     local function Apply(Target: Instance, Properties: Animation.Properties, Animated: boolean)
         if Animated then
             Animation.Play(Target, Properties, "Fast")
@@ -130,17 +145,35 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         local Colors = Object:GetPalette()
         local Enabled = Object:IsEnabled()
         local Key = Model:GetValue()
-        Display.Text = if Recording then "Press a key..." elseif Key then Key.Name else "None"
+        local Rejected = Enabled and Recording and Feedback ~= nil
+        Display.Text = if Rejected then Feedback :: string elseif Recording then "Press a key..." elseif Key then Key.Name else "None"
         Apply(Root, {BackgroundColor3 = if Enabled and Hovered then Colors.Hover else Colors.Input}, Animated)
-        Apply(Stroke, {Color = if Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
+        Apply(Stroke, {Color = if Rejected then Colors.Error elseif Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
         Apply(Title, {TextColor3 = if Enabled then Colors.Text else Colors.Muted}, Animated)
         Apply(Description, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
-        Apply(Icon, {ImageColor3 = if Enabled then Colors.Accent else Colors.Muted}, Animated)
+        Apply(Icon, {ImageColor3 = if Rejected then Colors.Error elseif Enabled then Colors.Accent else Colors.Muted}, Animated)
         Apply(Display, {
-            BackgroundColor3 = if Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
-            TextColor3 = if not Enabled or (not Recording and Key == nil) then Colors.Muted elseif Recording then Colors.Accent else Colors.Text,
+            BackgroundColor3 = if Rejected then Colors.Error:Lerp(Colors.Surface, 0.85) elseif Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
+            TextColor3 = if Rejected then Colors.Error elseif not Enabled or (not Recording and Key == nil) then Colors.Muted elseif Recording then Colors.Accent else Colors.Text,
         }, Animated)
-        Apply(DisplayStroke, {Color = if Recording then Colors.Accent else Colors.Border}, Animated)
+        Apply(DisplayStroke, {Color = if Rejected then Colors.Error elseif Recording then Colors.Accent else Colors.Border}, Animated)
+    end
+
+    local function ShowFeedback(Conflicts: {KeybindManager.Binding})
+        ClearFeedback()
+        Feedback = "Key in use"
+        for _, Entry in Conflicts do
+            if Entry.Kind == "WindowToggle" then
+                Feedback = "Window key in use"
+                break
+            end
+        end
+        Update(false)
+        FeedbackTask = task.delay(FEEDBACK_DURATION, function()
+            FeedbackTask = nil
+            Feedback = nil
+            if not Object:IsDestroyed() then Update(false) end
+        end)
     end
 
     -- A hidden ancestor prevents recording, but assigned hotkeys remain active
@@ -157,16 +190,37 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
 
     function Object:GetValue(): Key? return Model:GetValue() end
     function Object:GetDefault(): Key? return Model:GetDefault() end
+    function Object:GetConflicts(): {KeybindManager.Binding}
+        return KeybindManager._getConflictsForBinding(self)
+    end
+    function Object:HasConflict(): boolean
+        return #self:GetConflicts() > 0
+    end
     function Object:SetValue(Value: Key?, Silent: boolean?): boolean
         if self:IsDestroyed() then return false end
         assert(Silent == nil or type(Silent) == "boolean", "[AstralFlow] Silent must be a boolean")
-        local Changed = Model:SetValue(Value, true)
+        local Validated = ValueModel.ValidateKey(Value)
+        if Model:GetValue() == Validated then return false end
+        local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
+        if not Allowed then
+            if Recording and not Silent then ShowFeedback(Conflicts) end
+            return false
+        end
+        local Cleared = KeybindManager._applyReplacements(Conflicts)
+        local Changed = Model:SetValue(Validated, true)
         if not Changed then return false end
         Recording = false
+        ClearFeedback()
         KeybindManager._releaseRecording(self)
         Update(true)
-        if not Silent then self:_invokeCallback(OnChanged, Model:GetValue()) end
+        if not Silent then
+            self:_invokeCallback(OnChanged, Model:GetValue())
+            KeybindManager._notifyReplacements(Cleared)
+        end
         return true
+    end
+    function Object:_notifyReplacement()
+        self:_invokeCallback(OnChanged, nil)
     end
     function Object:Clear(Silent: boolean?): boolean return self:SetValue(nil, Silent) end
     function Object:Reset(Silent: boolean?): boolean return self:SetValue(Model:GetDefault(), Silent) end
@@ -175,6 +229,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording or not CanRecord() then return false end
         if UserInputService:GetFocusedTextBox() or Dialog._hasMountedModal() then return false end
         KeybindManager._claimRecording(self)
+        ClearFeedback()
         Recording = true
         Update(true)
         return true
@@ -182,6 +237,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     function Object:CancelRecording(): boolean
         if not self:IsRecording() then return false end
         Recording = false
+        ClearFeedback()
         KeybindManager._releaseRecording(self)
         Update(true)
         return true
@@ -226,6 +282,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         BaseComponent.SetVisible(self, Visible)
         if not self:IsDestroyed() and not Visible then
             Recording = false
+            ClearFeedback()
             KeybindManager._releaseRecording(self)
             Hovered = false
             Update(false)
@@ -234,6 +291,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     function Object:_dispose(DestroyRoot: boolean)
         if self:IsDestroyed() then return end
         Recording = false
+        ClearFeedback()
         KeybindManager._unregisterComponent(self)
         OnChanged = nil
         Model:Destroy()
@@ -243,7 +301,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     Object:_setEnabledHandler(function(Enabled: boolean)
         Root.Interactable = Enabled
         Root.Selectable = Enabled
-        if not Enabled then Recording = false; KeybindManager._releaseRecording(Object); Hovered = false end
+        if not Enabled then Recording = false; ClearFeedback(); KeybindManager._releaseRecording(Object); Hovered = false end
         Update(false)
     end)
     Object:_trackConnection(Root.MouseEnter:Connect(function()
@@ -274,7 +332,9 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     Object:SetIcon(Config.Icon)
     UpdateLayout()
     Update(false)
+    local Cleared = KeybindManager._applyReplacements(InitialConflicts)
     KeybindManager._registerComponent(Object)
+    if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
     return Object :: KeybindObject
 end
 

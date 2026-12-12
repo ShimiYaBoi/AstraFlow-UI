@@ -1,5 +1,5 @@
 --!strict
--- AstralFlow UI | Stage 10.3.2 | Centralized keyboard manager
+-- AstralFlow UI | Stage 10.3.4 | Conflict resolution policies
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local ValueModel = require(script.Parent.KeybindValue)
@@ -14,6 +14,8 @@ local Registered: {any} = {}
 local Windows: {any} = {}
 local InputConnection: RBXScriptConnection? = nil
 local FocusConnection: RBXScriptConnection? = nil
+export type ConflictPolicy = "Allow" | "Reject" | "Replace"
+local Policy: ConflictPolicy = "Allow"
 
 function KeybindManager._releaseRecording(Object: any)
     if RecordingOwner == Object then RecordingOwner = nil end
@@ -44,8 +46,11 @@ function KeybindManager._dispatchKey(Key: Key, Processed: boolean?, Focused: boo
             Owner:CancelRecording()
             Owner:Clear()
         elseif Key ~= nil and Key ~= Enum.KeyCode.Unknown and pcall(ValueModel.ValidateKey, Key) then
-            Owner:CancelRecording()
-            Owner:SetValue(Key)
+            if Owner:GetValue() == Key then
+                Owner:CancelRecording()
+            else
+                Owner:SetValue(Key) -- rejected assignment intentionally stays recording
+            end
         end
         -- Capture consumes the event even if the requested key is invalid.
         return true
@@ -166,6 +171,155 @@ function KeybindManager._claimRecording(Object: any)
         RecordingOwner:CancelRecording()
     end
     RecordingOwner = Object
+end
+
+-- Snapshots describe live registrations; no cached key index can become stale.
+-- Disabled/hidden bindings still reserve their assigned key. Unbound entries
+-- appear in the registry but never form conflicts.
+export type BindingKind = "WindowToggle" | "Component"
+export type Binding = {
+    Kind: BindingKind,
+    Object: any,
+    Window: any?,
+    Name: string,
+    Key: Key?,
+}
+export type Conflict = { Key: Key, Bindings: {Binding} }
+
+local function FindWindow(Object: any): any?
+    for _, Window in Windows do
+        if not Window.IsClosed and Object.Root:IsDescendantOf(Window.Root) then
+            return Window
+        end
+    end
+    return nil
+end
+
+function KeybindManager._getBindings(): {Binding}
+    local Result: {Binding} = {}
+    for _, Window in Windows do
+        if not Window.IsClosed then
+            table.insert(Result, {
+                Kind = "WindowToggle", Object = Window, Window = Window,
+                Name = Window._title.Text, Key = Window:GetToggleKey(),
+            })
+        end
+    end
+    for _, Object in Registered do
+        if not Object:IsDestroyed() then
+            table.insert(Result, {
+                Kind = "Component", Object = Object, Window = FindWindow(Object),
+                Name = Object:GetName(), Key = Object:GetValue(),
+            })
+        end
+    end
+    return Result
+end
+
+function KeybindManager._getWindowBindings(Window: any): {Binding}
+    local Result: {Binding} = {}
+    if not table.find(Windows, Window) or Window.IsClosed then return Result end
+    for _, Entry in KeybindManager._getBindings() do
+        if Entry.Window == Window then table.insert(Result, Entry) end
+    end
+    return Result
+end
+
+function KeybindManager._getBindingsForKey(Value: Key?, Exclude: any?): {Binding}
+    local Result: {Binding} = {}
+    local Validated = ValueModel.ValidateKey(Value)
+    if Validated == nil then return Result end
+    for _, Entry in KeybindManager._getBindings() do
+        if Entry.Key == Validated and Entry.Object ~= Exclude then
+            table.insert(Result, Entry)
+        end
+    end
+    return Result
+end
+
+function KeybindManager._hasConflict(Value: Key?): boolean
+    return #KeybindManager._getBindingsForKey(Value) > 1
+end
+
+-- Unregistered/destroyed/unbound objects have no conflicts.
+function KeybindManager._getConflictsForBinding(Object: any): {Binding}
+    for _, Entry in KeybindManager._getBindings() do
+        if Entry.Object == Object then
+            return KeybindManager._getBindingsForKey(Entry.Key, Object)
+        end
+    end
+    return {}
+end
+
+function KeybindManager._getConflicts(): {Conflict}
+    local Groups: {[Key]: Conflict} = {}
+    local Order: {Conflict} = {}
+    for _, Entry in KeybindManager._getBindings() do
+        local Assigned = Entry.Key
+        if Assigned ~= nil then
+            local Group = Groups[Assigned]
+            if not Group then
+                Group = {Key = Assigned, Bindings = {}}
+                Groups[Assigned] = Group
+                table.insert(Order, Group)
+            end
+            table.insert(Group.Bindings, Entry)
+        end
+    end
+    local Result: {Conflict} = {}
+    for _, Group in Order do
+        if #Group.Bindings > 1 then table.insert(Result, Group) end
+    end
+    return Result
+end
+
+-- Policy changes are prospective; existing duplicate assignments are untouched.
+function KeybindManager._setConflictPolicy(Value: ConflictPolicy): boolean
+    assert(Value == "Allow" or Value == "Reject" or Value == "Replace",
+        "[AstralFlow] Invalid keybind conflict policy")
+    if Policy == Value then return false end
+    Policy = Value
+    return true
+end
+
+function KeybindManager._getConflictPolicy(): ConflictPolicy
+    return Policy
+end
+
+-- Preflight all conflicts before mutating any binding. Window keys are protected
+-- from replacement, even if another conflicting component could be cleared.
+function KeybindManager._planAssignment(Value: Key?, Object: any?): (boolean, {Binding})
+    local Validated = ValueModel.ValidateKey(Value)
+    if Validated == nil or Policy == "Allow" then return true, {} end
+    local Conflicts = KeybindManager._getBindingsForKey(Validated, Object)
+    if #Conflicts == 0 then return true, {} end
+    if Policy == "Reject" then return false, Conflicts end
+    for _, Entry in Conflicts do
+        if Entry.Kind == "WindowToggle" then return false, Conflicts end
+    end
+    return true, Conflicts
+end
+
+-- Clear silently before publishing callbacks so callbacks observe a committed
+-- registry. The initiating operation controls whether replacement is silent.
+function KeybindManager._applyReplacements(Conflicts: {Binding}): {any}
+    local Cleared: {any} = {}
+    for _, Entry in Conflicts do
+        local Object = Entry.Object
+        if Entry.Kind == "Component" and not Object:IsDestroyed()
+            and Object:GetValue() == Entry.Key and Object:Clear(true) then
+            table.insert(Cleared, Object)
+        end
+    end
+    return Cleared
+end
+
+function KeybindManager._notifyReplacements(Cleared: {any})
+    for _, Object in Cleared do
+        if not Object:IsDestroyed() and Object:GetValue() == nil then
+            Object:_notifyReplacement()
+        end
+    end
 end
 
 -- Read-only diagnostic snapshot for regression tests (not public API).
