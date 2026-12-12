@@ -1,10 +1,10 @@
 # AstralFlow UI — Public API Reference
 
 **Version:** 0.1.0-alpha  
-**Milestone:** Stage 10.3.6 — Public API & Lifecycle Integration (verified); 10.3.7 regression pending  
+**Milestone:** Stage 10.4.6 — ColorPicker API & Lifecycle Integration (verified); 10.4.7 regression pending  
 **Status:** Development snapshot, not a final release.
 
-This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.3.6. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
+This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.4.6. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
 
 ## Contents
 
@@ -221,6 +221,8 @@ Section:CreateLabel(Config: LabelConfig): LabelObject
 Section:CreateParagraph(Config: ParagraphConfig): ParagraphObject
 Section:CreateDivider(Config: DividerConfig?): DividerObject
 Section:CreateKeybind(Config: KeybindConfig): KeybindObject
+Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
+Section:ColorPicker(Config: ColorPickerConfig): ColorPickerObject
 Section:GetComponent(Name: string): ComponentObject?
 Section:GetComponents(): { ComponentObject }
 Section:GetComponentCount(): number
@@ -571,6 +573,65 @@ local Binding = Section:CreateKeybind({
     OnChanged = function(Key) print("Changed", Key and Key.Name or "None") end,
 })
 Binding:SetValue(Enum.KeyCode.Q)
+```
+
+### ColorPicker
+
+Create with `Section:CreateColorPicker(Config)` (alias: `Section:ColorPicker(Config)`).
+
+```luau
+export type Config = BaseComponent.Config & {
+    Description: string?,
+    Icon: string?,
+    Default: Color3?,
+    Callback: ((Color3) -> ())?,
+}
+```
+
+Default: white. All base component methods apply.
+
+```luau
+ColorPicker:GetValue(): Color3
+ColorPicker:SetValue(Color: Color3, Silent: boolean?): boolean
+ColorPicker:GetDefault(): Color3
+ColorPicker:Reset(Silent: boolean?): boolean
+ColorPicker:GetRGB(): (number, number, number)
+ColorPicker:SetRGB(R: number, G: number, B: number, Silent: boolean?): boolean
+ColorPicker:GetHSV(): (number, number, number)
+ColorPicker:SetHSV(H: number, S: number, V: number, Silent: boolean?): boolean
+ColorPicker:GetHex(): string
+ColorPicker:SetHex(Hex: string, Silent: boolean?): boolean
+ColorPicker:Open(): boolean
+ColorPicker:Close(): boolean
+ColorPicker:Toggle(): boolean
+ColorPicker:IsOpen(): boolean
+ColorPicker:SetName(Name: string)
+ColorPicker:SetDescription(Value: string?)
+ColorPicker:SetIcon(Value: string?)
+ColorPicker:SetCallback(Callback: ((Color3) -> ())?)
+```
+
+- RGB setters accept integers 0–255. RGB getters round to nearest byte; the underlying color retains precision.
+- HSV accepts 0–1. Hue is retained at gray, and hue/saturation at black.
+- HEX accepts six hex digits with optional leading hash. Getter returns uppercase with hash.
+- Setters return true only when the Color3 changes; HSV coordinates may change without a Color3 change. Silent suppresses callbacks, not visual updates.
+- Invalid API inputs raise errors without changing state. Invalid UI edits restore the last valid display.
+- Valid text edits commit on Enter or ordinary focus loss. Collapse, hide, disable and destroy cancel pending edits. Modal interaction is blocked.
+- Programmatic setters remain available while disabled or hidden; destroyed objects are inert.
+- Open/Close/Toggle report whether panel state changed; opening is blocked while hidden, disabled or a modal is mounted.
+- Dragging updates live; callbacks execute after visual synchronization. Theme changes never change the selected color.
+
+```lua
+local Picker = Section:CreateColorPicker({
+    Name = "Accent",
+    Icon = "palette",
+    Default = Color3.fromRGB(139, 92, 246),
+    Callback = function(Color)
+        Window:SetAccent(Color)
+    end,
+})
+Picker:SetHex("#FF8800")
+Picker:Reset(true)
 ```
 
 ## Keybind management
@@ -972,13 +1033,12 @@ These features are planned, **not yet implemented**.
 
 | Milestone | Planned feature |
 | --- | --- |
-| 10.3.7 | Final keybind management regression and visual verification |
-| 10.4 | ColorPicker |
+| 10.4.7 | Permanent ColorPicker regression |
 | 10.5 | ProgressBar |
 | Future | Mobile visibility toggle pill |
 
 ---
 
-Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.3.6: 326/326 tests, plus manual verification, as reported by the project owner.
+Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.4.6: 326/326 tests, plus manual verification, as reported by the project owner.
 
-Stage 10.2 full regression: 2140/2140 tests, 67/67 suite executions passed. Stage 10.3.7 expected: 2305 tests, 73 suite executions; runtime verification pending.
+Stage 10.2 full regression: 2140/2140 tests, 67/67 suite executions passed. Stage 10.3.7 regression passed as reported by the project owner. Stage 10.4.7 expected: 2575 tests across 82 suite executions; runtime verification pending.

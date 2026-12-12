@@ -17,6 +17,8 @@ local Paragraph = require(script.Parent.Parent.Components.Paragraph)
 local Divider = require(script.Parent.Parent.Components.Divider)
 local Keybind = require(script.Parent.Parent.Components.Keybind)
 
+local ColorPicker = require(script.Parent.Parent.Components.ColorPicker)
+
 local Section = {}
 Section.__index = Section
 
@@ -72,6 +74,9 @@ export type DividerObject = Divider.DividerObject
 
 export type KeybindConfig = Keybind.Config
 export type KeybindObject = Keybind.KeybindObject
+
+export type ColorPickerConfig = ColorPicker.Config
+export type ColorPickerObject = ColorPicker.ColorPickerObject
 
 function Section.new(
     Config: Config,
@@ -461,6 +466,15 @@ function Section:CreateKeybind(
 end
 
 
+function Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
+    assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ColorPicker in a destroyed section")
+    local Object = ColorPicker.new(Config, self.Content, self._palette)
+    self:_registerComponent(Object)
+    return Object
+end
+
+Section.ColorPicker = Section.CreateColorPicker
+
 -- Component management
 
 function Section:_registerComponent(
@@ -609,4 +623,3 @@ function Section:Destroy()
 end
 
 return Section
-

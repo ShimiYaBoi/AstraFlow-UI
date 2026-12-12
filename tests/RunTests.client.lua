@@ -80,6 +80,13 @@ for _, Entry in {
     {"KeybindConflictFeedback", 25, true},
     {"KeybindManagementPublicAPI", 30},
 
+    -- Stage 10.4 ColorPicker regression
+    {"ColorPickerValue", 30, true},
+    {"ColorPickerVisual", 30},
+    {"ColorPickerDrag", 30},
+    {"ColorPickerInput", 30},
+    {"ColorPickerIntegration", 30},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],
