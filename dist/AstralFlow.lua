@@ -3846,6 +3846,385 @@ __modules["Components/Input"] = function()
     return Input
 end
 
+-- Module: Components/Keybind
+__modules["Components/Keybind"] = function()
+    
+    -- AstralFlow UI | Stage 10.1.5 | Public component integration
+    -- Registered through Section:CreateKeybind.
+    local UserInputService = game:GetService("UserInputService")
+    local GuiService = game:GetService("GuiService")
+    
+    local BaseComponent = __require("Components/BaseComponent")
+    local ValueModel = __require("Core/KeybindValue")
+    local Theme = __require("Core/Theme")
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Animation = __require("Utilities/Tween")
+    
+    local Keybind = {}
+    
+    export type Config = ValueModel.Config
+    export type Key = ValueModel.Key
+    export type KeybindObject = BaseComponent.ComponentObject & {
+        Description: string?,
+        Icon: string?,
+        GetValue: (KeybindObject) -> Key?,
+        GetDefault: (KeybindObject) -> Key?,
+        SetValue: (KeybindObject, Key?, boolean?) -> boolean,
+        Clear: (KeybindObject, boolean?) -> boolean,
+        Reset: (KeybindObject, boolean?) -> boolean,
+        StartRecording: (KeybindObject) -> boolean,
+        CancelRecording: (KeybindObject) -> boolean,
+        IsRecording: (KeybindObject) -> boolean,
+        SetName: (KeybindObject, string) -> (),
+        SetDescription: (KeybindObject, string?) -> (),
+        SetIcon: (KeybindObject, string?) -> (),
+        SetCallback: (KeybindObject, ValueModel.ActivationCallback?) -> (),
+        SetOnChanged: (KeybindObject, ValueModel.ChangedCallback?) -> (),
+    }
+    
+    -- Shared across every row, including rows in different windows.
+    local RecordingOwner: any = nil
+    local Registered: {any} = {}
+    local InputConnection: RBXScriptConnection? = nil
+    local FocusConnection: RBXScriptConnection? = nil
+    
+    local function ReleaseRecording(Object: any)
+        if RecordingOwner == Object then RecordingOwner = nil end
+    end
+    
+    -- Internal deterministic input seam; real keyboard events use this same path.
+    function Keybind._dispatchKey(Key: Key, Processed: boolean?, Focused: boolean?): boolean
+        if Focused then
+            if RecordingOwner then RecordingOwner:CancelRecording() end
+            return false
+        end
+        local Owner = RecordingOwner
+        if Owner and Key == Enum.KeyCode.Escape then
+            Owner:CancelRecording()
+            return true
+        end
+        if Processed then return false end
+        if Owner then
+            if Key == Enum.KeyCode.Backspace then
+                Owner:CancelRecording()
+                Owner:Clear()
+            elseif Key ~= nil and Key ~= Enum.KeyCode.Unknown and pcall(ValueModel.ValidateKey, Key) then
+                Owner:CancelRecording()
+                Owner:SetValue(Key)
+            end
+            -- Capture consumes the event even if the requested key is invalid.
+            return true
+        end
+        if Key == nil or Key == Enum.KeyCode.Unknown or not pcall(ValueModel.ValidateKey, Key) then
+            return false
+        end
+        local Activated = false
+        for _, Object in table.clone(Registered) do
+            if RecordingOwner then break end
+            if Object:_activateKey(Key) then Activated = true end
+        end
+        return Activated
+    end
+    
+    -- Outside means outside the containing window, not merely outside the row.
+    -- Resolve the top-level GuiObject dynamically so moves/resizes are respected.
+    function Keybind._dispatchPointer(Position: Vector2): boolean
+        local Owner = RecordingOwner
+        if not Owner then return false end
+    
+        local Panel: GuiObject = Owner.Root
+        local Ancestor = Panel.Parent
+        while Ancestor and Ancestor:IsA("GuiObject") do
+            Panel = Ancestor
+            Ancestor = Panel.Parent
+        end
+    
+        local Point = Position
+        if Ancestor and Ancestor:IsA("ScreenGui") and not Ancestor.IgnoreGuiInset then
+            local Inset = GuiService:GetGuiInset()
+            Point -= Inset
+        end
+        local Origin = Panel.AbsolutePosition
+        local Size = Panel.AbsoluteSize
+        if Point.X >= Origin.X and Point.X < Origin.X + Size.X
+            and Point.Y >= Origin.Y and Point.Y < Origin.Y + Size.Y then
+            return false
+        end
+        return Owner:CancelRecording()
+    end
+    
+    local function Register(Object: any)
+        table.insert(Registered, Object)
+        if not InputConnection then
+            InputConnection = UserInputService.InputBegan:Connect(function(Input, Processed)
+                if Input.UserInputType == Enum.UserInputType.Keyboard then
+                    Keybind._dispatchKey(Input.KeyCode, Processed, UserInputService:GetFocusedTextBox() ~= nil)
+                elseif Input.UserInputType == Enum.UserInputType.MouseButton1
+                    or Input.UserInputType == Enum.UserInputType.MouseButton2
+                    or Input.UserInputType == Enum.UserInputType.Touch then
+                    -- Processed clicks also count: a click on another UI is outside this window.
+                    local Position = if Input.UserInputType == Enum.UserInputType.Touch
+                        then Vector2.new(Input.Position.X, Input.Position.Y)
+                        else UserInputService:GetMouseLocation()
+                    Keybind._dispatchPointer(Position)
+                end
+            end)
+            FocusConnection = UserInputService.TextBoxFocused:Connect(function()
+                if RecordingOwner then RecordingOwner:CancelRecording() end
+            end)
+        end
+    end
+    
+    local function Unregister(Object: any)
+        ReleaseRecording(Object)
+        local Index = table.find(Registered, Object)
+        if Index then table.remove(Registered, Index) end
+        if #Registered == 0 then
+            if InputConnection then InputConnection:Disconnect(); InputConnection = nil end
+            if FocusConnection then FocusConnection:Disconnect(); FocusConnection = nil end
+        end
+    end
+    
+    function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): KeybindObject
+        ValueModel.ValidateConfig(Config)
+        local Model = ValueModel.new(Config)
+        local OnChanged = Config.OnChanged
+        -- Visuals must update before change callbacks run.
+        Model:SetOnChanged(nil)
+    
+        local Root = UI.Create("TextButton", {
+            Name = Config.Name .. "Keybind",
+            Size = UDim2.new(1, 0, 0, 42),
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ClipsDescendants = true,
+            Selectable = true,
+        }, Parent) :: TextButton
+        UI.Corner(Root, 7)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.2)
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon", AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 12, 0.5, 0), Size = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1, ImageColor3 = Palette.Accent,
+            ScaleType = Enum.ScaleType.Fit, Visible = false, Active = false,
+        }, Root) :: ImageLabel
+        local TextContainer = UI.Create("Frame", {
+            Name = "TextContainer", BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -156, 1, 0),
+            Active = false,
+        }, Root) :: Frame
+        local Title = UI.Create("TextLabel", {
+            Name = "Title", Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1, Text = Config.Name,
+            TextColor3 = Palette.Text, TextSize = 13, Font = Enum.Font.GothamMedium,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
+        }, TextContainer) :: TextLabel
+        local Description = UI.Create("TextLabel", {
+            Name = "Description", Position = UDim2.fromOffset(0, 29),
+            Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1,
+            Text = Config.Description or "", TextColor3 = Palette.Muted,
+            TextSize = 11, Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
+        }, TextContainer) :: TextLabel
+        local Display = UI.Create("TextLabel", {
+            Name = "KeyDisplay", AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(124, 28),
+            BackgroundColor3 = Palette.Surface, BorderSizePixel = 0,
+            Text = "", TextSize = 12, Font = Enum.Font.GothamMedium,
+            TextColor3 = Palette.Text, TextTruncate = Enum.TextTruncate.AtEnd,
+            Active = false,
+        }, Root) :: TextLabel
+        UI.Corner(Display, 6)
+        local DisplayStroke = UI.Stroke(Display, Palette.Border, 1, 0.15)
+        local Object = BaseComponent.new(Config, "Keybind", Root, Palette) :: any
+        Object.Description = Config.Description
+        Object.Icon = Config.Icon
+    
+        local Recording = false
+        local Hovered = false
+        local function Apply(Target: Instance, Properties: Animation.Properties, Animated: boolean)
+            if Animated then
+                Animation.Play(Target, Properties, "Fast")
+            else
+                Animation.Cancel(Target)
+                for Property, Value in pairs(Properties) do
+                    (Target :: any)[Property] = Value
+                end
+            end
+        end
+        local function UpdateLayout()
+            if Object:IsDestroyed() then return end
+            local HasDescription = Object.Description ~= nil and Object.Description ~= ""
+            local Left = if Icon.Visible then 38 else 12
+            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else 42)
+            TextContainer.Position = UDim2.fromOffset(Left, 0)
+            TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
+            Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
+            Title.Size = if HasDescription then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
+            Description.Visible = HasDescription
+        end
+        local function Update(Animated: boolean)
+            if Object:IsDestroyed() then return end
+            local Colors = Object:GetPalette()
+            local Enabled = Object:IsEnabled()
+            local Key = Model:GetValue()
+            Display.Text = if Recording then "Press a key..." elseif Key then Key.Name else "None"
+            Apply(Root, {BackgroundColor3 = if Enabled and Hovered then Colors.Hover else Colors.Input}, Animated)
+            Apply(Stroke, {Color = if Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
+            Apply(Title, {TextColor3 = if Enabled then Colors.Text else Colors.Muted}, Animated)
+            Apply(Description, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
+            Apply(Icon, {ImageColor3 = if Enabled then Colors.Accent else Colors.Muted}, Animated)
+            Apply(Display, {
+                BackgroundColor3 = if Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
+                TextColor3 = if not Enabled or (not Recording and Key == nil) then Colors.Muted elseif Recording then Colors.Accent else Colors.Text,
+            }, Animated)
+            Apply(DisplayStroke, {Color = if Recording then Colors.Accent else Colors.Border}, Animated)
+        end
+    
+        -- A hidden ancestor prevents recording, but assigned hotkeys remain active
+        -- across tab selection and window minimization.
+        local function CanRecord(): boolean
+            local Ancestor: Instance? = Root
+            while Ancestor do
+                if Ancestor:IsA("GuiObject") and not Ancestor.Visible then return false end
+                if Ancestor:IsA("ScreenGui") then return Ancestor.Enabled end
+                Ancestor = Ancestor.Parent
+            end
+            return false
+        end
+    
+        function Object:GetValue(): Key? return Model:GetValue() end
+        function Object:GetDefault(): Key? return Model:GetDefault() end
+        function Object:SetValue(Value: Key?, Silent: boolean?): boolean
+            if self:IsDestroyed() then return false end
+            assert(Silent == nil or type(Silent) == "boolean", "[AstralFlow] Silent must be a boolean")
+            local Changed = Model:SetValue(Value, true)
+            if not Changed then return false end
+            Recording = false
+            ReleaseRecording(self)
+            Update(true)
+            if not Silent then self:_invokeCallback(OnChanged, Model:GetValue()) end
+            return true
+        end
+        function Object:Clear(Silent: boolean?): boolean return self:SetValue(nil, Silent) end
+        function Object:Reset(Silent: boolean?): boolean return self:SetValue(Model:GetDefault(), Silent) end
+        function Object:IsRecording(): boolean return not self:IsDestroyed() and Recording end
+        function Object:StartRecording(): boolean
+            if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording or not CanRecord() then return false end
+            if UserInputService:GetFocusedTextBox() then return false end
+            if RecordingOwner then RecordingOwner:CancelRecording() end
+            RecordingOwner = self
+            Recording = true
+            Update(true)
+            return true
+        end
+        function Object:CancelRecording(): boolean
+            if not self:IsRecording() then return false end
+            Recording = false
+            ReleaseRecording(self)
+            Update(true)
+            return true
+        end
+        function Object:SetName(Name: string)
+            if self:IsDestroyed() then return end
+            assert(type(Name) == "string" and #Name > 0, "[AstralFlow] Invalid keybind name")
+            self.Name = Name
+            Root.Name = Name .. "Keybind"
+            Title.Text = Name
+        end
+        function Object:SetDescription(Value: string?)
+            if self:IsDestroyed() then return end
+            assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid description")
+            self.Description = Value
+            Description.Text = Value or ""
+            UpdateLayout()
+        end
+        function Object:SetIcon(Value: string?)
+            if self:IsDestroyed() then return end
+            assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid icon")
+            self.Icon = Value
+            local Data = Icons.Get(Value)
+            Icon.Image = if Data then Data.Image else ""
+            Icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+            Icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+            Icon.Visible = Data ~= nil
+            UpdateLayout()
+        end
+        function Object:SetCallback(Callback: ValueModel.ActivationCallback?) Model:SetCallback(Callback) end
+        function Object:SetOnChanged(Callback: ValueModel.ChangedCallback?)
+            if self:IsDestroyed() then return end
+            assert(Callback == nil or type(Callback) == "function", "[AstralFlow] Invalid OnChanged")
+            OnChanged = Callback
+        end
+        -- Internal activation path used by the shared keyboard dispatcher.
+        function Object:_activateKey(Key: Key): boolean
+            if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording then return false end
+            return Model:Activate(Key)
+        end
+        function Object:SetVisible(Visible: boolean)
+            BaseComponent.SetVisible(self, Visible)
+            if not self:IsDestroyed() and not Visible then
+                Recording = false
+                ReleaseRecording(self)
+                Hovered = false
+                Update(false)
+            end
+        end
+        function Object:_dispose(DestroyRoot: boolean)
+            if self:IsDestroyed() then return end
+            Recording = false
+            Unregister(self)
+            OnChanged = nil
+            Model:Destroy()
+            BaseComponent._dispose(self, DestroyRoot)
+        end
+        Object:_setThemeHandler(function() Update(false) end)
+        Object:_setEnabledHandler(function(Enabled: boolean)
+            Root.Interactable = Enabled
+            Root.Selectable = Enabled
+            if not Enabled then Recording = false; ReleaseRecording(Object); Hovered = false end
+            Update(false)
+        end)
+        Object:_trackConnection(Root.MouseEnter:Connect(function()
+            if Object:IsEnabled() then Hovered = true; Update(true) end
+        end))
+        Object:_trackConnection(Root.MouseLeave:Connect(function()
+            Hovered = false; Update(true)
+        end))
+        Object:_trackConnection(Root.Activated:Connect(function()
+            if Object:IsRecording() then Object:CancelRecording() else Object:StartRecording() end
+        end))
+    
+        -- Use the existing component connection lifecycle for visibility observers.
+        local Ancestor: Instance? = Root
+        local function OnVisibilityChanged()
+            if Object:IsRecording() and not CanRecord() then Object:CancelRecording() end
+        end
+        while Ancestor do
+            if Ancestor:IsA("GuiObject") then
+                Object:_trackConnection(Ancestor:GetPropertyChangedSignal("Visible"):Connect(OnVisibilityChanged))
+            elseif Ancestor:IsA("ScreenGui") then
+                Object:_trackConnection(Ancestor:GetPropertyChangedSignal("Enabled"):Connect(OnVisibilityChanged))
+                break
+            end
+            Ancestor = Ancestor.Parent
+        end
+    
+        Object:SetIcon(Config.Icon)
+        UpdateLayout()
+        Update(false)
+        Register(Object)
+        return Object :: KeybindObject
+    end
+    
+    return Keybind
+end
+
 -- Module: Components/Label
 __modules["Components/Label"] = function()
     
@@ -6531,6 +6910,139 @@ __modules["Core/GlobalNotificationManager"] = function()
     return GlobalNotificationManager
 end
 
+-- Module: Core/KeybindValue
+__modules["Core/KeybindValue"] = function()
+    
+    -- AstralFlow UI | Stage 10.1.2: Keybind configuration and value management.
+    -- Data-only model; visual and input dispatch integration follow in 10.1.3/4.
+    
+    local KeybindValue = {}
+    KeybindValue.__index = KeybindValue
+    
+    export type Key = Enum.KeyCode
+    export type ChangedCallback = (Key?) -> ()
+    export type ActivationCallback = (Key) -> ()
+    export type Config = {
+    	Name: string,
+    	Description: string?,
+    	Icon: string?,
+    	Default: Key?,
+    	Enabled: boolean?,
+    	Visible: boolean?,
+    	Callback: ActivationCallback?,
+    	OnChanged: ChangedCallback?,
+    }
+    export type Model = typeof(setmetatable({} :: {
+    	_default: Key?,
+    	_value: Key?,
+    	_onChanged: ChangedCallback?,
+    	_callback: ActivationCallback?,
+    	_destroyed: boolean,
+    }, KeybindValue))
+    
+    function KeybindValue.ValidateKey(Value: any): Key?
+    	if Value == nil then return nil end
+    	assert(typeof(Value) == "EnumItem" and Value.EnumType == Enum.KeyCode,
+    		"[AstralFlow] Keybind value must be an Enum.KeyCode or nil")
+    	local Name = Value.Name
+    
+    	assert(
+    		Value ~= Enum.KeyCode.Unknown
+    			and Value ~= Enum.KeyCode.Escape
+    			and Value ~= Enum.KeyCode.Backspace
+    			and not string.match(Name, "^Button")
+    			and not string.match(Name, "^Thumbstick")
+    			and not string.match(Name, "^DPad"),
+    		"[AstralFlow] Keybind requires a supported keyboard key"
+    	)
+    	return Value :: Key
+    end
+    
+    function KeybindValue.ValidateConfig(Config: Config)
+    	assert(type(Config) == "table" and type(Config.Name) == "string" and #Config.Name > 0,
+    		"[AstralFlow] Keybind requires a valid name")
+    	assert(Config.Description == nil or type(Config.Description) == "string", "[AstralFlow] Invalid description")
+    	assert(Config.Icon == nil or type(Config.Icon) == "string", "[AstralFlow] Invalid icon")
+    	assert(Config.Enabled == nil or type(Config.Enabled) == "boolean", "[AstralFlow] Invalid Enabled")
+    	assert(Config.Visible == nil or type(Config.Visible) == "boolean", "[AstralFlow] Invalid Visible")
+    	assert(Config.Callback == nil or type(Config.Callback) == "function", "[AstralFlow] Invalid Callback")
+    	assert(Config.OnChanged == nil or type(Config.OnChanged) == "function", "[AstralFlow] Invalid OnChanged")
+    	KeybindValue.ValidateKey(Config.Default)
+    end
+    
+    function KeybindValue.new(Config: Config): Model
+    	KeybindValue.ValidateConfig(Config)
+    	return setmetatable({
+    		_default = Config.Default, _value = Config.Default,
+    		_onChanged = Config.OnChanged, _callback = Config.Callback,
+    		_destroyed = false,
+    	}, KeybindValue)
+    end
+    
+    function KeybindValue.GetValue(self: Model): Key?
+    	return self._value
+    end
+    
+    function KeybindValue.GetDefault(self: Model): Key?
+    	return self._default
+    end
+    
+    function KeybindValue.SetValue(self: Model, Value: Key?, Silent: boolean?): boolean
+    	if self._destroyed then return false end
+    	assert(Silent == nil or type(Silent) == "boolean", "[AstralFlow] Silent must be a boolean")
+    	local Next = KeybindValue.ValidateKey(Value)
+    	if self._value == Next then return false end
+    	self._value = Next
+    	if not Silent and self._onChanged then
+    		local Ok, Problem = pcall(self._onChanged, Next)
+    		if not Ok then warn("[AstralFlow] Keybind OnChanged failed: " .. tostring(Problem)) end
+    	end
+    	return true
+    end
+    
+    function KeybindValue.Reset(self: Model, Silent: boolean?): boolean
+    	return self:SetValue(self._default, Silent)
+    end
+    
+    function KeybindValue.Clear(self: Model, Silent: boolean?): boolean
+    	return self:SetValue(nil, Silent)
+    end
+    
+    function KeybindValue.SetOnChanged(self: Model, Callback: ChangedCallback?)
+    	if self._destroyed then return end
+    	assert(Callback == nil or type(Callback) == "function", "[AstralFlow] Invalid OnChanged")
+    	self._onChanged = Callback
+    end
+    
+    function KeybindValue.SetCallback(self: Model, Callback: ActivationCallback?)
+    	if self._destroyed then return end
+    	assert(Callback == nil or type(Callback) == "function", "[AstralFlow] Invalid Callback")
+    	self._callback = Callback
+    end
+    
+    -- Input eligibility (focus, modal, enabled, capture) belongs to the later dispatcher.
+    function KeybindValue.Activate(self: Model, Key: Key): boolean
+    	if self._destroyed or self._value == nil or Key ~= self._value then return false end
+    	if self._callback then
+    		local Ok, Problem = pcall(self._callback, Key)
+    		if not Ok then
+    			warn("[AstralFlow] Keybind Callback failed: " .. tostring(Problem))
+    			return false
+    		end
+    	end
+    	return true
+    end
+    
+    function KeybindValue.Destroy(self: Model)
+    	if self._destroyed then return end
+    	self._destroyed = true
+    	self._onChanged = nil
+    	self._callback = nil
+    end
+    
+    return KeybindValue
+end
+
 -- Module: Core/Navigation
 __modules["Core/Navigation"] = function()
     
@@ -7478,6 +7990,7 @@ __modules["Core/Section"] = function()
     local Label = __require("Components/Label")
     local Paragraph = __require("Components/Paragraph")
     local Divider = __require("Components/Divider")
+    local Keybind = __require("Components/Keybind")
     
     local Section = {}
     Section.__index = Section
@@ -7531,6 +8044,9 @@ __modules["Core/Section"] = function()
     
     export type DividerConfig = Divider.Config
     export type DividerObject = Divider.DividerObject
+    
+    export type KeybindConfig = Keybind.Config
+    export type KeybindObject = Keybind.KeybindObject
     
     function Section.new(
         Config: Config,
@@ -7905,6 +8421,21 @@ __modules["Core/Section"] = function()
     end
     
     
+    function Section:CreateKeybind(
+        Config: KeybindConfig
+    ): KeybindObject
+        assert(
+            not self.IsDestroyed,
+            "[AstralFlow] Cannot create a keybind in a destroyed section"
+        )
+    
+        local Object = Keybind.new(Config, self.Content, self._palette)
+        self:_registerComponent(Object)
+    
+        return Object
+    end
+    
+    
     -- Component management
     
     function Section:_registerComponent(
@@ -8053,6 +8584,7 @@ __modules["Core/Section"] = function()
     end
     
     return Section
+    
 end
 
 -- Module: Core/Tab
@@ -8629,6 +9161,7 @@ __modules["Core/Window"] = function()
     local Animation = __require("Utilities/Tween")
     local UI = __require("Utilities/Instance")
     local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
     local NotificationManager = __require("Core/NotificationManager")
     
@@ -8640,6 +9173,7 @@ __modules["Core/Window"] = function()
     export type Config = {
         Title: string?,
         Subtitle: string?,
+        Icon: string?,
         Parent: Instance?,
         Size: Vector2?,
         MinSize: Vector2?,
@@ -8688,6 +9222,8 @@ __modules["Core/Window"] = function()
     	_minimizeButton: TextButton,
     	_maximizeButton: TextButton,
     	_titleBar: Frame,
+        _titleIcon: ImageLabel,
+        _iconName: string?,
     	_title: TextLabel,
     	_subtitle: TextLabel,
     	_themeName: string,
@@ -8865,6 +9401,7 @@ __modules["Core/Window"] = function()
     function Window:Dialog(Settings: DialogConfig?): DialogObject
         assert(not self.IsClosed, "[AstralFlow] Cannot open a dialog in a closed window")
         assert(not self.IsMinimized, "[AstralFlow] Cannot open a dialog in a minimized window")
+        assert(self:IsVisible(), "[AstralFlow] Cannot open a dialog in a hidden window")
         assert(not self._dialogTransition, "[AstralFlow] Dialog transition already in progress")
     
         -- Validate before replacing the old modal.
@@ -8874,11 +9411,11 @@ __modules["Core/Window"] = function()
     
         local Success, Result = pcall(function()
             self:_disposeActiveDialog("Replaced")
-            assert(not self.IsClosed and not self.IsMinimized,
+            assert(not self.IsClosed and not self.IsMinimized and self:IsVisible(),
                 "[AstralFlow] Window became unavailable during dialog replacement")
     
             local Object = DialogOverlay._newResolved(Resolved, self._palette, self.Root)
-            if self.IsClosed or self.IsMinimized or Object:IsDestroyed() then
+            if self.IsClosed or self.IsMinimized or not self:IsVisible() or Object:IsDestroyed() then
                 Object:Destroy()
                 error("[AstralFlow] Window became unavailable during dialog creation")
             end
@@ -8973,6 +9510,27 @@ __modules["Core/Window"] = function()
     end
     
     
+    -- Optional top-left title-bar icon; uses the same icon resolver as components.
+    function Window:GetIcon(): string?
+        return self._iconName
+    end
+    
+    function Window:SetIcon(Name: string?)
+        if self.IsClosed then return end
+        assert(Name == nil or type(Name) == "string", "[AstralFlow] Window Icon must be a string or nil")
+        local Data = Icons.Get(Name)
+        self._iconName = Name
+        self._titleIcon.Image = if Data then Data.Image else ""
+        self._titleIcon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+        self._titleIcon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+        self._titleIcon.Visible = Data ~= nil
+        local Left = if Data then 54 else 20
+        self._title.Position = UDim2.fromOffset(Left, 8)
+        self._subtitle.Position = UDim2.fromOffset(Left, 29)
+        self._title.Size = UDim2.new(1, -166 - (Left - 20), 0, 22)
+        self._subtitle.Size = UDim2.new(1, -166 - (Left - 20), 0, 14)
+    end
+    
     function Window:_updateControl(
     	button: TextButton,
     	animated: boolean
@@ -9006,6 +9564,7 @@ __modules["Core/Window"] = function()
     
     	local palette = self._palette
     
+        Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
     	Animation.Play(self.Root, {
     		BackgroundColor3 = palette.Background,
     	}, "Normal")
@@ -9103,6 +9662,40 @@ __modules["Core/Window"] = function()
     end
     
     
+    -- Visibility is independent of minimization, maximization and destruction.
+    function Window:IsVisible(): boolean
+        return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
+    end
+    
+    function Window:Show(): boolean
+        if self.IsClosed or self:IsVisible() then return false end
+        self.Gui.Enabled = true
+        self.Root.Visible = true
+        return true
+    end
+    
+    function Window:Hide(): boolean
+        if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
+        self:_cancelGesture()
+        self.Root.Visible = false
+    
+        -- Release only input focus belonging to this window.
+        local Focused = UserInputService:GetFocusedTextBox()
+        if Focused and Focused:IsDescendantOf(self.Root) then
+            Focused:ReleaseFocus()
+        end
+        for _, Button in self._controls do
+            self._hovered[Button] = false
+            self:_updateControl(Button, false)
+        end
+        return true
+    end
+    
+    function Window:Toggle(): boolean
+        if self:IsVisible() then return self:Hide() end
+        return self:Show()
+    end
+    
     function Window:Minimize()
     	if self.IsClosed or self.IsMinimized then
     		return
@@ -9191,6 +9784,7 @@ __modules["Core/Window"] = function()
     
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
+        assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
     
         local themeName = config.Theme or "Dark"
         local palette = Theme.Resolve(themeName, config.Accent)
@@ -9245,6 +9839,18 @@ __modules["Core/Window"] = function()
     		Size = UDim2.new(1, 0, 0, 12),
     		ZIndex = 10,
     	}, header) :: Frame
+        local titleIcon = make("ImageLabel", {
+            Name = "TitleIcon",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.fromOffset(20, HEADER_HEIGHT / 2),
+            Size = UDim2.fromOffset(24, 24),
+            ImageColor3 = palette.Accent,
+            ScaleType = Enum.ScaleType.Fit,
+            Visible = false,
+            Active = false,
+            ZIndex = 11,
+        }, header) :: ImageLabel
     	local title = make("TextLabel", {
     		Name = "Title",
     		BackgroundTransparency = 1,
@@ -9349,6 +9955,8 @@ __modules["Core/Window"] = function()
     		_minimizeButton = minimize,
     		_maximizeButton = maximize,
     		_titleBar = header,
+            _titleIcon = titleIcon,
+            _iconName = nil :: string?,
     		_title = title,
     		_subtitle = subtitle,
     		_themeName = themeName,
@@ -9369,6 +9977,8 @@ __modules["Core/Window"] = function()
     		_cancelGesture = function() end,
     	}, Window)
     
+        self:SetIcon(config.Icon)
+    
     	local dragStart: Vector2? = nil
     	local dragPosition: Vector2? = nil
     	local dragging = false
@@ -9386,7 +9996,7 @@ __modules["Core/Window"] = function()
         end
     
     	self:_connect(header.InputBegan, function(input: InputObject)
-    		if self.IsClosed or self.IsMaximized or self:_isModalLocked() then return end
+    		if not self:IsVisible() or self.IsMaximized or self:_isModalLocked() then return end
     		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
     			dragging = true
     
@@ -9402,7 +10012,7 @@ __modules["Core/Window"] = function()
     	end)
     
     	self:_connect(grip.InputBegan, function(input: InputObject)
-    		if self.IsClosed or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
+    		if not self:IsVisible() or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
     			return
     		end
     
@@ -9420,7 +10030,7 @@ __modules["Core/Window"] = function()
     	end)
     
     	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-    		if self.IsClosed or self:_isModalLocked() then return end
+    		if not self:IsVisible() or self:_isModalLocked() then return end
     		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
     		local current = if input.UserInputType == Enum.UserInputType.Touch
     			then Vector2.new(input.Position.X, input.Position.Y)
@@ -9461,9 +10071,8 @@ __modules["Core/Window"] = function()
     		if self:_isModalLocked() then return end
     		if self.IsMaximized then self:Restore() else self:Maximize() end
     	end)
-    	self:_connect(close.MouseButton1Click, function()
-    		if self:_isModalLocked() then return end
-    		self:Close()
+    	self:_connect(close.Activated, function()
+    		self:Hide()
     	end)
     
     
@@ -9492,8 +10101,6 @@ __modules["Core/Window"] = function()
     end
     
     return Window
-    
-    
 end
 
 -- Module: Overlays/Dialog
