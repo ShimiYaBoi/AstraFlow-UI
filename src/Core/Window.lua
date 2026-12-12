@@ -9,26 +9,47 @@ local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
 local Navigation = require(script.Parent.Navigation)
+local NotificationManager = require(script.Parent.NotificationManager)
+
+local DialogOverlay = require(script.Parent.Parent.Overlays.Dialog)
 
 local Window = {}
 Window.__index = Window
 
 export type Config = {
-	Title: string?,
-	Subtitle: string?,
-	Parent: Instance?,
-	Size: Vector2?,
-	MinSize: Vector2?,
-	Accent: Color3?,
-	Theme: string?,
+    Title: string?,
+    Subtitle: string?,
+    Parent: Instance?,
+    Size: Vector2?,
+    MinSize: Vector2?,
+    Accent: Color3?,
+    Theme: string?,
+    MaxVisibleNotifications: number?,
 }
 
 export type TabConfig = Navigation.TabConfig
+export type NotificationConfig = NotificationManager.NotificationConfig
+
+export type NotificationObject = NotificationManager.NotificationObject
+export type DialogConfig = DialogOverlay.Config
+export type DialogObject = DialogOverlay.DialogObject
 
 type TabObject = Navigation.TabObject
 type NavigationObject = Navigation.NavigationObject
+export type NotificationAPI = {
+    Notify: (NotificationConfig?) -> NotificationObject,
+    GetNotifications: () -> { NotificationObject },
+    GetNotificationCount: () -> number,
+    ClearNotifications: () -> (),
+    SetMaxVisibleNotifications: (number) -> (),
+    GetMaxVisibleNotifications: () -> number,
+    GetVisibleNotifications: () -> { NotificationObject },
+    GetVisibleNotificationCount: () -> number,
+    GetQueuedNotifications: () -> { NotificationObject },
+    GetQueuedNotificationCount: () -> number,
+}
 
-type WindowObject = typeof(setmetatable({} :: {
+export type WindowObject = typeof(setmetatable({} :: {
 	Gui: ScreenGui,
 	Root: Frame,
 	Content: Frame,
@@ -60,6 +81,10 @@ type WindowObject = typeof(setmetatable({} :: {
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
 	_navigation: NavigationObject,
+	_notificationAPI: NotificationAPI,
+	_activeDialog: DialogObject?,
+	_dialogTransition: boolean,
+	_cancelGesture: () -> (),
 }, Window))
 
 local HEADER_HEIGHT = 54
@@ -191,6 +216,134 @@ function Window:ClearTabs()
     self._navigation:ClearTabs()
 end
 
+-- Dialog API
+
+function Window:GetActiveDialog(): DialogObject?
+    local Object = self._activeDialog
+    if Object and not Object:IsDestroyed() then
+        return Object
+    end
+    return nil
+end
+
+function Window:HasActiveDialog(): boolean
+    return self:GetActiveDialog() ~= nil
+end
+
+function Window:_isModalLocked(): boolean
+    return self._dialogTransition or self:HasActiveDialog()
+end
+
+function Window:_disposeActiveDialog(Reason: DialogOverlay.CloseReason)
+    local Object = self:GetActiveDialog()
+    if Object then
+        Object:_dispose(Reason, true)
+    end
+end
+
+function Window:Dialog(Settings: DialogConfig?): DialogObject
+    assert(not self.IsClosed, "[AstralFlow] Cannot open a dialog in a closed window")
+    assert(not self.IsMinimized, "[AstralFlow] Cannot open a dialog in a minimized window")
+    assert(not self._dialogTransition, "[AstralFlow] Dialog transition already in progress")
+
+    -- Validate before replacing the old modal.
+    local Resolved = DialogOverlay.ResolveConfig(Settings)
+    self._dialogTransition = true
+    self._cancelGesture()
+
+    local Success, Result = pcall(function()
+        self:_disposeActiveDialog("Replaced")
+        assert(not self.IsClosed and not self.IsMinimized,
+            "[AstralFlow] Window became unavailable during dialog replacement")
+
+        local Object = DialogOverlay._newResolved(Resolved, self._palette, self.Root)
+        if self.IsClosed or self.IsMinimized or Object:IsDestroyed() then
+            Object:Destroy()
+            error("[AstralFlow] Window became unavailable during dialog creation")
+        end
+        self._activeDialog = Object
+        Object._onDestroyed = function()
+            if self._activeDialog == Object then
+                self._activeDialog = nil
+            end
+        end
+        return Object
+    end)
+
+    self._dialogTransition = false
+    if not Success then
+        error(Result, 2)
+    end
+    return Result
+end
+
+function Window:DismissDialog(): boolean
+    local Object = self:GetActiveDialog()
+    if not Object then return false end
+    return Object:Dismiss()
+end
+
+
+-- Notification API
+
+function Window:Notify(
+    Config: NotificationConfig?
+): NotificationObject
+
+    assert(
+        not self.IsClosed,
+        "[AstralFlow] Cannot create a notification in a closed window"
+    )
+
+    return self._notificationAPI.Notify(Config)
+end
+
+function Window:GetNotifications(): { NotificationObject }
+    return self._notificationAPI.GetNotifications()
+end
+
+function Window:GetNotificationCount(): number
+    return self._notificationAPI.GetNotificationCount()
+end
+
+function Window:ClearNotifications()
+    if self.IsClosed then
+        return
+    end
+
+    self._notificationAPI.ClearNotifications()
+end
+
+function Window:SetMaxVisibleNotifications(Value: number)
+    if self.IsClosed then
+        return
+    end
+
+    self._notificationAPI.SetMaxVisibleNotifications(
+        Value
+    )
+end
+
+function Window:GetMaxVisibleNotifications(): number
+    return self._notificationAPI.GetMaxVisibleNotifications()
+end
+
+function Window:GetVisibleNotifications(): { NotificationObject }
+    return self._notificationAPI.GetVisibleNotifications()
+end
+
+function Window:GetVisibleNotificationCount(): number
+    return self._notificationAPI.GetVisibleNotificationCount()
+end
+
+function Window:GetQueuedNotifications(): { NotificationObject }
+    return self._notificationAPI.GetQueuedNotifications()
+end
+
+function Window:GetQueuedNotificationCount(): number
+    return self._notificationAPI.GetQueuedNotificationCount()
+end
+
 function Window:SetTitle(title: string)
 	assert(type(title) == "string", "Window:SetTitle expects a string")
 	if not self.IsClosed then
@@ -272,6 +425,9 @@ function Window:_applyTheme()
 		self:_updateControl(button, true)
 	end
 	self._navigation:SetPalette(palette)
+
+	local DialogObject = self:GetActiveDialog()
+	if DialogObject then DialogObject:_applyTheme(palette) end
 end
 
 function Window:SetTheme(name: string)
@@ -335,10 +491,12 @@ function Window:Minimize()
 	end
 	self:_rememberNormal()
 	self.IsMinimized = true
+	self._cancelGesture()
 	self._body.Visible = false
 	self._resizeHandle.Visible = false
 	self._minimizeButton.Text = "+"
 	self:_tween(self.Root, { Size = UDim2.fromOffset(self.Root.AbsoluteSize.X, self._collapsedHeight) })
+	self:_disposeActiveDialog("Minimized")
 end
 
 function Window:Maximize()
@@ -378,6 +536,8 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    self._cancelGesture()
+    self:_disposeActiveDialog("Destroyed")
 
     for _, connection in self._connections do
         connection:Disconnect()
@@ -396,6 +556,7 @@ function Window:Close()
         )
     end
 
+
     Animation.Cancel(self.Root)
 
     for _, descendant in self.Root:GetDescendants() do
@@ -407,10 +568,11 @@ end
 
 Window.Destroy = Window.Close
 
-function Window.new(config: Config): WindowObject
-	config = config or {}
-	local themeName = config.Theme or "Dark"
-	local palette = Theme.Resolve(themeName, config.Accent)
+function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
+    config = config or {}
+
+    local themeName = config.Theme or "Dark"
+    local palette = Theme.Resolve(themeName, config.Accent)
 	local requestedParent = config.Parent
 	if requestedParent == nil then
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -580,6 +742,10 @@ function Window.new(config: Config): WindowObject
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
 		_navigation = navigation,
+		_notificationAPI = Notifications,
+		_activeDialog = nil :: DialogObject?,
+		_dialogTransition = false,
+		_cancelGesture = function() end,
 	}, Window)
 
 	local dragStart: Vector2? = nil
@@ -589,8 +755,17 @@ function Window.new(config: Config): WindowObject
 	local resizeStart: Vector2? = nil
 	local resizeSize: Vector2? = nil
 
+    self._cancelGesture = function()
+        dragging = false
+        resizing = false
+        dragStart = nil
+        dragPosition = nil
+        resizeStart = nil
+        resizeSize = nil
+    end
+
 	self:_connect(header.InputBegan, function(input: InputObject)
-		if self.IsClosed or self.IsMaximized then return end
+		if self.IsClosed or self.IsMaximized or self:_isModalLocked() then return end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 
@@ -606,7 +781,7 @@ function Window.new(config: Config): WindowObject
 	end)
 
 	self:_connect(grip.InputBegan, function(input: InputObject)
-		if self.IsClosed or self.IsMinimized or self.IsMaximized then
+		if self.IsClosed or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
 			return
 		end
 
@@ -624,7 +799,7 @@ function Window.new(config: Config): WindowObject
 	end)
 
 	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-		if self.IsClosed then return end
+		if self.IsClosed or self:_isModalLocked() then return end
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
 		local current = if input.UserInputType == Enum.UserInputType.Touch
 			then Vector2.new(input.Position.X, input.Position.Y)
@@ -658,12 +833,15 @@ function Window.new(config: Config): WindowObject
 		end
 	end)
 	self:_connect(minimize.MouseButton1Click, function()
+		if self:_isModalLocked() then return end
 		if self.IsMinimized then self:Restore() else self:Minimize() end
 	end)
 	self:_connect(maximize.MouseButton1Click, function()
+		if self:_isModalLocked() then return end
 		if self.IsMaximized then self:Restore() else self:Maximize() end
 	end)
 	self:_connect(close.MouseButton1Click, function()
+		if self:_isModalLocked() then return end
 		self:Close()
 	end)
 
@@ -693,3 +871,5 @@ function Window.new(config: Config): WindowObject
 end
 
 return Window
+
+

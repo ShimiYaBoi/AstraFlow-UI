@@ -6278,6 +6278,259 @@ __modules["Components/Toggle"] = function()
     return Toggle
 end
 
+-- Module: Core/GlobalNotificationManager
+__modules["Core/GlobalNotificationManager"] = function()
+    
+    -- AstralFlow UI | Core/GlobalNotificationManager.lua
+    -- Owns the independent notification host; delegates queue and toast behavior.
+    
+    local Players = game:GetService("Players")
+    local NotificationManager = __require("Core/NotificationManager")
+    local Notification = __require("Overlays/Notification")
+    local Theme = __require("Core/Theme")
+    
+    local GlobalNotificationManager = {}
+    GlobalNotificationManager.__index = GlobalNotificationManager
+    
+    type Manager = NotificationManager.NotificationManagerObject
+    export type NotificationConfig = NotificationManager.NotificationConfig
+    export type NotificationObject = NotificationManager.NotificationObject
+    
+    export type GlobalNotificationManagerObject = typeof(setmetatable({} :: {
+        _manager: Manager?,
+        _gui: ScreenGui?,
+        _connection: RBXScriptConnection?,
+        _ancestryConnection: RBXScriptConnection?,
+        _containerConnection: RBXScriptConnection?,
+        _releasing: boolean,
+        _palette: Theme.Palette,
+        _capacity: number,
+        _generation: number,
+        _resetting: boolean,
+        _destroyed: boolean,
+    }, GlobalNotificationManager))
+    
+    function GlobalNotificationManager.new(
+        Palette: Theme.Palette,
+        MaxVisibleNotifications: number?
+    ): GlobalNotificationManagerObject
+        assert(type(Palette) == "table", "[AstralFlow] Invalid global notification palette")
+        return setmetatable({
+            _manager = nil,
+            _gui = nil,
+            _connection = nil,
+            _ancestryConnection = nil,
+            _containerConnection = nil,
+            _releasing = false,
+            _palette = table.clone(Palette),
+            _capacity = NotificationManager.ResolveCapacity(MaxVisibleNotifications),
+            _generation = 0,
+            _resetting = false,
+            _destroyed = false,
+        }, GlobalNotificationManager)
+    end
+    
+    function GlobalNotificationManager._release(self: GlobalNotificationManagerObject, DestroyGui: boolean)
+        if self._releasing then return end
+        self._releasing = true
+        self._generation += 1
+        local Connection = self._connection
+        local AncestryConnection = self._ancestryConnection
+        local ContainerConnection = self._containerConnection
+        local ManagerObject = self._manager
+        local Gui = self._gui
+        self._connection = nil
+        self._ancestryConnection = nil
+        self._containerConnection = nil
+        self._manager = nil
+        self._gui = nil
+        if Connection then Connection:Disconnect() end
+        if AncestryConnection then AncestryConnection:Disconnect() end
+        if ContainerConnection then ContainerConnection:Disconnect() end
+    
+        local Ok, Problem = true, nil :: any
+        if ManagerObject then
+            Ok, Problem = pcall(ManagerObject.Destroy, ManagerObject)
+        end
+        local GuiOk, GuiProblem = true, nil :: any
+        if DestroyGui and Gui then
+            GuiOk, GuiProblem = pcall(Gui.Destroy, Gui)
+        end
+        self._releasing = false
+        if not Ok then error(Problem, 2) end
+        if not GuiOk then error(GuiProblem, 2) end
+    end
+    
+    function GlobalNotificationManager._getManager(self: GlobalNotificationManagerObject): Manager?
+        if self._releasing or self._resetting or self._destroyed then return nil end
+        local ManagerObject = self._manager
+        local Gui = self._gui
+        if ManagerObject and Gui then
+            local Player = Players.LocalPlayer
+            if not ManagerObject:IsDestroyed()
+                and Player ~= nil
+                and Gui.Parent == Player:FindFirstChild("PlayerGui")
+                and Gui.Parent ~= nil
+                and ManagerObject.Container.Parent == Gui then
+                return ManagerObject
+            end
+            self:_release(true)
+        end
+        return nil
+    end
+    
+    function GlobalNotificationManager._ensureManager(self: GlobalNotificationManagerObject): Manager
+        assert(not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification manager is unavailable")
+        local Existing = self:_getManager()
+        if Existing then return Existing end
+        assert(not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification manager is unavailable")
+    
+        local Generation = self._generation
+        local Player = Players.LocalPlayer
+        assert(Player, "[AstralFlow] Global notifications must run on the client")
+        local Parent = Player:WaitForChild("PlayerGui")
+    
+        assert(Generation == self._generation and not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification creation interrupted by cleanup")
+    
+        -- Another caller may have mounted the host while PlayerGui was loading.
+        Existing = self:_getManager()
+        if Existing then return Existing end
+        assert(Generation == self._generation, "[AstralFlow] Global notification host changed")
+    
+        local Gui = Instance.new("ScreenGui")
+        Gui.Name = "AstralFlowGlobalNotifications"
+        Gui.ResetOnSpawn = false
+        Gui.IgnoreGuiInset = true
+        Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        Gui.DisplayOrder = 290
+    
+        local Ok, Result = pcall(NotificationManager.new, Gui, self._palette, self._capacity)
+        if not Ok then
+            Gui:Destroy()
+            error(Result, 2)
+        end
+        local ManagerObject = Result :: Manager
+        self._gui = Gui
+        self._manager = ManagerObject
+        self._connection = Gui.Destroying:Connect(function()
+            if self._gui == Gui then self:_release(false) end
+        end)
+    
+        self._ancestryConnection = Gui.AncestryChanged:Connect(function()
+            if self._gui == Gui and Gui.Parent ~= Parent then self:_release(true) end
+        end)
+        self._containerConnection = ManagerObject.Container.AncestryChanged:Connect(function()
+            if self._gui == Gui and ManagerObject.Container.Parent ~= Gui then self:_release(true) end
+        end)
+    
+        local Mounted, Problem = pcall(function()
+            Gui.Parent = Parent
+        end)
+        if not Mounted or self._gui ~= Gui or Gui.Parent ~= Parent
+            or Generation ~= self._generation or self._destroyed or self._resetting
+            or ManagerObject:IsDestroyed() or ManagerObject.Container.Parent ~= Gui then
+            if self._gui == Gui then self:_release(true) end
+            if not Mounted then error(Problem, 2) end
+            error("[AstralFlow] Global notification host removed while mounting", 2)
+        end
+        return ManagerObject
+    end
+    
+    function GlobalNotificationManager.Notify(self: GlobalNotificationManagerObject, Config: NotificationConfig?): NotificationObject
+        assert(not self._destroyed and not self._resetting and not self._releasing,
+            "[AstralFlow] Global notification manager is unavailable")
+        -- Validate before mounting; preserve default-icon behavior by forwarding original options.
+        Notification.ResolveConfig(Config)
+        return self:_ensureManager():Notify(Config)
+    end
+    
+    function GlobalNotificationManager.GetNotifications(self: GlobalNotificationManagerObject): { NotificationObject }
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetNotifications() else {}
+    end
+    
+    function GlobalNotificationManager.GetNotificationCount(self: GlobalNotificationManagerObject): number
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetNotificationCount() else 0
+    end
+    
+    function GlobalNotificationManager.GetVisibleNotifications(self: GlobalNotificationManagerObject): { NotificationObject }
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetVisibleNotifications() else {}
+    end
+    
+    function GlobalNotificationManager.GetVisibleNotificationCount(self: GlobalNotificationManagerObject): number
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetVisibleNotificationCount() else 0
+    end
+    
+    function GlobalNotificationManager.GetQueuedNotifications(self: GlobalNotificationManagerObject): { NotificationObject }
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetQueuedNotifications() else {}
+    end
+    
+    function GlobalNotificationManager.GetQueuedNotificationCount(self: GlobalNotificationManagerObject): number
+        local ManagerObject = self:_getManager()
+        return if ManagerObject then ManagerObject:GetQueuedNotificationCount() else 0
+    end
+    
+    function GlobalNotificationManager.ClearNotifications(self: GlobalNotificationManagerObject)
+        local ManagerObject = self:_getManager()
+        if ManagerObject then ManagerObject:ClearNotifications() end
+    end
+    
+    function GlobalNotificationManager.SetMaxVisibleNotifications(self: GlobalNotificationManagerObject, Value: number)
+        assert(not self._destroyed and not self._resetting and not self._releasing, "[AstralFlow] Global notification manager is unavailable")
+        assert(type(Value) == "number", "[AstralFlow] Capacity must be a number")
+        self._capacity = NotificationManager.ResolveCapacity(Value)
+        local ManagerObject = self:_getManager()
+        if ManagerObject then ManagerObject:SetMaxVisibleNotifications(self._capacity) end
+    end
+    
+    function GlobalNotificationManager.GetMaxVisibleNotifications(self: GlobalNotificationManagerObject): number
+        return self._capacity
+    end
+    
+    function GlobalNotificationManager.SetPalette(self: GlobalNotificationManagerObject, Palette: Theme.Palette)
+        assert(not self._destroyed and not self._resetting and not self._releasing, "[AstralFlow] Global notification manager is unavailable")
+        assert(type(Palette) == "table", "[AstralFlow] Invalid global notification palette")
+        self._palette = table.clone(Palette)
+        local ManagerObject = self:_getManager()
+        if ManagerObject then ManagerObject:SetPalette(self._palette) end
+    end
+    
+    function GlobalNotificationManager.GetPalette(self: GlobalNotificationManagerObject): Theme.Palette
+        return table.clone(self._palette)
+    end
+    
+    function GlobalNotificationManager.IsCleaningUp(self: GlobalNotificationManagerObject): boolean
+        return self._resetting or self._releasing
+    end
+    
+    function GlobalNotificationManager.IsDestroyed(self: GlobalNotificationManagerObject): boolean
+        return self._destroyed
+    end
+    
+    function GlobalNotificationManager.Reset(self: GlobalNotificationManagerObject)
+        if self._destroyed or self._resetting or self._releasing then return end
+        self._resetting = true
+        local Ok, Problem = pcall(self._release, self, true)
+        self._resetting = false
+        if not Ok then error(Problem, 2) end
+    end
+    
+    function GlobalNotificationManager.Destroy(self: GlobalNotificationManagerObject)
+        if self._destroyed then return end
+        self._destroyed = true
+        self:_release(true)
+    end
+    
+    return GlobalNotificationManager
+end
+
 -- Module: Core/Navigation
 __modules["Core/Navigation"] = function()
     
@@ -6580,6 +6833,631 @@ __modules["Core/Navigation"] = function()
     end
     
     return Navigation
+end
+
+-- Module: Core/NotificationManager
+__modules["Core/NotificationManager"] = function()
+    
+    -- AstralFlow UI | Core/NotificationManager.lua
+    -- Manages notification creation, stacking, queue and lifecycle.
+    
+    local UI = __require("Utilities/Instance")
+    local Animation = __require("Utilities/Tween")
+    local Theme = __require("Core/Theme")
+    local Notification = __require("Overlays/Notification")
+    
+    local NotificationManager = {}
+    NotificationManager.__index = NotificationManager
+    
+    local CONTAINER_WIDTH = 320
+    local SCREEN_MARGIN = 16
+    local NOTIFICATION_SPACING = 8
+    local NOTIFICATION_ZINDEX = 50
+    
+    local DEFAULT_MAX_VISIBLE = 5
+    
+    export type NotificationConfig = Notification.Config
+    export type NotificationObject = Notification.NotificationObject
+    
+    export type NotificationManagerObject = typeof(
+        setmetatable(
+            {} :: {
+                Container: Frame,
+                Layout: UIListLayout,
+    
+                _palette: Theme.Palette,
+                _destroyed: boolean,
+                _connections: { RBXScriptConnection },
+    
+                _notifications: { NotificationObject },
+                _visibleNotifications: { NotificationObject },
+                _queuedNotifications: { NotificationObject },
+    
+                _maxVisibleNotifications: number,
+                _nextLayoutOrder: number,
+    
+                _isClearing: boolean,
+                _isPromoting: boolean,
+            },
+            NotificationManager
+        )
+    )
+    
+    -- Collection helpers
+    
+    local function ValidateCapacity(Value: number): number
+        assert(
+            type(Value) == "number"
+                and Value > 0
+                and Value < math.huge
+                and Value % 1 == 0,
+            "[AstralFlow] MaxVisibleNotifications must be a finite positive integer"
+        )
+    
+        return Value
+    end
+    
+    function NotificationManager.ResolveCapacity(
+        Value: number?
+    ): number
+    
+        if Value == nil then
+            return DEFAULT_MAX_VISIBLE
+        end
+    
+        return ValidateCapacity(Value)
+    end
+    
+    local function RemoveObject(
+        Collection: { NotificationObject },
+        Object: NotificationObject
+    ): boolean
+    
+        local Index = table.find(Collection, Object)
+    
+        if not Index then
+            return false
+        end
+    
+        table.remove(Collection, Index)
+    
+        return true
+    end
+    
+    -- Constructor
+    
+    function NotificationManager.new(
+        Parent: ScreenGui,
+        Palette: Theme.Palette,
+        MaxVisibleNotifications: number?
+        ): NotificationManagerObject
+    
+        local Capacity = NotificationManager.ResolveCapacity(
+            MaxVisibleNotifications
+        )
+    
+        assert(
+            typeof(Parent) == "Instance"
+                and Parent:IsA("ScreenGui"),
+            "[AstralFlow] Notification parent must be a ScreenGui"
+        )
+    
+        assert(
+            type(Palette) == "table",
+            "[AstralFlow] Invalid notification palette"
+        )
+    
+        local Container = UI.Create("Frame", {
+            Name = "NotificationContainer",
+    
+            AnchorPoint = Vector2.new(1, 1),
+    
+            Position = UDim2.new(
+                1, -SCREEN_MARGIN,
+                1, -SCREEN_MARGIN
+            ),
+    
+            Size = UDim2.new(
+                1, -(SCREEN_MARGIN * 2),
+                1, -(SCREEN_MARGIN * 2)
+            ),
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = false,
+            ClipsDescendants = false,
+    
+            ZIndex = NOTIFICATION_ZINDEX,
+        }, Parent) :: Frame
+    
+        UI.Create("UISizeConstraint", {
+            MaxSize = Vector2.new(
+                CONTAINER_WIDTH,
+                math.huge
+            ),
+        }, Container)
+    
+        local Layout = UI.List(Container, {
+            FillDirection = Enum.FillDirection.Vertical,
+            HorizontalAlignment = Enum.HorizontalAlignment.Right,
+            VerticalAlignment = Enum.VerticalAlignment.Bottom,
+            SortOrder = Enum.SortOrder.LayoutOrder,
+    
+            Padding = UDim.new(
+                0,
+                NOTIFICATION_SPACING
+            ),
+        }) :: UIListLayout
+    
+        local self: NotificationManagerObject = setmetatable({
+            Container = Container,
+            Layout = Layout,
+    
+            _palette = table.clone(Palette),
+            _destroyed = false,
+    
+            _connections = {} :: { RBXScriptConnection },
+    
+            _notifications = {} :: { NotificationObject },
+            _visibleNotifications = {} :: { NotificationObject },
+            _queuedNotifications = {} :: { NotificationObject },
+    
+            _maxVisibleNotifications = Capacity,
+            _nextLayoutOrder = 0,
+    
+            _isClearing = false,
+            _isPromoting = false,
+        }, NotificationManager)
+    
+        table.insert(
+            self._connections,
+            Container.Destroying:Connect(function()
+                self:_dispose(false)
+            end)
+        )
+    
+        return self
+    end
+    
+    -- Queue management
+    
+    function NotificationManager.SetMaxVisibleNotifications(
+        self: NotificationManagerObject,
+        Value: number
+    )
+        if self._destroyed then
+            return
+        end
+    
+        local Capacity = ValidateCapacity(Value)
+    
+        self._maxVisibleNotifications = Capacity
+    
+        self:_promoteQueued()
+    end
+    
+    function NotificationManager.GetMaxVisibleNotifications(
+        self: NotificationManagerObject
+    ): number
+    
+        return self._maxVisibleNotifications
+    end
+    
+    function NotificationManager._canPromote(
+        self: NotificationManagerObject
+    ): boolean
+    
+        return not self._destroyed
+            and not self._isClearing
+            and self.Container.Parent ~= nil
+            and #self._queuedNotifications > 0
+            and #self._visibleNotifications
+                < self._maxVisibleNotifications
+    end
+    
+    function NotificationManager._promoteQueued(
+        self: NotificationManagerObject
+    )
+        if self._isPromoting
+            or not self:_canPromote()
+        then
+            return
+        end
+    
+        self._isPromoting = true
+    
+        while self:_canPromote() do
+            -- FIFO: remove the oldest waiting object.
+    
+            local Object = table.remove(
+                self._queuedNotifications,
+                1
+            )
+    
+            if not Object then
+                break
+            end
+    
+            if Object:IsDestroyed() then
+                self:_unregister(Object)
+                continue
+            end
+    
+            -- Reserve the visible slot before activation.
+    
+            table.insert(
+                self._visibleNotifications,
+                Object
+            )
+    
+            local Success, Result = pcall(function()
+                return Object:_activate(self.Container)
+            end)
+    
+            -- An object may have been destroyed by an
+            -- external event during activation.
+    
+            if Object:IsDestroyed() then
+                continue
+            end
+    
+            if not Success or Result ~= true then
+                warn(
+                    "[AstralFlow] Notification activation failed: "
+                        .. tostring(Result)
+                )
+    
+                Object:Destroy()
+    
+                continue
+            end
+    
+            self._nextLayoutOrder += 1
+    
+            local Root = Object.Root
+    
+            if Root then
+                Root.LayoutOrder = self._nextLayoutOrder
+            end
+        end
+    
+        self._isPromoting = false
+    end
+    
+    -- Notification registry
+    
+    function NotificationManager._unregister(
+        self: NotificationManagerObject,
+        Object: NotificationObject
+    )
+        local WasRegistered = RemoveObject(
+            self._notifications,
+            Object
+        )
+    
+        RemoveObject(
+            self._visibleNotifications,
+            Object
+        )
+    
+        RemoveObject(
+            self._queuedNotifications,
+            Object
+        )
+    
+        -- Reset ordering only when every live
+        -- notification has been removed.
+    
+        if #self._notifications == 0 then
+            self._nextLayoutOrder = 0
+        end
+    
+        if WasRegistered then
+            self:_promoteQueued()
+        end
+    end
+    
+    function NotificationManager.Notify(
+        self: NotificationManagerObject,
+        Config: NotificationConfig?
+    ): NotificationObject
+    
+        assert(
+            not self._destroyed,
+            "[AstralFlow] Cannot create a notification in a destroyed manager"
+        )
+    
+        assert(
+            not self._isClearing,
+            "[AstralFlow] Cannot create a notification while clearing notifications"
+        )
+    
+        -- Validate configuration and construct the object
+        -- without allocating visual instances.
+    
+        local Object = Notification._newQueued(
+            Config,
+            self._palette
+        )
+    
+        -- Register before activation.
+    
+        table.insert(
+            self._notifications,
+            Object
+        )
+    
+        table.insert(
+            self._queuedNotifications,
+            Object
+        )
+    
+        Object._onDestroyed = function()
+            self:_unregister(Object)
+        end
+    
+        -- Activate immediately if a slot is available.
+        -- Otherwise, leave the object in the queue.
+    
+        self:_promoteQueued()
+    
+        return Object
+    end
+    
+    -- Collection management
+    
+    function NotificationManager.GetNotifications(
+        self: NotificationManagerObject
+    ): { NotificationObject }
+    
+        return table.clone(
+            self._notifications
+        )
+    end
+    
+    function NotificationManager.GetNotificationCount(
+        self: NotificationManagerObject
+    ): number
+    
+        return #self._notifications
+    end
+    
+    function NotificationManager.GetVisibleNotifications(
+        self: NotificationManagerObject
+    ): { NotificationObject }
+    
+        return table.clone(
+            self._visibleNotifications
+        )
+    end
+    
+    function NotificationManager.GetVisibleNotificationCount(
+        self: NotificationManagerObject
+    ): number
+    
+        return #self._visibleNotifications
+    end
+    
+    function NotificationManager.GetQueuedNotifications(
+        self: NotificationManagerObject
+    ): { NotificationObject }
+    
+        return table.clone(
+            self._queuedNotifications
+        )
+    end
+    
+    function NotificationManager.GetQueuedNotificationCount(
+        self: NotificationManagerObject
+    ): number
+    
+        return #self._queuedNotifications
+    end
+    
+    function NotificationManager.ClearNotifications(
+        self: NotificationManagerObject
+    )
+        if self._isClearing then
+            return
+        end
+    
+        -- Suspend promotion during bulk destruction.
+    
+        self._isClearing = true
+    
+        local Snapshot = table.clone(
+            self._notifications
+        )
+    
+        for _, Object in Snapshot do
+            Object:Destroy()
+        end
+    
+        table.clear(self._notifications)
+        table.clear(self._visibleNotifications)
+        table.clear(self._queuedNotifications)
+    
+        self._nextLayoutOrder = 0
+    
+        self._isClearing = false
+    end
+    
+    -- Theme management
+    
+    function NotificationManager.SetPalette(
+        self: NotificationManagerObject,
+        Palette: Theme.Palette
+    )
+        if self._destroyed then
+            return
+        end
+    
+        assert(
+            type(Palette) == "table",
+            "[AstralFlow] Invalid notification palette"
+        )
+    
+        self._palette = table.clone(Palette)
+    
+        -- Includes both visible and queued objects.
+    
+        for _, Object in self._notifications do
+            Object:_applyTheme(self._palette)
+        end
+    end
+    
+    function NotificationManager.GetPalette(
+        self: NotificationManagerObject
+    ): Theme.Palette
+    
+        return table.clone(self._palette)
+    end
+    
+    -- Lifecycle management
+    
+    function NotificationManager.IsDestroyed(
+        self: NotificationManagerObject
+    ): boolean
+    
+        return self._destroyed
+    end
+    
+    function NotificationManager._dispose(
+        self: NotificationManagerObject,
+        DestroyContainer: boolean
+    )
+        if self._destroyed then
+            return
+        end
+    
+        -- Prevent promotion before destroying objects.
+    
+        self._destroyed = true
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+    
+        self:ClearNotifications()
+    
+        Animation.Cancel(self.Container)
+    
+        for _, Descendant in self.Container:GetDescendants() do
+            Animation.Cancel(Descendant)
+        end
+    
+        if DestroyContainer then
+            self.Container:Destroy()
+        end
+    end
+    
+    function NotificationManager.Destroy(
+        self: NotificationManagerObject
+    )
+        self:_dispose(true)
+    end
+    
+    return NotificationManager
+end
+
+-- Module: Core/PopupManager
+__modules["Core/PopupManager"] = function()
+    
+    -- AstralFlow UI | Core/PopupManager.lua
+    -- One registry per Library; Popup owns its own ScreenGui and connections.
+    
+    local Players = game:GetService("Players")
+    local Popup = __require("Overlays/Popup")
+    
+    local PopupManager = {}
+    PopupManager.__index = PopupManager
+    
+    export type Manager = typeof(setmetatable({} :: {
+        _items: { Popup.PopupObject },
+        _destroying: boolean,
+        _generation: number,
+    }, PopupManager))
+    
+    function PopupManager.new(): Manager
+        return setmetatable({
+            _items = {},
+            _destroying = false,
+            _generation = 0,
+        }, PopupManager)
+    end
+    
+    local function ResolveParent(Requested: Instance?): Instance
+        if Requested then return Requested end
+        local Player = Players.LocalPlayer
+        assert(Player, "[AstralFlow] CreatePopup must run on the client")
+        return Player:WaitForChild("PlayerGui")
+    end
+    
+    function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string): Popup.PopupObject
+        assert(not self._destroying, "[AstralFlow] Cannot create a Popup during Popup cleanup")
+        assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
+        local Generation = self._generation
+        local Settings: Popup.Config = table.clone(Config or {})
+        if Settings.Theme == nil then Settings.Theme = DefaultTheme end
+        local Object = Popup.new(Settings)
+        local Parent = ResolveParent(Settings.Parent)
+        -- PlayerGui can take time to appear. An intervening cleanup invalidates this creation.
+        assert(
+            Generation == self._generation and not self._destroying,
+            "[AstralFlow] Popup creation was interrupted by cleanup"
+        )
+    
+        local Gui = Object:_mount(Parent)
+        if Object:IsDestroyed() or Gui.Parent ~= Parent then
+            Object:Destroy()
+            error("[AstralFlow] Popup was removed while mounting", 2)
+        end
+        if Generation ~= self._generation or self._destroying then
+            Object:Destroy()
+            error("[AstralFlow] Popup creation was interrupted by cleanup", 2)
+        end
+    
+        Object:_setOwnerCleanup(function()
+            local Index = table.find(self._items, Object)
+            if Index then table.remove(self._items, Index) end
+        end)
+        table.insert(self._items, Object)
+        return Object
+    end
+    
+    function PopupManager.GetPopups(self: Manager): { Popup.PopupObject }
+        return table.clone(self._items)
+    end
+    
+    function PopupManager.GetCount(self: Manager): number
+        return #self._items
+    end
+    
+    function PopupManager.DestroyAll(self: Manager)
+        if self._destroying then return end
+        self._destroying = true
+        self._generation += 1
+    
+        local Snapshot = self._items
+        self._items = {}
+        local Failed = false
+        local FirstError: any = nil
+        for _, Object in ipairs(Snapshot) do
+            if not Object:IsDestroyed() then
+                local Ok, Problem = pcall(Object.Destroy, Object)
+                if not Ok and not Failed then
+                    Failed = true
+                    FirstError = Problem
+                end
+            end
+        end
+        self._destroying = false
+        if Failed then error(FirstError, 2) end
+    end
+    
+    return PopupManager
 end
 
 -- Module: Core/Section
@@ -7752,26 +8630,47 @@ __modules["Core/Window"] = function()
     local UI = __require("Utilities/Instance")
     local Theme = __require("Core/Theme")
     local Navigation = __require("Core/Navigation")
+    local NotificationManager = __require("Core/NotificationManager")
+    
+    local DialogOverlay = __require("Overlays/Dialog")
     
     local Window = {}
     Window.__index = Window
     
     export type Config = {
-    	Title: string?,
-    	Subtitle: string?,
-    	Parent: Instance?,
-    	Size: Vector2?,
-    	MinSize: Vector2?,
-    	Accent: Color3?,
-    	Theme: string?,
+        Title: string?,
+        Subtitle: string?,
+        Parent: Instance?,
+        Size: Vector2?,
+        MinSize: Vector2?,
+        Accent: Color3?,
+        Theme: string?,
+        MaxVisibleNotifications: number?,
     }
     
     export type TabConfig = Navigation.TabConfig
+    export type NotificationConfig = NotificationManager.NotificationConfig
+    
+    export type NotificationObject = NotificationManager.NotificationObject
+    export type DialogConfig = DialogOverlay.Config
+    export type DialogObject = DialogOverlay.DialogObject
     
     type TabObject = Navigation.TabObject
     type NavigationObject = Navigation.NavigationObject
+    export type NotificationAPI = {
+        Notify: (NotificationConfig?) -> NotificationObject,
+        GetNotifications: () -> { NotificationObject },
+        GetNotificationCount: () -> number,
+        ClearNotifications: () -> (),
+        SetMaxVisibleNotifications: (number) -> (),
+        GetMaxVisibleNotifications: () -> number,
+        GetVisibleNotifications: () -> { NotificationObject },
+        GetVisibleNotificationCount: () -> number,
+        GetQueuedNotifications: () -> { NotificationObject },
+        GetQueuedNotificationCount: () -> number,
+    }
     
-    type WindowObject = typeof(setmetatable({} :: {
+    export type WindowObject = typeof(setmetatable({} :: {
     	Gui: ScreenGui,
     	Root: Frame,
     	Content: Frame,
@@ -7803,6 +8702,10 @@ __modules["Core/Window"] = function()
     	_hovered: { [TextButton]: boolean },
     	_body: Frame,
     	_navigation: NavigationObject,
+    	_notificationAPI: NotificationAPI,
+    	_activeDialog: DialogObject?,
+    	_dialogTransition: boolean,
+    	_cancelGesture: () -> (),
     }, Window))
     
     local HEADER_HEIGHT = 54
@@ -7934,6 +8837,134 @@ __modules["Core/Window"] = function()
         self._navigation:ClearTabs()
     end
     
+    -- Dialog API
+    
+    function Window:GetActiveDialog(): DialogObject?
+        local Object = self._activeDialog
+        if Object and not Object:IsDestroyed() then
+            return Object
+        end
+        return nil
+    end
+    
+    function Window:HasActiveDialog(): boolean
+        return self:GetActiveDialog() ~= nil
+    end
+    
+    function Window:_isModalLocked(): boolean
+        return self._dialogTransition or self:HasActiveDialog()
+    end
+    
+    function Window:_disposeActiveDialog(Reason: DialogOverlay.CloseReason)
+        local Object = self:GetActiveDialog()
+        if Object then
+            Object:_dispose(Reason, true)
+        end
+    end
+    
+    function Window:Dialog(Settings: DialogConfig?): DialogObject
+        assert(not self.IsClosed, "[AstralFlow] Cannot open a dialog in a closed window")
+        assert(not self.IsMinimized, "[AstralFlow] Cannot open a dialog in a minimized window")
+        assert(not self._dialogTransition, "[AstralFlow] Dialog transition already in progress")
+    
+        -- Validate before replacing the old modal.
+        local Resolved = DialogOverlay.ResolveConfig(Settings)
+        self._dialogTransition = true
+        self._cancelGesture()
+    
+        local Success, Result = pcall(function()
+            self:_disposeActiveDialog("Replaced")
+            assert(not self.IsClosed and not self.IsMinimized,
+                "[AstralFlow] Window became unavailable during dialog replacement")
+    
+            local Object = DialogOverlay._newResolved(Resolved, self._palette, self.Root)
+            if self.IsClosed or self.IsMinimized or Object:IsDestroyed() then
+                Object:Destroy()
+                error("[AstralFlow] Window became unavailable during dialog creation")
+            end
+            self._activeDialog = Object
+            Object._onDestroyed = function()
+                if self._activeDialog == Object then
+                    self._activeDialog = nil
+                end
+            end
+            return Object
+        end)
+    
+        self._dialogTransition = false
+        if not Success then
+            error(Result, 2)
+        end
+        return Result
+    end
+    
+    function Window:DismissDialog(): boolean
+        local Object = self:GetActiveDialog()
+        if not Object then return false end
+        return Object:Dismiss()
+    end
+    
+    
+    -- Notification API
+    
+    function Window:Notify(
+        Config: NotificationConfig?
+    ): NotificationObject
+    
+        assert(
+            not self.IsClosed,
+            "[AstralFlow] Cannot create a notification in a closed window"
+        )
+    
+        return self._notificationAPI.Notify(Config)
+    end
+    
+    function Window:GetNotifications(): { NotificationObject }
+        return self._notificationAPI.GetNotifications()
+    end
+    
+    function Window:GetNotificationCount(): number
+        return self._notificationAPI.GetNotificationCount()
+    end
+    
+    function Window:ClearNotifications()
+        if self.IsClosed then
+            return
+        end
+    
+        self._notificationAPI.ClearNotifications()
+    end
+    
+    function Window:SetMaxVisibleNotifications(Value: number)
+        if self.IsClosed then
+            return
+        end
+    
+        self._notificationAPI.SetMaxVisibleNotifications(
+            Value
+        )
+    end
+    
+    function Window:GetMaxVisibleNotifications(): number
+        return self._notificationAPI.GetMaxVisibleNotifications()
+    end
+    
+    function Window:GetVisibleNotifications(): { NotificationObject }
+        return self._notificationAPI.GetVisibleNotifications()
+    end
+    
+    function Window:GetVisibleNotificationCount(): number
+        return self._notificationAPI.GetVisibleNotificationCount()
+    end
+    
+    function Window:GetQueuedNotifications(): { NotificationObject }
+        return self._notificationAPI.GetQueuedNotifications()
+    end
+    
+    function Window:GetQueuedNotificationCount(): number
+        return self._notificationAPI.GetQueuedNotificationCount()
+    end
+    
     function Window:SetTitle(title: string)
     	assert(type(title) == "string", "Window:SetTitle expects a string")
     	if not self.IsClosed then
@@ -8015,6 +9046,9 @@ __modules["Core/Window"] = function()
     		self:_updateControl(button, true)
     	end
     	self._navigation:SetPalette(palette)
+    
+    	local DialogObject = self:GetActiveDialog()
+    	if DialogObject then DialogObject:_applyTheme(palette) end
     end
     
     function Window:SetTheme(name: string)
@@ -8078,10 +9112,12 @@ __modules["Core/Window"] = function()
     	end
     	self:_rememberNormal()
     	self.IsMinimized = true
+    	self._cancelGesture()
     	self._body.Visible = false
     	self._resizeHandle.Visible = false
     	self._minimizeButton.Text = "+"
     	self:_tween(self.Root, { Size = UDim2.fromOffset(self.Root.AbsoluteSize.X, self._collapsedHeight) })
+    	self:_disposeActiveDialog("Minimized")
     end
     
     function Window:Maximize()
@@ -8121,6 +9157,8 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        self._cancelGesture()
+        self:_disposeActiveDialog("Destroyed")
     
         for _, connection in self._connections do
             connection:Disconnect()
@@ -8139,6 +9177,7 @@ __modules["Core/Window"] = function()
             )
         end
     
+    
         Animation.Cancel(self.Root)
     
         for _, descendant in self.Root:GetDescendants() do
@@ -8150,10 +9189,11 @@ __modules["Core/Window"] = function()
     
     Window.Destroy = Window.Close
     
-    function Window.new(config: Config): WindowObject
-    	config = config or {}
-    	local themeName = config.Theme or "Dark"
-    	local palette = Theme.Resolve(themeName, config.Accent)
+    function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
+        config = config or {}
+    
+        local themeName = config.Theme or "Dark"
+        local palette = Theme.Resolve(themeName, config.Accent)
     	local requestedParent = config.Parent
     	if requestedParent == nil then
     		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -8323,6 +9363,10 @@ __modules["Core/Window"] = function()
     		_hovered = {} :: { [TextButton]: boolean },
     		_body = body,
     		_navigation = navigation,
+    		_notificationAPI = Notifications,
+    		_activeDialog = nil :: DialogObject?,
+    		_dialogTransition = false,
+    		_cancelGesture = function() end,
     	}, Window)
     
     	local dragStart: Vector2? = nil
@@ -8332,8 +9376,17 @@ __modules["Core/Window"] = function()
     	local resizeStart: Vector2? = nil
     	local resizeSize: Vector2? = nil
     
+        self._cancelGesture = function()
+            dragging = false
+            resizing = false
+            dragStart = nil
+            dragPosition = nil
+            resizeStart = nil
+            resizeSize = nil
+        end
+    
     	self:_connect(header.InputBegan, function(input: InputObject)
-    		if self.IsClosed or self.IsMaximized then return end
+    		if self.IsClosed or self.IsMaximized or self:_isModalLocked() then return end
     		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
     			dragging = true
     
@@ -8349,7 +9402,7 @@ __modules["Core/Window"] = function()
     	end)
     
     	self:_connect(grip.InputBegan, function(input: InputObject)
-    		if self.IsClosed or self.IsMinimized or self.IsMaximized then
+    		if self.IsClosed or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
     			return
     		end
     
@@ -8367,7 +9420,7 @@ __modules["Core/Window"] = function()
     	end)
     
     	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-    		if self.IsClosed then return end
+    		if self.IsClosed or self:_isModalLocked() then return end
     		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
     		local current = if input.UserInputType == Enum.UserInputType.Touch
     			then Vector2.new(input.Position.X, input.Position.Y)
@@ -8401,12 +9454,15 @@ __modules["Core/Window"] = function()
     		end
     	end)
     	self:_connect(minimize.MouseButton1Click, function()
+    		if self:_isModalLocked() then return end
     		if self.IsMinimized then self:Restore() else self:Minimize() end
     	end)
     	self:_connect(maximize.MouseButton1Click, function()
+    		if self:_isModalLocked() then return end
     		if self.IsMaximized then self:Restore() else self:Maximize() end
     	end)
     	self:_connect(close.MouseButton1Click, function()
+    		if self:_isModalLocked() then return end
     		self:Close()
     	end)
     
@@ -8436,6 +9492,4583 @@ __modules["Core/Window"] = function()
     end
     
     return Window
+    
+    
+end
+
+-- Module: Overlays/Dialog
+__modules["Overlays/Dialog"] = function()
+    
+    -- AstralFlow UI | Overlays/Dialog.lua
+    -- Individual modal dialog configuration and lifecycle.
+    
+    local TweenService = game:GetService("TweenService")
+    local UserInputService = game:GetService("UserInputService")
+    local GuiService = game:GetService("GuiService")
+    
+    local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
+    
+    local UI = __require("Utilities/Instance")
+    
+    local Dialog = {}
+    Dialog.__index = Dialog
+    
+    -- Configuration types
+    
+    export type DialogStyle =
+    	"Info"
+    | "Confirm"
+    | "Input"
+    | "Options"
+    | "Custom"
+    
+    export type DialogButtonStyle =
+    	"Primary"
+    | "Secondary"
+    | "Danger"
+    
+    export type DialogState =
+    	"Entering"
+    | "Visible"
+    | "Dismissing"
+    | "Destroyed"
+    
+    export type CloseReason =
+    	"Button"
+    | "CloseButton"
+    | "Backdrop"
+    | "Escape"
+    | "Programmatic"
+    | "Replaced"
+    | "Minimized"
+    | "Destroyed"
+    
+    export type DialogValue = string | { string }
+    
+    export type ResultCallback = (...any) -> ()
+    
+    export type ValidationCallback =
+    	(DialogValue?) -> (boolean, string?)
+    
+    export type ChangedCallback = (DialogValue?) -> ()
+    
+    export type ButtonConfig = {
+    	Name: string,
+    	Style: DialogButtonStyle?,
+    	Callback: (() -> ())?,
+    	CloseOnClick: boolean?,
+    	Disabled: boolean?,
+    	Icon: string?,
+    }
+    
+    export type ResolvedButtonConfig = {
+    	Name: string,
+    	Style: DialogButtonStyle,
+    	Callback: (() -> ())?,
+    	CloseOnClick: boolean,
+    	Disabled: boolean,
+    	Icon: string?,
+    }
+    
+    export type Config = {
+    	Style: DialogStyle?,
+    
+    	Title: string?,
+    	Description: string?,
+    	Icon: string?,
+    	IconColor: Color3?,
+    	Width: number?,
+    
+    	ShowCloseButton: boolean?,
+    	CloseOnBackdrop: boolean?,
+    	CloseOnEscape: boolean?,
+    
+    	Callback: ResultCallback?,
+    	OnClose: ((CloseReason) -> ())?,
+    	OnChanged: ChangedCallback?,
+    
+    	ButtonText: string?,
+    	ConfirmText: string?,
+    	CancelText: string?,
+    	ConfirmStyle: DialogButtonStyle?,
+    
+    	Placeholder: string?,
+    	Default: DialogValue?,
+    	Required: boolean?,
+    	MaxLength: number?,
+    	Validate: ValidationCallback?,
+    
+    	Options: { string }?,
+    	Multi: boolean?,
+    
+    	Buttons: { ButtonConfig }?,
+    }
+    
+    export type ResolvedConfig = {
+    	Style: DialogStyle,
+    
+    	Title: string,
+    	Description: string,
+    	Icon: string,
+    	IconColor: Color3?,
+    	Width: number,
+    
+    	ShowCloseButton: boolean,
+    	CloseOnBackdrop: boolean,
+    	CloseOnEscape: boolean,
+    
+    	Callback: ResultCallback?,
+    	OnClose: ((CloseReason) -> ())?,
+    	OnChanged: ChangedCallback?,
+    
+    	ButtonText: string,
+    	ConfirmText: string,
+    	CancelText: string,
+    	ConfirmStyle: DialogButtonStyle,
+    
+    	Placeholder: string,
+    	Default: DialogValue?,
+    	Required: boolean,
+    	MaxLength: number?,
+    	Validate: ValidationCallback?,
+    
+    	Options: { string },
+    	Multi: boolean,
+    
+    	Buttons: { ResolvedButtonConfig },
+    }
+    
+    -- Defaults
+    
+    local DEFAULT_STYLE: DialogStyle = "Info"
+    local DEFAULT_TITLE = "Dialog"
+    local DEFAULT_DESCRIPTION = ""
+    local DEFAULT_WIDTH = 360
+    
+    local DEFAULT_ICONS: { [DialogStyle]: string } =
+    	table.freeze({
+    		Info = "info",
+    		Confirm = "help-circle",
+    		Input = "pencil",
+    		Options = "list-checks",
+    		Custom = "info",
+    	})
+    
+    type DialogVisuals = {
+    	Title: TextLabel,
+    	Description: TextLabel,
+    	Icon: ImageLabel,
+    	ThemeBindings: { (Theme.Palette) -> () },
+    	Backdrop: TextButton,
+    	Offset: NumberValue,
+    	Input: TextBox?,
+    	InputAction: TextButton?,
+    	OptionRows: { TextButton },
+    }
+    
+    -- Object type
+    
+    export type DialogObject = typeof(
+    	setmetatable(
+    		{} :: {
+    			Style: DialogStyle,
+    			Title: string,
+    			Description: string,
+    			Icon: string,
+    			IconColor: Color3?,
+    			Width: number,
+    
+    			Root: Frame?,
+    			_layer: Frame?,
+    			_overlayScreen: ScreenGui?,
+    			_ownerScreen: ScreenGui?,
+    			_visuals: DialogVisuals?,
+    			_tweens: { Tween },
+    			_animationConnection: RBXScriptConnection?,
+    			_animationGeneration: number,
+    			_previousSelection: GuiObject?,
+    			_busy: boolean,
+    
+    			_config: ResolvedConfig,
+    			_value: DialogValue?,
+    			_valid: boolean,
+    			_validationError: string?,
+    			_validationVersion: number,
+    			_validating: boolean,
+    			_palette: Theme.Palette,
+    			_state: DialogState,
+    			_destroyed: boolean,
+    
+    			_closeReason: CloseReason?,
+    			_onDestroyed: (() -> ())?,
+    			_connections: { RBXScriptConnection },
+    		},
+    		Dialog
+    	)
+    )
+    
+    -- Keep modal ownership on the Window while rendering in a separate screen band.
+    local MountedDialogs: { DialogObject } = {}
+    local Owners: { [ScreenGui]: DialogObject } = {}
+    
+    local function TopDialog(): DialogObject?
+    	return MountedDialogs[#MountedDialogs]
+    end
+    
+    local function RestackDialogs()
+    	for Index, Object in ipairs(MountedDialogs) do
+    		local Overlay = Object._overlayScreen
+    		if Overlay then
+    			Overlay.DisplayOrder = 300 + Index
+    		end
+    	end
+    end
+    
+    -- Internal query for non-modal overlays.
+    function Dialog._hasMountedModal(): boolean
+    	return TopDialog() ~= nil
+    end
+    
+    -- Validation helpers
+    
+    local function IsFinite(Value: number): boolean
+    	return Value == Value
+    		and Value ~= math.huge
+    		and Value ~= -math.huge
+    end
+    
+    local function ValidateString(
+    	Value: any,
+    	Name: string,
+    	AllowEmpty: boolean
+    )
+    	assert(
+    		type(Value) == "string"
+    			and (AllowEmpty or #Value > 0),
+    		"[AstralFlow] Dialog " .. Name
+    			.. " must be "
+    			.. (if AllowEmpty
+    				then "a string"
+    				else "a non-empty string")
+    	)
+    end
+    
+    local function ValidateBoolean(
+    	Value: any,
+    	Name: string
+    )
+    	assert(
+    		Value == nil or type(Value) == "boolean",
+    		"[AstralFlow] Dialog " .. Name
+    			.. " must be a boolean"
+    	)
+    end
+    
+    local function ValidateCallback(
+    	Value: any,
+    	Name: string
+    )
+    	assert(
+    		Value == nil or type(Value) == "function",
+    		"[AstralFlow] Dialog " .. Name
+    			.. " must be a function"
+    	)
+    end
+    
+    local function ValidateStyle(Value: any)
+    	assert(
+    		Value == "Info"
+    			or Value == "Confirm"
+    			or Value == "Input"
+    			or Value == "Options"
+    			or Value == "Custom",
+    		"[AstralFlow] Invalid Dialog Style"
+    	)
+    end
+    
+    local function ValidateButtonStyle(Value: any)
+    	assert(
+    		Value == "Primary"
+    			or Value == "Secondary"
+    			or Value == "Danger",
+    		"[AstralFlow] Invalid Dialog button Style"
+    	)
+    end
+    
+    local function ValidateIcon(Value: any)
+    	assert(
+    		Value == nil or type(Value) == "string",
+    		"[AstralFlow] Dialog Icon must be a string"
+    	)
+    end
+    
+    local function ValidateIconColor(Value: any)
+    	assert(
+    		Value == nil or typeof(Value) == "Color3",
+    		"[AstralFlow] Dialog IconColor must be a Color3"
+    	)
+    end
+    
+    local function ValidateWidth(Value: any)
+    	assert(
+    		type(Value) == "number"
+    			and IsFinite(Value)
+    			and Value > 0,
+    		"[AstralFlow] Dialog Width must be a finite positive number"
+    	)
+    end
+    
+    local function ValidateMaxLength(Value: any)
+    	assert(
+    		Value == nil
+    			or (
+    				type(Value) == "number"
+    				and IsFinite(Value)
+    				and Value > 0
+    				and Value % 1 == 0
+    			),
+    		"[AstralFlow] Dialog MaxLength must be a positive integer"
+    	)
+    end
+    
+    local function ValidateArray(
+    	Value: any,
+    	Name: string
+    )
+    	assert(
+    		type(Value) == "table",
+    		"[AstralFlow] Dialog " .. Name
+    			.. " must be an array"
+    	)
+    
+    	local Count = 0
+    
+    	for Key in pairs(Value) do
+    		assert(
+    			type(Key) == "number"
+    				and IsFinite(Key)
+    				and Key >= 1
+    				and Key % 1 == 0,
+    			"[AstralFlow] Dialog " .. Name
+    				.. " must be an array"
+    		)
+    
+    		Count += 1
+    	end
+    
+    	for Index = 1, Count do
+    		assert(
+    			Value[Index] ~= nil,
+    			"[AstralFlow] Dialog " .. Name
+    				.. " must not contain gaps"
+    		)
+    	end
+    end
+    
+    local function ValidateStringArray(
+    	Value: any,
+    	Name: string
+    )
+    	ValidateArray(Value, Name)
+    
+    	local Seen: { [string]: boolean } = {}
+    
+    	for _, Item in ipairs(Value) do
+    		ValidateString(Item, Name .. " entry", false)
+    
+    		assert(
+    			not Seen[Item],
+    			"[AstralFlow] Dialog " .. Name
+    				.. " must not contain duplicate values"
+    		)
+    
+    		Seen[Item] = true
+    	end
+    end
+    
+    -- Configuration helpers
+    
+    local function ResolveButton(
+    	Settings: ButtonConfig
+    ): ResolvedButtonConfig
+    	assert(
+    		type(Settings) == "table",
+    		"[AstralFlow] Dialog button config must be a table"
+    	)
+    
+    	ValidateString(Settings.Name, "button Name", false)
+    
+    	if Settings.Style ~= nil then
+    		ValidateButtonStyle(Settings.Style)
+    	end
+    
+    	ValidateCallback(Settings.Callback, "button Callback")
+    	ValidateBoolean(Settings.CloseOnClick, "button CloseOnClick")
+    	ValidateBoolean(Settings.Disabled, "button Disabled")
+    	ValidateIcon(Settings.Icon)
+    
+    	return {
+    		Name = Settings.Name,
+    		Style = Settings.Style or "Primary",
+    		Callback = Settings.Callback,
+    
+    		CloseOnClick =
+    			if Settings.CloseOnClick ~= nil
+    			then Settings.CloseOnClick
+    			else true,
+    
+    		Disabled = Settings.Disabled == true,
+    		Icon = Settings.Icon,
+    	}
+    end
+    
+    local function CloneValue(
+    	Value: DialogValue?
+    ): DialogValue?
+    	if type(Value) == "table" then
+    		return table.clone(Value)
+    	end
+    
+    	return Value
+    end
+    
+    -- Current values are independent of the original configuration.
+    local function NormalizeValue(Config: ResolvedConfig, Value: DialogValue?): DialogValue?
+    	if Config.Style == "Input" then
+    		assert(type(Value) == "string", "[AstralFlow] Input dialog Value must be a string")
+    		assert(Config.MaxLength == nil or #Value <= Config.MaxLength,
+    			"[AstralFlow] Input dialog Value exceeds MaxLength")
+    		return Value
+    	elseif Config.Style == "Options" then
+    		if Config.Multi then
+    			ValidateStringArray(Value, "Value")
+    			assert(type(Value) == "table")
+    			for _, Item in ipairs(Value) do
+    				assert(table.find(Config.Options, Item) ~= nil,
+    					"[AstralFlow] Dialog Value contains an unknown option")
+    			end
+    			local Ordered: { string } = {}
+    			for _, Option in ipairs(Config.Options) do
+    				if table.find(Value, Option) then
+    					table.insert(Ordered, Option)
+    				end
+    			end
+    			return Ordered
+    		end
+    		assert(Value == nil or type(Value) == "string",
+    			"[AstralFlow] Options dialog Value must be a string or nil")
+    		assert(Value == nil or table.find(Config.Options, Value) ~= nil,
+    			"[AstralFlow] Dialog Value is not a valid option")
+    		return Value
+    	end
+    	return nil
+    end
+    
+    local function ValuesEqual(A: DialogValue?, B: DialogValue?): boolean
+    	if type(A) == "table" and type(B) == "table" then
+    		if #A ~= #B then return false end
+    		for Index, Item in ipairs(A) do
+    			if B[Index] ~= Item then return false end
+    		end
+    		return true
+    	end
+    	return A == B
+    end
+    
+    local function CloneConfig(
+    	Settings: ResolvedConfig
+    ): ResolvedConfig
+    	local Snapshot = table.clone(Settings)
+    
+    	Snapshot.Options = table.clone(Settings.Options)
+    	Snapshot.Default = CloneValue(Settings.Default)
+    
+    	Snapshot.Buttons = {}
+    
+    	for _, Button in ipairs(Settings.Buttons) do
+    		table.insert(
+    			Snapshot.Buttons,
+    			table.clone(Button)
+    		)
+    	end
+    
+    	return Snapshot
+    end
+    
+    -- Configuration resolution
+    
+    function Dialog.ResolveConfig(
+    	Settings: Config?
+    ): ResolvedConfig
+    	assert(
+    		Settings == nil or type(Settings) == "table",
+    		"[AstralFlow] Dialog config must be a table"
+    	)
+    
+    	local Options: Config = Settings or {}
+    
+    	if Options.Style ~= nil then
+    		ValidateStyle(Options.Style)
+    	end
+    
+    	local Style: DialogStyle =
+    		Options.Style or DEFAULT_STYLE
+    
+    	if Options.Title ~= nil then
+    		ValidateString(Options.Title, "Title", false)
+    	end
+    
+    	if Options.Description ~= nil then
+    		ValidateString(
+    			Options.Description,
+    			"Description",
+    			true
+    		)
+    	end
+    
+    	ValidateIcon(Options.Icon)
+    	ValidateIconColor(Options.IconColor)
+    
+    	if Options.Width ~= nil then
+    		ValidateWidth(Options.Width)
+    	end
+    
+    	ValidateBoolean(
+    		Options.ShowCloseButton,
+    		"ShowCloseButton"
+    	)
+    
+    	ValidateBoolean(
+    		Options.CloseOnBackdrop,
+    		"CloseOnBackdrop"
+    	)
+    
+    	ValidateBoolean(
+    		Options.CloseOnEscape,
+    		"CloseOnEscape"
+    	)
+    
+    	ValidateCallback(Options.Callback, "Callback")
+    	ValidateCallback(Options.OnClose, "OnClose")
+    	ValidateCallback(Options.OnChanged, "OnChanged")
+    	assert(Options.OnChanged == nil or Style == "Input" or Style == "Options",
+    		"[AstralFlow] Dialog OnChanged requires Input or Options style")
+    	ValidateCallback(Options.Validate, "Validate")
+    
+    	ValidateBoolean(Options.Required, "Required")
+    	ValidateBoolean(Options.Multi, "Multi")
+    	ValidateMaxLength(Options.MaxLength)
+    
+    	if Options.ButtonText ~= nil then
+    		ValidateString(
+    			Options.ButtonText,
+    			"ButtonText",
+    			false
+    		)
+    	end
+    
+    	if Options.ConfirmText ~= nil then
+    		ValidateString(
+    			Options.ConfirmText,
+    			"ConfirmText",
+    			false
+    		)
+    	end
+    
+    	if Options.CancelText ~= nil then
+    		ValidateString(
+    			Options.CancelText,
+    			"CancelText",
+    			false
+    		)
+    	end
+    
+    	if Options.ConfirmStyle ~= nil then
+    		ValidateButtonStyle(Options.ConfirmStyle)
+    	end
+    
+    	if Options.Placeholder ~= nil then
+    		ValidateString(
+    			Options.Placeholder,
+    			"Placeholder",
+    			true
+    		)
+    	end
+    
+    	local ResolvedOptions: { string } = {}
+    
+    	if Options.Options ~= nil then
+    		ValidateStringArray(
+    			Options.Options,
+    			"Options"
+    		)
+    
+    		ResolvedOptions = table.clone(Options.Options)
+    	end
+    
+    	local ResolvedButtons: { ResolvedButtonConfig } = {}
+    
+    	if Options.Buttons ~= nil then
+    		ValidateArray(Options.Buttons, "Buttons")
+    
+    		for _, Button in ipairs(Options.Buttons) do
+    			table.insert(
+    				ResolvedButtons,
+    				ResolveButton(Button)
+    			)
+    		end
+    	end
+    
+    	-- Style-specific configuration
+    
+    	local Default: DialogValue? = Options.Default
+    	local Multi = Options.Multi == true
+    
+    	if Style == "Input" then
+    		assert(
+    			Default == nil or type(Default) == "string",
+    			"[AstralFlow] Input dialog Default must be a string"
+    		)
+    
+    		Default = Default or ""
+    
+    		if Options.MaxLength ~= nil then
+    			assert(
+    				type(Default) == "string"
+    					and #Default <= Options.MaxLength,
+    				"[AstralFlow] Input dialog Default exceeds MaxLength"
+    			)
+    		end
+    
+    	elseif Style == "Options" then
+    		assert(
+    			#ResolvedOptions > 0,
+    			"[AstralFlow] Options dialog requires at least one option"
+    		)
+    
+    		if Multi then
+    			if Default == nil then
+    				Default = {}
+    			end
+    
+    			ValidateStringArray(Default, "Default")
+    
+    			assert(type(Default) == "table")
+    
+    			for _, Selected in ipairs(Default) do
+    				assert(
+    					table.find(
+    						ResolvedOptions,
+    						Selected
+    					) ~= nil,
+    					"[AstralFlow] Dialog Default contains an unknown option"
+    				)
+    			end
+    
+    		else
+    			assert(
+    				Default == nil
+    					or type(Default) == "string",
+    				"[AstralFlow] Options dialog Default must be a string"
+    			)
+    
+    			if Default ~= nil then
+    				assert(
+    					table.find(
+    						ResolvedOptions,
+    						Default
+    					) ~= nil,
+    					"[AstralFlow] Dialog Default is not a valid option"
+    				)
+    			end
+    		end
+    
+    	elseif Style == "Custom" then
+    		assert(
+    			#ResolvedButtons > 0,
+    			"[AstralFlow] Custom dialog requires at least one button"
+    		)
+    
+    		assert(
+    			Default == nil,
+    			"[AstralFlow] Custom dialog does not support Default"
+    		)
+    
+    	else
+    		assert(
+    			Default == nil,
+    			"[AstralFlow] Dialog Default is only supported by Input and Options"
+    		)
+    	end
+    
+    	assert(
+    		Style == "Custom" or Options.Buttons == nil,
+    		"[AstralFlow] Dialog Buttons require Custom style"
+    	)
+    
+    	assert(
+    		Style == "Options" or Options.Options == nil,
+    		"[AstralFlow] Dialog Options require Options style"
+    	)
+    
+    	assert(
+    		Style == "Options" or Options.Multi == nil,
+    		"[AstralFlow] Dialog Multi requires Options style"
+    	)
+    
+    	return {
+    		Style = Style,
+    
+    		Title = Options.Title or DEFAULT_TITLE,
+    		Description =
+    			Options.Description or DEFAULT_DESCRIPTION,
+    
+    		Icon = Options.Icon or DEFAULT_ICONS[Style],
+    		IconColor = Options.IconColor,
+    		Width = Options.Width or DEFAULT_WIDTH,
+    
+    		ShowCloseButton =
+    			if Options.ShowCloseButton ~= nil
+    			then Options.ShowCloseButton
+    			else true,
+    
+    		CloseOnBackdrop =
+    			Options.CloseOnBackdrop == true,
+    
+    		CloseOnEscape =
+    			if Options.CloseOnEscape ~= nil
+    			then Options.CloseOnEscape
+    			else true,
+    
+    		Callback = Options.Callback,
+    		OnClose = Options.OnClose,
+    		OnChanged = Options.OnChanged,
+    
+    		ButtonText = Options.ButtonText or "Okay",
+    
+    		ConfirmText =
+    			Options.ConfirmText
+    			or (if Style == "Input"
+    				then "Submit"
+    				else "Confirm"),
+    
+    		CancelText = Options.CancelText or "Cancel",
+    
+    		ConfirmStyle =
+    			Options.ConfirmStyle or "Primary",
+    
+    		Placeholder =
+    			Options.Placeholder or "Enter a value...",
+    
+    		Default = CloneValue(Default),
+    		Required = Options.Required == true,
+    		MaxLength = Options.MaxLength,
+    		Validate = Options.Validate,
+    
+    		Options = ResolvedOptions,
+    		Multi = Multi,
+    
+    		Buttons = ResolvedButtons,
+    	}
+    end
+    
+    -- Visual construction (Stage 9.4.3)
+    
+    local function SetImage(Image: ImageLabel, Data: Icons.IconData?)
+    	Image.Visible = Data ~= nil
+    	Image.Image = if Data then Data.Image else ""
+    	Image.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+    	Image.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+    end
+    
+    function Dialog._refreshVisuals(self: DialogObject)
+    	local Visuals = self._visuals
+    	local Root = self.Root
+    	if not Visuals or not Root then
+    		return
+    	end
+    
+    	Root.Size = UDim2.fromOffset(self.Width, 0)
+    	Visuals.Title.Text = self.Title
+    	Visuals.Description.Text = self.Description
+    	Visuals.Description.Visible = self.Description ~= ""
+    
+    	local Data = self:GetIconData()
+    	SetImage(Visuals.Icon, Data)
+    	Visuals.Icon.ImageColor3 = self:GetIconColor()
+    
+    	local Left = if Data then 34 else 0
+    	local Right = if self._config.ShowCloseButton then 32 else 0
+    	Visuals.Title.Position = UDim2.fromOffset(Left, 0)
+    	Visuals.Title.Size = UDim2.new(1, -Left - Right, 0, 28)
+    	for _, Apply in ipairs(Visuals.ThemeBindings) do
+    		Apply(self._palette)
+    	end
+    end
+    
+    function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
+    	assert(not self._destroyed and not self.Root,
+    		"[AstralFlow] Dialog cannot attach visuals twice")
+    	local Screen = Owner:FindFirstAncestorWhichIsA("ScreenGui")
+    	assert(Screen, "[AstralFlow] Dialog owner must belong to a ScreenGui")
+    
+    	assert(not Owners[Screen],
+    		"[AstralFlow] Only one modal dialog can be mounted per ScreenGui")
+    	local Parent = Screen.Parent
+    	assert(Parent, "[AstralFlow] Dialog owner ScreenGui must be parented")
+    	local Overlay = UI.Create("ScreenGui", {
+    		Name = "AstralFlowDialog",
+    		ResetOnSpawn = Screen.ResetOnSpawn,
+    		Enabled = Screen.Enabled,
+    		ZIndexBehavior = Screen.ZIndexBehavior,
+    		DisplayOrder = 301,
+    	}) :: ScreenGui
+    	Overlay.ScreenInsets = Screen.ScreenInsets
+    	Overlay.ClipToDeviceSafeArea = Screen.ClipToDeviceSafeArea
+    	Overlay.SafeAreaCompatibility = Screen.SafeAreaCompatibility
+    	self._overlayScreen = Overlay
+    	self._ownerScreen = Screen
+    	local Palette = self._palette
+    	local Bindings: { (Theme.Palette) -> () } = {}
+    	local function Bind(Apply: (Theme.Palette) -> ())
+    		table.insert(Bindings, Apply)
+    		Apply(Palette)
+    	end
+    
+    	local Layer = UI.Create("Frame", {
+    		Name = "DialogLayer",
+    		Size = UDim2.fromScale(1, 1),
+    		BackgroundTransparency = 1,
+    		ClipsDescendants = false,
+    		ZIndex = 100,
+    	}) :: Frame
+    	self._layer = Layer
+    
+    	local Backdrop = UI.Create("TextButton", {
+    		Name = "Backdrop",
+    		Size = UDim2.fromScale(1, 1),
+    		BackgroundColor3 = Color3.new(0, 0, 0),
+    		BackgroundTransparency = 1,
+    		BorderSizePixel = 0,
+    		Text = "",
+    		AutoButtonColor = false,
+    		Active = true,
+    		Selectable = false,
+    		ZIndex = 1,
+    	}, Layer) :: TextButton
+    
+    	local Offset = Instance.new("NumberValue")
+    	Offset.Name = "AnimationOffset"
+    	Offset.Value = 12
+    	Offset.Parent = Layer
+    
+    	local Root = UI.Create("Frame", {
+    		Name = "Dialog",
+    		AnchorPoint = Vector2.new(0.5, 0.5),
+    		Size = UDim2.fromOffset(self.Width, 0),
+    		AutomaticSize = Enum.AutomaticSize.Y,
+    		BorderSizePixel = 0,
+    		Active = true,
+    		ZIndex = 2,
+    	}, Layer) :: Frame
+    	self.Root = Root
+    	UI.Corner(Root, 10)
+    	local Stroke = UI.Stroke(Root, Palette.Border)
+    	UI.Padding(Root, 16, 16, 16, 16)
+    	UI.List(Root, { Padding = UDim.new(0, 12) })
+    	Bind(function(P)
+    		Root.BackgroundColor3 = P.Surface
+    		Stroke.Color = P.Border
+    	end)
+    
+    	local Header = UI.Create("Frame", {
+    		Name = "Header",
+    		BackgroundTransparency = 1,
+    		Size = UDim2.new(1, 0, 0, 28),
+    		AutomaticSize = Enum.AutomaticSize.Y,
+    		LayoutOrder = 1,
+    	}, Root) :: Frame
+    
+    	local Icon = UI.Create("ImageLabel", {
+    		Name = "Icon",
+    		BackgroundTransparency = 1,
+    		Size = UDim2.fromOffset(24, 24),
+    		Position = UDim2.fromOffset(0, 2),
+    	}, Header) :: ImageLabel
+    
+    	local Title = UI.Create("TextLabel", {
+    		Name = "Title",
+    		BackgroundTransparency = 1,
+    		Size = UDim2.new(1, -66, 0, 28),
+    		AutomaticSize = Enum.AutomaticSize.Y,
+    		TextWrapped = true,
+    		TextXAlignment = Enum.TextXAlignment.Left,
+    		Font = Enum.Font.GothamBold,
+    		TextSize = 16,
+    	}, Header) :: TextLabel
+    
+    	local Close = UI.Create("TextButton", {
+    		Name = "CloseButton",
+    		AnchorPoint = Vector2.new(1, 0),
+    		Position = UDim2.fromScale(1, 0),
+    		Size = UDim2.fromOffset(28, 28),
+    		BackgroundTransparency = 1,
+    		Text = "×",
+    		TextSize = 22,
+    		Font = Enum.Font.Gotham,
+    		AutoButtonColor = false,
+    		Selectable = false,
+    		Visible = self._config.ShowCloseButton,
+    		Active = self._config.ShowCloseButton,
+    	}, Header) :: TextButton
+    
+    	local Description = UI.Create("TextLabel", {
+    		Name = "Description",
+    		BackgroundTransparency = 1,
+    		Size = UDim2.new(1, 0, 0, 0),
+    		AutomaticSize = Enum.AutomaticSize.Y,
+    		TextWrapped = true,
+    		TextXAlignment = Enum.TextXAlignment.Left,
+    		Font = Enum.Font.Gotham,
+    		TextSize = 13,
+    		LayoutOrder = 2,
+    	}, Root) :: TextLabel
+    	Bind(function(P)
+    		Title.TextColor3 = P.Text
+    		Close.TextColor3 = P.Muted
+    		Description.TextColor3 = P.Muted
+    	end)
+    
+    	local Config = self._config
+    	-- Preserve Content.OptionN paths while bounding the option viewport.
+    	local Content: GuiObject
+    	if Config.Style == "Options" then
+    		Content = UI.Create("ScrollingFrame", {
+    			Name = "Content",
+    			BackgroundTransparency = 1,
+    			BorderSizePixel = 0,
+    			Size = UDim2.new(1, 0, 0, math.min(184, #Config.Options * 38 - 4)),
+    			CanvasSize = UDim2.fromOffset(0, 0),
+    			ScrollingDirection = Enum.ScrollingDirection.Y,
+    			ScrollBarThickness = 4,
+    			VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+    			ClipsDescendants = true,
+    			LayoutOrder = 3,
+    		}, Root) :: ScrollingFrame
+    	else
+    		Content = UI.Create("Frame", {
+    			Name = "Content",
+    			BackgroundTransparency = 1,
+    			Size = UDim2.new(1, 0, 0, 0),
+    			AutomaticSize = Enum.AutomaticSize.Y,
+    			LayoutOrder = 3,
+    			Visible = Config.Style == "Input",
+    		}, Root) :: Frame
+    	end
+    	local ContentLayout = UI.List(Content, { Padding = UDim.new(0, 6) })
+    	local OptionRows: { TextButton } = {}
+    	if Content:IsA("ScrollingFrame") then
+    		local Scroll = Content
+    		UI.Padding(Scroll, 1, 1, 1, 1)
+    		local function UpdateCanvas()
+    			if self._destroyed then return end
+    			local Height = math.max(0, ContentLayout.AbsoluteContentSize.Y) + 2
+    			Scroll.CanvasSize = UDim2.fromOffset(0, Height)
+    			Scroll.Size = UDim2.new(1, 0, 0, math.min(184, Height))
+    		end
+    		table.insert(self._connections, ContentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(UpdateCanvas))
+    		Bind(function(P) Scroll.ScrollBarImageColor3 = P.Muted end)
+    	end
+    
+    	local InputField: TextBox? = nil
+    	local InputAction: TextButton? = nil
+    	if Config.Style == "Input" then
+    		local Input = UI.Create("TextBox", {
+    			Name = "Input",
+    			Size = UDim2.new(1, 0, 0, 36),
+    			BorderSizePixel = 0,
+    			Text = if type(self._value) == "string" then self._value else "",
+    			PlaceholderText = Config.Placeholder,
+    			TextEditable = false,
+    			MultiLine = false,
+    			ClearTextOnFocus = false,
+    			TextXAlignment = Enum.TextXAlignment.Left,
+    			Font = Enum.Font.Gotham,
+    			TextSize = 13,
+    		}, Content) :: TextBox
+    		InputField = Input
+    		UI.Corner(Input, 6)
+    		UI.Padding(Input, 10, 10)
+    		local InputStroke = UI.Stroke(Input, Palette.Border)
+    		Bind(function(P)
+    			Input.BackgroundColor3 = P.Input
+    			Input.TextColor3 = P.Text
+    			Input.PlaceholderColor3 = P.Muted
+    			InputStroke.Color = if self._validationError then P.Error else P.Border
+    			local Text = if type(self._value) == "string" then self._value else ""
+    			if Input.Text ~= Text then Input.Text = Text end
+    		end)
+    	elseif Config.Style == "Options" then
+    		for Index, Option in ipairs(Config.Options) do
+    			local Default = self._value
+    			local Selected = if type(Default) == "table"
+    				then table.find(Default, Option) ~= nil
+    				else Default == Option
+    			local Marker = if Config.Multi
+    				then (if Selected then "☑ " else "☐ ")
+    				else (if Selected then "● " else "○ ")
+    			local Row = UI.Create("TextButton", {
+    				Name = "Option" .. Index,
+    				Size = UDim2.new(1, 0, 0, 32),
+    				AutomaticSize = Enum.AutomaticSize.Y,
+    				BorderSizePixel = 0,
+    				Text = Marker .. Option,
+    				TextWrapped = true,
+    				TextXAlignment = Enum.TextXAlignment.Left,
+    				TextSize = 13,
+    				Font = Enum.Font.Gotham,
+    				AutoButtonColor = false,
+    				Selectable = true,
+    				Active = true,
+    				LayoutOrder = Index,
+    			}, Content) :: TextButton
+    			table.insert(OptionRows, Row)
+    			local OptionIndex = Index
+    			table.insert(self._connections, Row.Activated:Connect(function()
+    				self:_activateOption(OptionIndex)
+    			end))
+    			UI.Corner(Row, 6)
+    			UI.Padding(Row, 10, 10, 6, 6)
+    			local RowStroke = UI.Stroke(Row, Palette.Border)
+    			Bind(function(P)
+    				local Value = self._value
+    				local Selected = if type(Value) == "table"
+    					then table.find(Value, Option) ~= nil else Value == Option
+    				Row.Text = (if Config.Multi
+    					then (if Selected then "☑ " else "☐ ")
+    					else (if Selected then "● " else "○ ")) .. Option
+    				Row.BackgroundColor3 = if Selected then P.Hover else P.Input
+    				Row.TextColor3 = if Selected then P.Accent else P.Text
+    				RowStroke.Color = if Selected then P.Accent else P.Border
+    			end)
+    		end
+    	end
+    
+    	if Config.Style == "Input" or Config.Style == "Options" then
+    		local ErrorLabel = UI.Create("TextLabel", {
+    			Name = "ValidationError",
+    			BackgroundTransparency = 1,
+    			Size = UDim2.new(1, 0, 0, 0),
+    			AutomaticSize = Enum.AutomaticSize.Y,
+    			Text = "",
+    			TextWrapped = true,
+    			TextXAlignment = Enum.TextXAlignment.Left,
+    			Font = Enum.Font.Gotham,
+    			TextSize = 12,
+    			LayoutOrder = 4,
+    			Visible = false,
+    		}, Root) :: TextLabel
+    		Bind(function(P)
+    			ErrorLabel.TextColor3 = P.Error
+    			ErrorLabel.Text = self._validationError or ""
+    			ErrorLabel.Visible = self._validationError ~= nil
+    		end)
+    	end
+    
+    	local Actions = UI.Create("Frame", {
+    		Name = "Actions",
+    		BackgroundTransparency = 1,
+    		Size = UDim2.new(1, 0, 0, 0),
+    		AutomaticSize = Enum.AutomaticSize.Y,
+    		LayoutOrder = 5,
+    	}, Root) :: Frame
+    
+    	type VisualButton = {
+    		Name: string,
+    		Style: DialogButtonStyle,
+    		Disabled: boolean?,
+    		Icon: string?,
+    	}
+    	local Buttons: { VisualButton } = {}
+    	if Config.Style == "Custom" then
+    		for _, Button in ipairs(Config.Buttons) do
+    			table.insert(Buttons, {
+    				Name = Button.Name, Style = Button.Style,
+    				Disabled = Button.Disabled, Icon = Button.Icon,
+    			})
+    		end
+    	elseif Config.Style == "Info" then
+    		table.insert(Buttons, { Name = Config.ButtonText, Style = "Primary" })
+    	else
+    		table.insert(Buttons, { Name = Config.CancelText, Style = "Secondary" })
+    		table.insert(Buttons, { Name = Config.ConfirmText, Style = Config.ConfirmStyle })
+    	end
+    
+    	-- Lots of custom actions stack rather than shrinking to unusable widths.
+    	local Horizontal = #Buttons <= 3
+    	UI.List(Actions, {
+    		FillDirection = if Horizontal then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical,
+    		Padding = UDim.new(0, 8),
+    	})
+    	for Index, Button in ipairs(Buttons) do
+    		local Count = #Buttons
+    		local Action = UI.Create("TextButton", {
+    			Name = "Action" .. Index,
+    			Size = if Horizontal then UDim2.new(1 / Count, -8 * (Count - 1) / Count, 0, 34)
+    				else UDim2.new(1, 0, 0, 34),
+    			BorderSizePixel = 0,
+    			Text = "",
+    			AutoButtonColor = false,
+    			Selectable = false,
+    			Active = not Button.Disabled,
+    			LayoutOrder = Index,
+    		}, Actions) :: TextButton
+    		if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then InputAction = Action end
+    		table.insert(self._connections, Action.Activated:Connect(function()
+    			self:_activateAction(Index)
+    		end))
+    		UI.Corner(Action, 6)
+    		local Data = Icons.Get(Button.Icon)
+    		local Label = UI.Create("TextLabel", {
+    			Name = "Label",
+    			BackgroundTransparency = 1,
+    			Position = UDim2.fromOffset(if Data then 26 else 4, 0),
+    			Size = UDim2.new(1, if Data then -30 else -8, 1, 0),
+    			Text = Button.Name,
+    			TextTruncate = Enum.TextTruncate.AtEnd,
+    			Font = Enum.Font.GothamMedium,
+    			TextSize = 13,
+    		}, Action) :: TextLabel
+    		local ActionIcon = UI.Create("ImageLabel", {
+    			Name = "Icon",
+    			BackgroundTransparency = 1,
+    			Size = UDim2.fromOffset(16, 16),
+    			Position = UDim2.fromOffset(8, 9),
+    		}, Action) :: ImageLabel
+    		SetImage(ActionIcon, Data)
+    		Bind(function(P)
+    			Action.BackgroundColor3 = if Button.Style == "Danger" then P.Error
+    				elseif Button.Style == "Primary" then P.Accent else P.Input
+    			Label.TextColor3 = if Button.Style == "Secondary" then P.Text else P.AccentText
+    			ActionIcon.ImageColor3 = Label.TextColor3
+    			local Disabled = Button.Disabled == true
+    			if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then
+    				Disabled = not self:IsValid()
+    				Action.Active = not Disabled and self:_canUpdate()
+    			end
+    			Action.BackgroundTransparency = if Disabled then 0.5 else 0
+    			Label.TextTransparency = if Disabled then 0.5 else 0
+    			ActionIcon.ImageTransparency = Label.TextTransparency
+    		end)
+    	end
+    
+    	self._visuals = {
+    		Title = Title, Description = Description, Icon = Icon,
+    		ThemeBindings = Bindings,
+    		Backdrop = Backdrop, Offset = Offset,
+    		Input = InputField, InputAction = InputAction, OptionRows = OptionRows,
+    	}
+    
+    	local function Recenter()
+    		if self._destroyed then return end
+    		local Center = Owner.AbsolutePosition + Owner.AbsoluteSize / 2
+    		- Layer.AbsolutePosition
+    		Root.Position = UDim2.fromOffset(Center.X, Center.Y + Offset.Value)
+    	end
+    	local function Track(Connection: RBXScriptConnection)
+    		table.insert(self._connections, Connection)
+    	end
+    	if InputField then
+    		local Field = InputField
+    		Track(Field:GetPropertyChangedSignal("Text"):Connect(function()
+    			self:_syncInputText()
+    		end))
+    		Track(Field.FocusLost:Connect(function(EnterPressed)
+    			if EnterPressed and TopDialog() == self then self:Submit() end
+    		end))
+    		Track(Field.Focused:Connect(function()
+    			if TopDialog() ~= self or self._state ~= "Visible" then
+    				Field:ReleaseFocus()
+    			end
+    		end))
+    		Track(Field.Destroying:Connect(function()
+    			task.defer(function() self:Destroy() end)
+    		end))
+    	end
+    	Track(Offset:GetPropertyChangedSignal("Value"):Connect(Recenter))
+    	Track(Close.Activated:Connect(function()
+    		self:_requestDismiss("CloseButton")
+    	end))
+    	Track(Backdrop.Activated:Connect(function()
+    		self:_requestDismiss("Backdrop")
+    	end))
+    	Track(UserInputService.InputBegan:Connect(function(Input, _Processed)
+    		if Input.KeyCode == Enum.KeyCode.Escape then
+    			self:_handleEscape()
+    		end
+    	end))
+    	Track(Owner:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
+    	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+    	Track(Layer:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
+    	Track(Owner.Destroying:Connect(function()
+    		self:Destroy()
+    	end))
+    	Track(Root.Destroying:Connect(function()
+    		self:_dispose("Destroyed", false)
+    	end))
+    	Track(Layer.Destroying:Connect(function()
+    		self._layer = nil
+    		self:_dispose("Destroyed", false)
+    	end))
+    	Track(Overlay.Destroying:Connect(function()
+    		self._overlayScreen = nil
+    		self._layer = nil
+    		self:_dispose("Destroyed", false)
+    	end))
+    	Track(Screen.Destroying:Connect(function()
+    		self:Destroy()
+    	end))
+    	Track(Screen:GetPropertyChangedSignal("Enabled"):Connect(function()
+    		Overlay.Enabled = Screen.Enabled
+    	end))
+    
+    	-- External detachment/reparenting is as terminal as destruction.
+    	Track(Owner.AncestryChanged:Connect(function()
+    		if not Owner:IsDescendantOf(Screen) then self:Destroy() end
+    	end))
+    	Track(Root.AncestryChanged:Connect(function()
+    		if Root.Parent ~= Layer then self:Destroy() end
+    	end))
+    	Track(Layer.AncestryChanged:Connect(function()
+    		if Layer.Parent ~= Overlay then self:Destroy() end
+    	end))
+    	Track(Overlay.AncestryChanged:Connect(function()
+    		if Overlay.Parent ~= Parent then self:Destroy() end
+    	end))
+    	Track(Screen.AncestryChanged:Connect(function()
+    		if Screen.Parent ~= Parent then self:Destroy() end
+    	end))
+    	Track(Backdrop.Destroying:Connect(function()
+    		task.defer(function() self:Destroy() end)
+    	end))
+    	Track(Offset.Destroying:Connect(function()
+    		task.defer(function() self:Destroy() end)
+    	end))
+    
+    	self:_refreshVisuals()
+    	self._state = "Entering"
+    	Owners[Screen] = self
+    	Layer.Parent = Overlay
+    	table.insert(MountedDialogs, self)
+    	RestackDialogs()
+    	Overlay.Parent = Parent
+    	if self._destroyed then return end
+    	self._previousSelection = GuiService.SelectedObject
+    	Track(GuiService:GetPropertyChangedSignal("SelectedObject"):Connect(function()
+    		local Selected = GuiService.SelectedObject
+    		if TopDialog() == self and Selected and not Selected:IsDescendantOf(Root) then
+    			GuiService.SelectedObject = nil
+    		end
+    	end))
+    	GuiService.SelectedObject = nil
+    	if self._destroyed then return end
+    	local Focused = UserInputService:GetFocusedTextBox()
+    	if Focused then Focused:ReleaseFocus() end
+    	if not self._destroyed then
+    		Recenter()
+    		self:_animate(false)
+    	end
+    end
+    
+    
+    -- Object construction
+    
+    function Dialog._newResolved(
+    	Config: ResolvedConfig,
+    	Palette: Theme.Palette,
+    	Owner: Frame?
+    ): DialogObject
+    	Config = CloneConfig(Config)
+    
+    	assert(
+    		type(Palette) == "table",
+    		"[AstralFlow] Dialog palette must be a table"
+    	)
+    
+    	local self: DialogObject = setmetatable({
+    		Style = Config.Style,
+    		Title = Config.Title,
+    		Description = Config.Description,
+    		Icon = Config.Icon,
+    		IconColor = Config.IconColor,
+    		Width = Config.Width,
+    
+    		Root = nil,
+    		_layer = nil,
+    		_overlayScreen = nil,
+    		_ownerScreen = nil,
+    		_visuals = nil,
+    		_tweens = {},
+    		_animationConnection = nil,
+    		_animationGeneration = 0,
+    		_previousSelection = nil,
+    		_busy = false,
+    
+    		_config = Config,
+    		_value = NormalizeValue(Config, Config.Default),
+    		_valid = false,
+    		_validationError = nil,
+    		_validationVersion = 0,
+    		_validating = false,
+    		_palette = table.clone(Palette),
+    		_state = "Visible",
+    		_destroyed = false,
+    
+    		_closeReason = nil,
+    		_onDestroyed = nil,
+    		_connections = {},
+    	}, Dialog) :: any
+    
+    	if Config.Style == "Input" or Config.Style == "Options" then
+    		self:_validateCurrent()
+    	end
+    
+    	if Owner then
+    		local Success, Error = pcall(function()
+    			self:_buildVisuals(Owner)
+    		end)
+    		if not Success then
+    			self._config.OnClose = nil
+    			self:Destroy()
+    			error(Error, 2)
+    		end
+    	end
+    
+    	return self
+    end
+    
+    function Dialog.new(
+    	Settings: Config?,
+    	Palette: Theme.Palette,
+    	Owner: Frame?
+    ): DialogObject
+    	return Dialog._newResolved(Dialog.ResolveConfig(Settings), Palette, Owner)
+    end
+    
+    -- Configuration getters
+    
+    function Dialog.GetStyle(
+    	self: DialogObject
+    ): DialogStyle
+    	return self.Style
+    end
+    
+    function Dialog.GetTitle(
+    	self: DialogObject
+    ): string
+    	return self.Title
+    end
+    
+    function Dialog.GetDescription(
+    	self: DialogObject
+    ): string
+    	return self.Description
+    end
+    
+    function Dialog.GetIcon(
+    	self: DialogObject
+    ): string
+    	return self.Icon
+    end
+    
+    function Dialog.GetIconColor(
+    	self: DialogObject
+    ): Color3
+    	return self.IconColor or self._palette.Accent
+    end
+    
+    function Dialog.GetIconData(
+    	self: DialogObject
+    ): Icons.IconData?
+    	return Icons.Get(self.Icon)
+    end
+    
+    function Dialog.GetWidth(
+    	self: DialogObject
+    ): number
+    	return self.Width
+    end
+    
+    function Dialog.GetConfig(
+    	self: DialogObject
+    ): ResolvedConfig
+    	return CloneConfig(self._config)
+    end
+    
+    function Dialog.GetButtons(
+    	self: DialogObject
+    ): { ResolvedButtonConfig }
+    	local Buttons: { ResolvedButtonConfig } = {}
+    
+    	for _, Button in ipairs(self._config.Buttons) do
+    		table.insert(Buttons, table.clone(Button))
+    	end
+    
+    	return Buttons
+    end
+    
+    function Dialog.GetOptions(
+    	self: DialogObject
+    ): { string }
+    	return table.clone(self._config.Options)
+    end
+    
+    function Dialog.GetDefault(
+    	self: DialogObject
+    ): DialogValue?
+    	return CloneValue(self._config.Default)
+    end
+    
+    -- Configuration setters
+    
+    function Dialog._canUpdate(
+    	self: DialogObject
+    ): boolean
+    	return not self._destroyed
+    		and (
+    			self._state == "Entering"
+    			or self._state == "Visible"
+    		)
+    end
+    
+    function Dialog.SetTitle(
+    	self: DialogObject,
+    	Value: string
+    ): boolean
+    	if not self:_canUpdate() then
+    		return false
+    	end
+    
+    	ValidateString(Value, "Title", false)
+    
+    	self.Title = Value
+    	self._config.Title = Value
+    	self:_refreshVisuals()
+    
+    	return true
+    end
+    
+    function Dialog.SetDescription(
+    	self: DialogObject,
+    	Value: string
+    ): boolean
+    	if not self:_canUpdate() then
+    		return false
+    	end
+    
+    	ValidateString(Value, "Description", true)
+    
+    	self.Description = Value
+    	self._config.Description = Value
+    	self:_refreshVisuals()
+    
+    	return true
+    end
+    
+    function Dialog.SetIcon(
+    	self: DialogObject,
+    	Value: string?
+    ): boolean
+    	if not self:_canUpdate() then
+    		return false
+    	end
+    
+    	ValidateIcon(Value)
+    
+    	local Icon = Value or DEFAULT_ICONS[self.Style]
+    
+    	self.Icon = Icon
+    	self._config.Icon = Icon
+    	self:_refreshVisuals()
+    
+    	return true
+    end
+    
+    function Dialog.SetIconColor(
+    	self: DialogObject,
+    	Value: Color3?
+    ): boolean
+    	if not self:_canUpdate() then
+    		return false
+    	end
+    
+    	ValidateIconColor(Value)
+    
+    	self.IconColor = Value
+    	self._config.IconColor = Value
+    	self:_refreshVisuals()
+    
+    	return true
+    end
+    
+    function Dialog.SetWidth(
+    	self: DialogObject,
+    	Value: number
+    ): boolean
+    	if not self:_canUpdate() then
+    		return false
+    	end
+    
+    	ValidateWidth(Value)
+    
+    	self.Width = Value
+    	self._config.Width = Value
+    	self:_refreshVisuals()
+    
+    	return true
+    end
+    
+    -- Theme management
+    
+    function Dialog.GetPalette(
+    	self: DialogObject
+    ): Theme.Palette
+    	return table.clone(self._palette)
+    end
+    
+    function Dialog._applyTheme(
+    	self: DialogObject,
+    	Palette: Theme.Palette
+    )
+    	if self._destroyed then
+    		return
+    	end
+    
+    	assert(
+    		type(Palette) == "table",
+    		"[AstralFlow] Dialog palette must be a table"
+    	)
+    
+    	self._palette = table.clone(Palette)
+    	self:_refreshVisuals()
+    end
+    
+    -- Lifecycle inspection
+    
+    function Dialog.GetState(
+    	self: DialogObject
+    ): DialogState
+    	return self._state
+    end
+    
+    function Dialog.IsEntering(
+    	self: DialogObject
+    ): boolean
+    	return self._state == "Entering"
+    end
+    
+    function Dialog.IsVisible(
+    	self: DialogObject
+    ): boolean
+    	return self._state == "Visible"
+    end
+    
+    function Dialog.IsDismissing(
+    	self: DialogObject
+    ): boolean
+    	return self._state == "Dismissing"
+    end
+    
+    function Dialog.IsDestroyed(
+    	self: DialogObject
+    ): boolean
+    	return self._destroyed
+    end
+    
+    function Dialog.GetCloseReason(
+    	self: DialogObject
+    ): CloseReason?
+    	return self._closeReason
+    end
+    
+    -- Protected callback invocation
+    
+    local function InvokeProtected(
+    	Name: string,
+    	Callback: (...any) -> (),
+    	...: any
+    )
+    	local Success, Error = pcall(Callback, ...)
+    
+    	if not Success then
+    		warn(
+    			"[AstralFlow] Dialog "
+    				.. Name
+    				.. " failed: "
+    				.. tostring(Error)
+    		)
+    	end
+    end
+    
+    -- Validation (Stage 9.5.5). Built-ins run first; stale validator
+    -- completions cannot overwrite newer values or destroyed dialogs.
+    function Dialog.IsValid(self: DialogObject): boolean
+    	return self:_canUpdate() and self._valid and not self._validating
+    end
+    
+    function Dialog.GetValidationError(self: DialogObject): string?
+    	return self._validationError
+    end
+    
+    function Dialog._validateCurrent(self: DialogObject): boolean
+    	if not self:_canUpdate() or (self.Style ~= "Input" and self.Style ~= "Options") then
+    		return false
+    	end
+    	self._validationVersion += 1
+    	local Version = self._validationVersion
+    	local Config = self._config
+    	local Value = CloneValue(self._value)
+    	local Message: string? = nil
+    
+    	if Config.Style == "Input" then
+    		if type(Value) ~= "string" then
+    			Message = "Please enter a valid value."
+    		elseif Config.Required and Value:match("%S") == nil then
+    			Message = "This field is required."
+    		elseif Config.MaxLength and #Value > Config.MaxLength then
+    			Message = "Input exceeds the maximum length."
+    		end
+    	elseif Config.Required and (Value == nil or (type(Value) == "table" and #Value == 0)) then
+    		Message = "Please select at least one option."
+    	end
+    
+    	local Validator = Config.Validate
+    	if Message == nil and Validator then
+    		self._validating = true
+    		self._valid = false
+    		self._validationError = nil
+    		self:_refreshVisuals()
+    		if not self:_canUpdate() or Version ~= self._validationVersion then return false end
+    		local Success, Accepted, Detail = pcall(Validator, Value)
+    		if not self:_canUpdate() or Version ~= self._validationVersion then return false end
+    		if not Success then
+    			warn("[AstralFlow] Dialog Validate failed: " .. tostring(Accepted))
+    			Message = "Validation failed."
+    		elseif type(Accepted) ~= "boolean" or (Detail ~= nil and type(Detail) ~= "string") then
+    			warn("[AstralFlow] Dialog Validate returned an invalid result")
+    			Message = "Validation failed."
+    		elseif not Accepted then
+    			Message = if type(Detail) == "string" and Detail:match("%S") then Detail else "Invalid value."
+    		end
+    	end
+    
+    	if not self:_canUpdate() or Version ~= self._validationVersion then return false end
+    	self._validating = false
+    	self._validationError = Message
+    	self._valid = Message == nil
+    	self:_refreshVisuals()
+    	return self:IsValid()
+    end
+    
+    -- Value management (Stage 9.5.2)
+    function Dialog.GetValue(self: DialogObject): DialogValue?
+    	return CloneValue(self._value)
+    end
+    
+    function Dialog.SetValue(self: DialogObject, Value: DialogValue?): boolean
+    	if not self:_canUpdate() or (self.Style ~= "Input" and self.Style ~= "Options") then
+    		return false
+    	end
+    
+    	local Next = NormalizeValue(self._config, Value)
+    	if ValuesEqual(self._value, Next) then
+    		return true
+    	end
+    
+    	self._value = Next
+    	local ExpectedVersion = self._validationVersion + 1
+    	self:_validateCurrent()
+    	-- A yielding or reentrant validator may have been superseded.
+    	if self._validationVersion ~= ExpectedVersion then return true end
+    	local Callback = self._config.OnChanged
+    	if Callback and self:_canUpdate() then
+    		InvokeProtected("OnChanged", Callback, CloneValue(Next))
+    	end
+    	return true
+    end
+    
+    function Dialog.ResetValue(self: DialogObject): boolean
+    	return self:SetValue(self._config.Default)
+    end
+    
+    function Dialog.ClearValue(self: DialogObject): boolean
+    	if self.Style == "Input" then
+    		return self:SetValue("")
+    	elseif self.Style == "Options" and self._config.Multi then
+    		return self:SetValue({})
+    	end
+    	return self:SetValue(nil)
+    end
+    
+    -- Input interaction (Stage 9.5.3). MaxLength retains the byte limit
+    -- established in configuration, but never splits a UTF-8 character.
+    local function LimitInput(Text: string, MaxLength: number?): string
+    	if not MaxLength or #Text <= MaxLength then return Text end
+    	local Last = MaxLength
+    	while Last > 0 do
+    		local Candidate = string.sub(Text, 1, Last)
+    		if utf8.len(Candidate) ~= nil then return Candidate end
+    		Last -= 1
+    	end
+    	return ""
+    end
+    
+    function Dialog._syncInputText(self: DialogObject): boolean
+    	local Visuals = self._visuals
+    	local Field = if Visuals then Visuals.Input else nil
+    	if not Field or self._state ~= "Visible" or TopDialog() ~= self then
+    		return false
+    	end
+    	local Text = LimitInput(Field.Text, self._config.MaxLength)
+    	if Field.Text ~= Text then Field.Text = Text end
+    	return self:SetValue(Text)
+    end
+    
+    -- A row click changes only the selection; confirmation is explicit.
+    function Dialog._activateOption(self: DialogObject, Index: number): boolean
+    	if self.Style ~= "Options" or self._state ~= "Visible"
+    		or self._busy or not self._visuals or TopDialog() ~= self then
+    		return false
+    	end
+    	local Option = self._config.Options[Index]
+    	if not Option then return false end
+    	if not self._config.Multi then
+    		return self:SetValue(Option)
+    	end
+    	local Value = self:GetValue()
+    	if type(Value) ~= "table" then return false end
+    	local Selected = table.find(Value, Option)
+    	if Selected then
+    		table.remove(Value, Selected)
+    	else
+    		table.insert(Value, Option)
+    	end
+    	return self:SetValue(Value)
+    end
+    
+    function Dialog.Submit(self: DialogObject): boolean
+    	if (self.Style ~= "Input" and self.Style ~= "Options")
+    		or self._state ~= "Visible" or self._busy or self._validating then
+    		return false
+    	end
+    	if self._visuals then
+    		if TopDialog() ~= self then return false end
+    		if self.Style == "Input" then
+    			-- Synchronize even if the property signal has not run yet.
+    			self._busy = true
+    			self:_syncInputText()
+    			self._busy = false
+    			if self._state ~= "Visible" or TopDialog() ~= self then return false end
+    		end
+    	end
+    	local ExpectedVersion = self._validationVersion + 1
+    	local Valid = self:_validateCurrent()
+    	if not Valid or self._validationVersion ~= ExpectedVersion or self._state ~= "Visible" then
+    		return false
+    	end
+    	if self._visuals and TopDialog() ~= self then return false end
+    	return self:_requestClose("Button", self._config.Callback, CloneValue(self._value))
+    end
+    
+    function Dialog._releaseInputFocus(self: DialogObject)
+    	local Visuals = self._visuals
+    	local Field = if Visuals then Visuals.Input else nil
+    	if Visuals then
+    		if Visuals.InputAction then Visuals.InputAction.Active = false end
+    		for _, Row in ipairs(Visuals.OptionRows) do
+    			Row.Active = false
+    			Row.Selectable = false
+    		end
+    	end
+    	if Field then
+    		Field.TextEditable = false
+    		if Field:IsFocused() then Field:ReleaseFocus() end
+    	end
+    end
+    
+    -- Modal interaction and animation (Stage 9.4.4)
+    
+    function Dialog._stopAnimation(self: DialogObject)
+    	self._animationGeneration += 1
+    	local Connection = self._animationConnection
+    	self._animationConnection = nil
+    	if Connection then Connection:Disconnect() end
+    	for _, Tween in ipairs(self._tweens) do
+    		Tween:Cancel()
+    		Tween:Destroy()
+    	end
+    	table.clear(self._tweens)
+    end
+    
+    function Dialog._animate(self: DialogObject, Closing: boolean)
+    	self:_stopAnimation()
+    	local Visuals = self._visuals
+    	if not Visuals then return end
+    
+    	local Info = TweenInfo.new(
+    		if Closing then 0.14 else 0.18,
+    		Enum.EasingStyle.Quad,
+    		if Closing then Enum.EasingDirection.In else Enum.EasingDirection.Out
+    	)
+    	local Motion = TweenService:Create(Visuals.Offset, Info, {
+    		Value = if Closing then 12 else 0,
+    	})
+    	local Shade = TweenService:Create(Visuals.Backdrop, Info, {
+    		BackgroundTransparency = if Closing then 1 else 0.45,
+    	})
+    	self._tweens = {Motion, Shade}
+    	local Generation = self._animationGeneration
+    	self._animationConnection = Motion.Completed:Connect(function(State)
+    		if State ~= Enum.PlaybackState.Completed or self._destroyed
+    			or Generation ~= self._animationGeneration then
+    			return
+    		end
+    		self:_stopAnimation()
+    		-- The two tweens can complete in either order.
+    		Visuals.Offset.Value = if Closing then 12 else 0
+    		Visuals.Backdrop.BackgroundTransparency = if Closing then 1 else 0.45
+    		if Closing and self._state == "Dismissing" then
+    			self:_dispose(self._closeReason or "Programmatic", true)
+    		elseif not Closing and self._state == "Entering" then
+    			self._state = "Visible"
+    			if Visuals.Input then Visuals.Input.TextEditable = true end
+    		end
+    	end)
+    	Shade:Play()
+    	Motion:Play()
+    end
+    
+    function Dialog._requestClose(
+    	self: DialogObject,
+    	Reason: CloseReason,
+    	Callback: ResultCallback?,
+    	...: any
+    ): boolean
+    	if self._destroyed or self._state == "Dismissing" then
+    		return false
+    	end
+    	self._state = "Dismissing"
+    	self._validationVersion += 1
+    	self._validating = false
+    	self._closeReason = Reason
+    	self:_stopAnimation()
+    	self:_releaseInputFocus()
+    	if self._destroyed then return true end
+    
+    	if Callback then
+    		InvokeProtected("Callback", Callback, ...)
+    	end
+    	-- Callbacks may destroy the object or yield while its owner is removed.
+    	if self._destroyed then return true end
+    
+    	if self._visuals then
+    		self:_animate(true)
+    	else
+    		self:_dispose(Reason, true)
+    	end
+    	return true
+    end
+    
+    function Dialog._activateAction(self: DialogObject, Index: number): boolean
+    	if self._state ~= "Visible" or self._busy or not self._visuals or TopDialog() ~= self then
+    		return false
+    	end
+    	local Config = self._config
+    	if Config.Style == "Info" then
+    		if Index ~= 1 then return false end
+    		return self:_requestClose("Button", Config.Callback)
+    	elseif Config.Style == "Confirm" then
+    		if Index ~= 1 and Index ~= 2 then return false end
+    		return self:_requestClose("Button", Config.Callback, Index == 2)
+    	elseif Config.Style == "Input" or Config.Style == "Options" then
+    		if Index == 1 then return self:_requestClose("Button", nil) end
+    		if Index == 2 then return self:Submit() end
+    		return false
+    	elseif Config.Style == "Custom" then
+    		local Button = Config.Buttons[Index]
+    		if not Button or Button.Disabled then return false end
+    		if Button.CloseOnClick then
+    			return self:_requestClose("Button", Button.Callback)
+    		end
+    		self._busy = true
+    		if Button.Callback then
+    			InvokeProtected("Button Callback", Button.Callback)
+    		end
+    		self._busy = false
+    		return true
+    	else
+    		return false
+    	end
+    end
+    
+    function Dialog._handleEscape(self: DialogObject): boolean
+    	if TopDialog() ~= self then return false end
+    	return self:_requestDismiss("Escape")
+    end
+    
+    function Dialog._requestDismiss(self: DialogObject, Reason: CloseReason): boolean
+    	if self._state ~= "Visible" or self._busy or (self._visuals and TopDialog() ~= self) then return false end
+    	if Reason == "CloseButton" and not self._config.ShowCloseButton then return false end
+    	if Reason == "Backdrop" and not self._config.CloseOnBackdrop then return false end
+    	if Reason == "Escape" and not self._config.CloseOnEscape then return false end
+    	return self:_requestClose(Reason, nil)
+    end
+    
+    
+    -- Lifecycle disposal
+    
+    function Dialog._dispose(
+    	self: DialogObject,
+    	Reason: CloseReason,
+    	DestroyRoot: boolean
+    )
+    	if self._destroyed then
+    		return
+    	end
+    
+    	self._destroyed = true
+    	self._busy = false
+    	self._state = "Destroyed"
+    	self._validationVersion += 1
+    	self._validating = false
+    	self._closeReason = Reason
+    	self:_stopAnimation()
+    
+    	for _, Connection in ipairs(self._connections) do
+    		Connection:Disconnect()
+    	end
+    
+    	table.clear(self._connections)
+    	if DestroyRoot then self:_releaseInputFocus() end
+    
+    	local Previous = self._previousSelection
+    	self._previousSelection = nil
+    	local Index = table.find(MountedDialogs, self)
+    	local WasTop = Index ~= nil and Index == #MountedDialogs
+    	if Index then
+    		local Next = MountedDialogs[Index + 1]
+    		if Next then
+    			local NextPrevious = Next._previousSelection
+    			local Root = self.Root
+    			if not NextPrevious or (Root and NextPrevious:IsDescendantOf(Root)) then
+    				Next._previousSelection = Previous
+    			end
+    		end
+    		table.remove(MountedDialogs, Index)
+    		RestackDialogs()
+    	end
+    	local OwnerScreen = self._ownerScreen
+    	if OwnerScreen and Owners[OwnerScreen] == self then
+    		Owners[OwnerScreen] = nil
+    	end
+    	local Root = self.Root
+    	local Layer = self._layer
+    	local Overlay = self._overlayScreen
+    	self.Root = nil
+    	self._layer = nil
+    	self._overlayScreen = nil
+    	self._ownerScreen = nil
+    	self._visuals = nil
+    
+    	if DestroyRoot and Root then
+    		Root:Destroy()
+    	end
+    	if Layer then
+    		Layer:Destroy()
+    	end
+    	if Overlay then
+    		Overlay:Destroy()
+    	end
+    
+    	local OnDestroyed = self._onDestroyed
+    	local OnClose = self._config.OnClose
+    
+    	-- Release callbacks before invoking them.
+    
+    	self._onDestroyed = nil
+    	self._config.OnClose = nil
+    	self._config.Callback = nil
+    	self._config.Validate = nil
+    	self._config.OnChanged = nil
+    
+    	for _, Button in ipairs(self._config.Buttons) do
+    		Button.Callback = nil
+    	end
+    
+    	-- Internal ownership cleanup runs first.
+    
+    	if OnDestroyed then
+    		InvokeProtected("OnDestroyed", OnDestroyed)
+    	end
+    
+    	-- Restore focus only when the topmost modal is removed, and never
+    	-- restore a selection outside a still-active modal.
+    	local Top = TopDialog()
+    	if WasTop and Previous and Previous.Parent and Previous:IsDescendantOf(game)
+    		and (not Top or (Top.Root and Previous:IsDescendantOf(Top.Root))) then
+    		pcall(function() GuiService.SelectedObject = Previous end)
+    	end
+    
+    	-- User callback runs after internal cleanup.
+    
+    	if OnClose then
+    		InvokeProtected("OnClose", OnClose, Reason)
+    	end
+    end
+    
+    function Dialog.Dismiss(
+    	self: DialogObject
+    ): boolean
+    	if self._destroyed or self:IsDismissing() then
+    		return false
+    	end
+    
+    	return self:_requestClose("Programmatic", nil)
+    end
+    
+    function Dialog.Destroy(
+    	self: DialogObject
+    )
+    	self:_dispose("Destroyed", true)
+    end
+    
+    return Dialog
+end
+
+-- Module: Overlays/Notification
+__modules["Overlays/Notification"] = function()
+    
+    -- AstralFlow UI | Overlays/Notification.lua
+    -- Individual notification configuration and visuals.
+    
+    local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
+    local UI = __require("Utilities/Instance")
+    local Animation = __require("Utilities/Tween")
+    
+    local Notification = {}
+    Notification.__index = Notification
+    
+    -- Configuration types
+    
+    export type NotificationType =
+        "Info"
+        | "Success"
+        | "Warning"
+        | "Error"
+    
+    export type NotificationState =
+        "Queued"
+        | "Entering"
+        | "Visible"
+        | "Dismissing"
+        | "Destroyed"
+    
+    export type Config = {
+        Title: string?,
+        Description: string?,
+        Type: NotificationType?,
+        Duration: number?,
+        Icon: string?,
+    }
+    
+    export type ResolvedConfig = {
+        Title: string,
+        Description: string,
+        Type: NotificationType,
+        Duration: number,
+        Icon: string,
+    }
+    
+    -- Visual references
+    
+    type Visuals = {
+        Root: Frame,
+        Card: CanvasGroup,
+        Stroke: UIStroke,
+        Body: Frame,
+        IconBackground: Frame,
+        Icon: ImageLabel,
+        TextContent: Frame,
+        Title: TextLabel,
+        Description: TextLabel,
+        CloseButton: TextButton,
+        ProgressTrack: Frame,
+        ProgressFill: Frame,
+    }
+    
+    -- Defaults
+    
+    local DEFAULT_TITLE = "Notification"
+    local DEFAULT_DESCRIPTION = ""
+    local DEFAULT_TYPE: NotificationType = "Info"
+    local DEFAULT_DURATION = 5
+    
+    local ZINDEX = 51
+    local ICON_SIZE = 36
+    local CORNER_RADIUS = 9
+    local ENTER_DURATION = 0.30
+    local EXIT_DURATION = 0.20
+    
+    local VISIBLE_POSITION = UDim2.fromOffset(0, 0)
+    local HIDDEN_POSITION = UDim2.new(1, 24, 0, 0)
+    
+    local ENTER_TWEEN = TweenInfo.new(
+        ENTER_DURATION,
+        Enum.EasingStyle.Quart,
+        Enum.EasingDirection.Out
+    )
+    
+    local EXIT_TWEEN = TweenInfo.new(
+        EXIT_DURATION,
+        Enum.EasingStyle.Quad,
+        Enum.EasingDirection.In
+    )
+    
+    local DEFAULT_ICONS: {
+        [NotificationType]: string
+    } = table.freeze({
+        Info = "info",
+        Success = "check-circle",
+        Warning = "alert-triangle",
+        Error = "x-circle",
+    })
+    
+    local COLOR_TOKENS: {
+        [NotificationType]: string
+    } = table.freeze({
+        Info = "Accent",
+        Success = "Success",
+        Warning = "Warning",
+        Error = "Error",
+    })
+    
+    -- Object type
+    
+    export type NotificationObject = typeof(
+        setmetatable(
+            {} :: {
+                Title: string,
+                Description: string,
+                Type: NotificationType,
+                Duration: number,
+                Icon: string,
+    
+                Root: Frame?,
+    
+                _visuals: Visuals?,
+                _palette: Theme.Palette,
+                _destroyed: boolean,
+                _onDestroyed: (() -> ())?,
+                _hasCustomIcon: boolean,
+                _state: NotificationState,
+                _animationVersion: number,
+                _animationTask: thread?,
+                _timerVersion: number,
+                _timerTask: thread?,
+                _timerStartedAt: number?,
+                _timerDeadline: number?,
+                _remainingTime: number,
+                _connections: { RBXScriptConnection },
+            },
+            Notification
+        )
+    )
+    
+    -- Validation helpers
+    
+    local function IsFinite(Value: number): boolean
+        return Value == Value
+            and Value ~= math.huge
+            and Value ~= -math.huge
+    end
+    
+    local function IsValidType(Value: any): boolean
+        return Value == "Info"
+            or Value == "Success"
+            or Value == "Warning"
+            or Value == "Error"
+    end
+    
+    local function ValidateTitle(Value: any)
+        assert(
+            type(Value) == "string"
+                and #Value > 0,
+            "[AstralFlow] Notification Title must be a non-empty string"
+        )
+    end
+    
+    local function ValidateDescription(Value: any)
+        assert(
+            type(Value) == "string",
+            "[AstralFlow] Notification Description must be a string"
+        )
+    end
+    
+    local function ValidateType(Value: any)
+        assert(
+            IsValidType(Value),
+            "[AstralFlow] Invalid notification Type"
+        )
+    end
+    
+    local function ValidateDuration(Value: any)
+        assert(
+            type(Value) == "number"
+                and IsFinite(Value)
+                and Value >= 0,
+            "[AstralFlow] Notification Duration must be a finite non-negative number"
+        )
+    end
+    
+    local function ValidateIcon(Value: any)
+        assert(
+            Value == nil
+                or type(Value) == "string",
+            "[AstralFlow] Notification Icon must be a string"
+        )
+    end
+    
+    -- Configuration resolution
+    
+    function Notification.ResolveConfig(
+        Settings: Config?
+    ): ResolvedConfig
+    
+        assert(
+            Settings == nil or type(Settings) == "table",
+            "[AstralFlow] Notification config must be a table"
+        )
+    
+        local Options: Config = Settings or {}
+    
+        if Options.Title ~= nil then
+            ValidateTitle(Options.Title)
+        end
+    
+        if Options.Description ~= nil then
+            ValidateDescription(Options.Description)
+        end
+    
+        if Options.Type ~= nil then
+            ValidateType(Options.Type)
+        end
+    
+        if Options.Duration ~= nil then
+            ValidateDuration(Options.Duration)
+        end
+    
+        ValidateIcon(Options.Icon)
+    
+        local Kind: NotificationType =
+            Options.Type or DEFAULT_TYPE
+    
+        return {
+            Title = Options.Title or DEFAULT_TITLE,
+    
+            Description =
+                Options.Description or DEFAULT_DESCRIPTION,
+    
+            Type = Kind,
+    
+            Duration =
+                if Options.Duration ~= nil
+                    then Options.Duration
+                    else DEFAULT_DURATION,
+    
+            Icon = Options.Icon or DEFAULT_ICONS[Kind],
+        }
+    end
+    
+    -- Visual construction
+    
+    function Notification._buildVisuals(
+        self: NotificationObject,
+        Parent: Frame
+    )
+        local Palette = self._palette
+        local Color = self:GetColor()
+    
+    -- Stationary layout root
+    
+        local Root = UI.Create("Frame", {
+            Name = "Notification",
+    
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Active = false,
+            ClipsDescendants = false,
+    
+            ZIndex = ZINDEX,
+        }) :: Frame
+    
+        -- Register the root immediately so partial
+        -- construction can be cleaned up safely.
+    
+        self.Root = Root
+    
+        -- Animated notification card
+    
+        local Card = UI.Create("CanvasGroup", {
+            Name = "Card",
+    
+            Position = VISIBLE_POSITION,
+    
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+    
+            GroupTransparency = 1,
+    
+            Active = false,
+            ZIndex = ZINDEX,
+        }, Root) :: CanvasGroup
+    
+        UI.Corner(Card, CORNER_RADIUS)
+    
+        local Stroke = UI.Stroke(
+            Card,
+            Palette.Border,
+            1,
+            0.15
+        )
+    
+        UI.List(Card, {
+            Padding = UDim.new(0, 0),
+    
+            HorizontalAlignment =
+                Enum.HorizontalAlignment.Center,
+        })
+    
+        -- Body
+    
+        local Body = UI.Create("Frame", {
+            Name = "Body",
+    
+            LayoutOrder = 1,
+    
+            Size = UDim2.new(1, 0, 0, 60),
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Active = false,
+            ZIndex = ZINDEX + 1,
+        }, Card) :: Frame
+    
+        UI.Padding(Body, 12, 12, 12, 12)
+    
+        -- Icon background
+    
+        local IconBackground = UI.Create("Frame", {
+            Name = "IconBackground",
+    
+            Position = UDim2.fromOffset(0, 0),
+            Size = UDim2.fromOffset(
+                ICON_SIZE,
+                ICON_SIZE
+            ),
+    
+            BackgroundColor3 =
+                Palette.Surface:Lerp(Color, 0.14),
+    
+            BorderSizePixel = 0,
+    
+            Active = false,
+            ZIndex = ZINDEX + 2,
+        }, Body) :: Frame
+    
+        UI.Corner(IconBackground, 7)
+    
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+    
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(20, 20),
+    
+            BackgroundTransparency = 1,
+    
+            ImageColor3 = Color,
+            ScaleType = Enum.ScaleType.Fit,
+    
+            Active = false,
+            ZIndex = ZINDEX + 3,
+        }, IconBackground) :: ImageLabel
+    
+        -- Text content
+    
+        local TextContent = UI.Create("Frame", {
+            Name = "TextContent",
+    
+            Position = UDim2.fromOffset(46, 0),
+            Size = UDim2.new(1, -74, 0, 0),
+    
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+    
+            Active = false,
+            ZIndex = ZINDEX + 2,
+        }, Body) :: Frame
+    
+        UI.List(TextContent, {
+            Padding = UDim.new(0, 4),
+        })
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+    
+            LayoutOrder = 1,
+    
+            Size = UDim2.new(1, 0, 0, 18),
+    
+            BackgroundTransparency = 1,
+    
+            Text = self.Title,
+            TextColor3 = Palette.Text,
+            TextSize = 14,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+    
+            RichText = false,
+    
+            Active = false,
+            ZIndex = ZINDEX + 3,
+        }, TextContent) :: TextLabel
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+    
+            LayoutOrder = 2,
+    
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+    
+            BackgroundTransparency = 1,
+    
+            Text = self.Description,
+            TextColor3 = Palette.Muted,
+            TextSize = 12,
+    
+            Font = Enum.Font.Gotham,
+    
+            TextWrapped = true,
+            RichText = false,
+    
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+    
+            Visible = self.Description ~= "",
+    
+            Active = false,
+            ZIndex = ZINDEX + 3,
+        }, TextContent) :: TextLabel
+    
+        -- Close button
+    
+        local CloseButton = UI.Create("TextButton", {
+            Name = "CloseButton",
+    
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.fromScale(1, 0),
+            Size = UDim2.fromOffset(22, 22),
+    
+            BackgroundColor3 = Palette.Hover,
+            BackgroundTransparency = 1,
+    
+            BorderSizePixel = 0,
+    
+            Text = "×",
+            TextColor3 = Palette.Muted,
+            TextSize = 19,
+    
+            Font = Enum.Font.GothamMedium,
+    
+            AutoButtonColor = false,
+            ZIndex = ZINDEX + 4,
+        }, Body) :: TextButton
+    
+        UI.Corner(CloseButton, 5)
+    
+        -- Progress indicator
+    
+        local ProgressTrack = UI.Create("Frame", {
+            Name = "ProgressTrack",
+    
+            LayoutOrder = 2,
+    
+            Size = UDim2.new(1, -8, 0, 4),
+    
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+    
+            Visible = not self:IsPersistent(),
+    
+            Active = false,
+            ClipsDescendants = true,
+            ZIndex = ZINDEX + 1,
+        }, Card) :: Frame
+    
+        UI.Corner(ProgressTrack, 2)
+    
+        local ProgressFill = UI.Create("Frame", {
+            Name = "ProgressFill",
+    
+            Size = UDim2.fromScale(1, 1),
+    
+            BackgroundColor3 = Color,
+            BorderSizePixel = 0,
+    
+            Active = false,
+            ZIndex = ZINDEX + 2,
+        }, ProgressTrack) :: Frame
+    
+        UI.Corner(ProgressFill, 2)
+    
+        -- Store references
+    
+        self._visuals = {
+            Root = Root,
+            Card = Card,
+            Stroke = Stroke,
+            Body = Body,
+            IconBackground = IconBackground,
+            Icon = Icon,
+            TextContent = TextContent,
+            Title = Title,
+            Description = Description,
+            CloseButton = CloseButton,
+            ProgressTrack = ProgressTrack,
+            ProgressFill = ProgressFill,
+        }
+    
+        self:_updateVisuals()
+    
+        -- Close button interaction
+    
+        table.insert(
+            self._connections,
+            CloseButton.MouseEnter:Connect(function()
+                if self._destroyed then return end
+    
+                CloseButton.BackgroundTransparency = 0
+                CloseButton.TextColor3 = self._palette.Text
+            end)
+        )
+    
+        table.insert(
+            self._connections,
+            CloseButton.MouseLeave:Connect(function()
+                if self._destroyed then return end
+    
+                CloseButton.BackgroundTransparency = 1
+                CloseButton.TextColor3 = self._palette.Muted
+            end)
+        )
+    
+        table.insert(
+            self._connections,
+            CloseButton.Activated:Connect(function()
+                self:Dismiss()
+            end)
+        )
+    
+        -- External destruction handling
+    
+        table.insert(
+            self._connections,
+            Root.Destroying:Connect(function()
+                self:_dispose(false)
+            end)
+        )
+    
+        -- Parent after construction is complete.
+    
+        Root.Parent = Parent
+    
+        -- Parenting may trigger external instance events.
+        -- Do not start an entrance for a destroyed object.
+    
+        if self._destroyed then
+            return
+        end
+    
+        self:_playEntrance()
+    end
+    
+    -- Visual updates
+    
+    function Notification._updateVisuals(
+        self: NotificationObject
+    )
+        if self._destroyed then
+            return
+        end
+    
+        local Visual = self._visuals
+    
+        if not Visual then
+            return
+        end
+    
+        local Palette = self._palette
+        local Color = self:GetColor()
+        local IconData = self:GetIconData()
+    
+        -- Theme colors
+    
+        Visual.Card.BackgroundColor3 = Palette.Surface
+        Visual.Stroke.Color = Palette.Border
+    
+        Visual.IconBackground.BackgroundColor3 =
+            Palette.Surface:Lerp(Color, 0.14)
+    
+        Visual.Icon.ImageColor3 = Color
+    
+        Visual.Title.TextColor3 = Palette.Text
+        Visual.Description.TextColor3 = Palette.Muted
+    
+        Visual.CloseButton.BackgroundColor3 =
+            Palette.Hover
+    
+        Visual.CloseButton.TextColor3 =
+            if Visual.CloseButton.BackgroundTransparency == 0
+                then Palette.Text
+                else Palette.Muted
+    
+        Visual.ProgressTrack.BackgroundColor3 =
+            Palette.Input
+    
+        Visual.ProgressFill.BackgroundColor3 = Color
+    
+        -- Text
+    
+        Visual.Title.Text = self.Title
+        Visual.Description.Text = self.Description
+    
+        Visual.Description.Visible =
+            self.Description ~= ""
+    
+        -- Icon
+    
+        Visual.Icon.Image =
+            if IconData then IconData.Image else ""
+    
+        Visual.Icon.ImageRectSize =
+            if IconData
+                then IconData.ImageRectSize
+                else Vector2.zero
+    
+        Visual.Icon.ImageRectOffset =
+            if IconData
+                then IconData.ImageRectOffset
+                else Vector2.zero
+    
+        Visual.IconBackground.Visible =
+            IconData ~= nil
+    
+        -- Layout
+    
+        local Offset =
+            if IconData then 46 else 0
+    
+        Visual.TextContent.Position =
+            UDim2.fromOffset(Offset, 0)
+    
+        Visual.TextContent.Size =
+            UDim2.new(1, -(Offset + 28), 0, 0)
+    
+        Visual.ProgressTrack.Visible =
+            not self:IsPersistent()
+    end
+    
+    -- Constructor
+    
+    function Notification.new(
+        Settings: Config?,
+        Palette: Theme.Palette,
+        Parent: Frame?
+    ): NotificationObject
+    
+        local Resolved = Notification.ResolveConfig(Settings)
+    
+        assert(
+            type(Palette) == "table",
+            "[AstralFlow] Invalid notification palette"
+        )
+    
+        assert(
+            Parent == nil
+                or (
+                    typeof(Parent) == "Instance"
+                    and Parent:IsA("Frame")
+                ),
+            "[AstralFlow] Notification parent must be a Frame"
+        )
+    
+        local self: NotificationObject = setmetatable({
+            Title = Resolved.Title,
+            Description = Resolved.Description,
+            Type = Resolved.Type,
+            Duration = Resolved.Duration,
+            Icon = Resolved.Icon,
+    
+            Root = nil :: Frame?,
+    
+            _visuals = nil :: Visuals?,
+            _palette = table.clone(Palette),
+            _destroyed = false,
+            _onDestroyed = nil :: (() -> ())?,
+            _hasCustomIcon = Settings ~= nil and Settings.Icon ~= nil,
+            _state = "Visible" :: NotificationState,
+            _animationVersion = 0,
+            _animationTask = nil :: thread?,
+            _timerVersion = 0,
+            _timerTask = nil :: thread?,
+            _timerStartedAt = nil :: number?,
+            _timerDeadline = nil :: number?,
+            _remainingTime = Resolved.Duration,
+            _connections = {} :: { RBXScriptConnection },
+        }, Notification)
+    
+        if Parent then
+            self:_buildVisuals(Parent)
+        end
+    
+        return self
+    end
+    
+    -- Deferred notification construction
+    
+    function Notification._newQueued(
+        Settings: Config?,
+        Palette: Theme.Palette
+    ): NotificationObject
+    
+        local self = Notification.new(
+            Settings,
+            Palette,
+            nil
+        )
+    
+        self._state = "Queued"
+    
+        return self
+    end
+    
+    function Notification._activate(
+        self: NotificationObject,
+        Parent: Frame
+    ): boolean
+    
+        if self._destroyed
+            or self._state ~= "Queued"
+            or self.Root ~= nil
+            or self._visuals ~= nil
+        then
+            return false
+        end
+    
+        assert(
+            typeof(Parent) == "Instance"
+                and Parent:IsA("Frame"),
+            "[AstralFlow] Notification parent must be a Frame"
+        )
+    
+        self:_buildVisuals(Parent)
+    
+        return not self._destroyed
+    end
+    
+    -- Configuration getters
+    
+    function Notification.GetTitle(
+        self: NotificationObject
+    ): string
+        return self.Title
+    end
+    
+    function Notification.GetDescription(
+        self: NotificationObject
+    ): string
+        return self.Description
+    end
+    
+    function Notification.GetType(
+        self: NotificationObject
+    ): NotificationType
+        return self.Type
+    end
+    
+    function Notification.GetDuration(
+        self: NotificationObject
+    ): number
+        return self.Duration
+    end
+    
+    function Notification.GetIcon(
+        self: NotificationObject
+    ): string
+        return self.Icon
+    end
+    
+    function Notification.GetConfig(
+        self: NotificationObject
+    ): ResolvedConfig
+    
+        return {
+            Title = self.Title,
+            Description = self.Description,
+            Type = self.Type,
+            Duration = self.Duration,
+            Icon = self.Icon,
+        }
+    end
+    
+    -- Configuration setters
+    
+    function Notification._canUpdate(
+        self: NotificationObject
+    ): boolean
+    
+        return not self._destroyed
+            and (
+                self._state == "Queued"
+                or self._state == "Entering"
+                or self._state == "Visible"
+            )
+    end
+    
+    function Notification.SetTitle(
+        self: NotificationObject,
+        Title: string
+    ): boolean
+    
+        if not self:_canUpdate() then
+            return false
+        end
+    
+        ValidateTitle(Title)
+    
+        self.Title = Title
+    
+        self:_updateVisuals()
+    
+        return true
+    end
+    
+    function Notification.SetDescription(
+        self: NotificationObject,
+        Description: string
+    ): boolean
+    
+        if not self:_canUpdate() then
+            return false
+        end
+    
+        ValidateDescription(Description)
+    
+        self.Description = Description
+    
+        self:_updateVisuals()
+    
+        return true
+    end
+    
+    function Notification.SetType(
+        self: NotificationObject,
+        Kind: NotificationType
+    ): boolean
+    
+        if not self:_canUpdate() then
+            return false
+        end
+    
+        ValidateType(Kind)
+    
+        self.Type = Kind
+    
+        -- Only replace automatically assigned icons.
+    
+        if not self._hasCustomIcon then
+            self.Icon = DEFAULT_ICONS[Kind]
+        end
+    
+        self:_updateVisuals()
+    
+        return true
+    end
+    
+    function Notification.SetIcon(
+        self: NotificationObject,
+        Icon: string?
+    ): boolean
+    
+        if not self:_canUpdate() then
+            return false
+        end
+    
+        ValidateIcon(Icon)
+    
+        self._hasCustomIcon = Icon ~= nil
+    
+        self.Icon =
+            if Icon ~= nil
+                then Icon
+                else DEFAULT_ICONS[self.Type]
+    
+        self:_updateVisuals()
+    
+        return true
+    end
+    
+    function Notification._restartTimer(
+        self: NotificationObject
+    )
+        self._remainingTime = self.Duration
+    
+        local Visual = self._visuals
+    
+        if Visual then
+            Visual.ProgressFill.Size =
+                UDim2.fromScale(1, 1)
+    
+            Visual.ProgressTrack.Visible =
+                not self:IsPersistent()
+        end
+    
+        if self._state == "Visible" and Visual then
+            self:_startTimer()
+        end
+    end
+    
+    
+    function Notification.SetDuration(
+        self: NotificationObject,
+        Duration: number
+    ): boolean
+    
+        if not self:_canUpdate() then
+            return false
+        end
+    
+        ValidateDuration(Duration)
+    
+        -- Cancel the previous countdown before
+        -- changing the configured duration.
+    
+        self:_cancelTimer()
+    
+        self.Duration = Duration
+    
+        self:_restartTimer()
+    
+        return true
+    end
+    
+    
+    function Notification.ResetTimer(
+        self: NotificationObject
+    ): boolean
+    
+        if not self:_canUpdate() then
+            return false
+        end
+    
+        self:_cancelTimer()
+        self:_restartTimer()
+    
+        return true
+    end
+    
+    -- Semantic appearance
+    
+    function Notification.GetColor(
+        self: NotificationObject
+    ): Color3
+    
+        return self._palette[
+            COLOR_TOKENS[self.Type]
+        ]
+    end
+    
+    function Notification.GetIconData(
+        self: NotificationObject
+    ): Icons.IconData?
+    
+        return Icons.Get(self.Icon)
+    end
+    
+    function Notification.IsPersistent(
+        self: NotificationObject
+    ): boolean
+    
+        return self.Duration == 0
+    end
+    
+    -- Theme management
+    
+    function Notification.GetPalette(
+        self: NotificationObject
+    ): Theme.Palette
+    
+        return table.clone(self._palette)
+    end
+    
+    function Notification._applyTheme(
+        self: NotificationObject,
+        Palette: Theme.Palette
+    )
+        if self._destroyed then
+            return
+        end
+    
+        assert(
+            type(Palette) == "table",
+            "[AstralFlow] Invalid notification palette"
+        )
+    
+        self._palette = table.clone(Palette)
+    
+        self:_updateVisuals()
+    end
+    
+    
+    -- Timer management
+    
+    function Notification.IsTimerRunning(
+        self: NotificationObject
+    ): boolean
+    
+        return not self._destroyed
+            and self._timerDeadline ~= nil
+    end
+    
+    function Notification.GetRemainingTime(
+        self: NotificationObject
+    ): number
+    
+        if self._destroyed then
+            return 0
+        end
+    
+        if self:IsPersistent() then
+            return math.huge
+        end
+    
+        local Deadline = self._timerDeadline
+    
+        if Deadline then
+            return math.max(
+                0,
+                Deadline - os.clock()
+            )
+        end
+    
+        return self._remainingTime
+    end
+    
+    function Notification.GetProgress(
+        self: NotificationObject
+    ): number
+    
+        if self._destroyed then
+            return 0
+        end
+    
+        if self:IsPersistent() then
+            return 1
+        end
+    
+        return math.clamp(
+            self:GetRemainingTime() / self.Duration,
+            0,
+            1
+        )
+    end
+    
+    function Notification._cancelTimer(
+        self: NotificationObject
+    )
+        -- Invalidate previous expiration callbacks.
+    
+        self._timerVersion += 1
+    
+        -- Preserve the remaining countdown time.
+    
+        local Deadline = self._timerDeadline
+    
+        if Deadline then
+            self._remainingTime = math.max(
+                0,
+                Deadline - os.clock()
+            )
+        end
+    
+        self._timerStartedAt = nil
+        self._timerDeadline = nil
+    
+        -- Cancel the scheduled expiration.
+    
+        local Pending = self._timerTask
+    
+        self._timerTask = nil
+    
+        if Pending and Pending ~= coroutine.running() then
+            task.cancel(Pending)
+        end
+    
+        -- Stop the progress animation.
+    
+        local Visual = self._visuals
+    
+        if Visual then
+            Animation.Cancel(Visual.ProgressFill)
+    
+            if not self:IsPersistent() then
+                Visual.ProgressFill.Size = UDim2.fromScale(
+                    self:GetProgress(),
+                    1
+                )
+            end
+        end
+    end
+    
+    function Notification._startTimer(
+        self: NotificationObject
+    )
+        if self._destroyed
+            or self._state ~= "Visible"
+        then
+            return
+        end
+    
+        local Visual = self._visuals
+    
+        if not Visual then
+            return
+        end
+    
+        self._remainingTime = self.Duration
+    
+        Visual.ProgressFill.Size =
+            UDim2.fromScale(1, 1)
+    
+        Visual.ProgressTrack.Visible =
+            not self:IsPersistent()
+    
+        -- Persistent notifications never expire.
+    
+        if self:IsPersistent() then
+            return
+        end
+    
+        local Duration = self.Duration
+        local StartedAt = os.clock()
+    
+        self._timerStartedAt = StartedAt
+        self._timerDeadline = StartedAt + Duration
+    
+        local Version = self._timerVersion
+    
+        -- Animate the progress indicator.
+    
+        Animation.Play(
+            Visual.ProgressFill,
+            {
+                Size = UDim2.fromScale(0, 1),
+            },
+            TweenInfo.new(
+                Duration,
+                Enum.EasingStyle.Linear,
+                Enum.EasingDirection.In
+            )
+        )
+    
+        -- Schedule automatic dismissal.
+    
+        self._timerTask = task.delay(
+            Duration,
+            function()
+                if self._destroyed then
+                    return
+                end
+    
+                if Version ~= self._timerVersion then
+                    return
+                end
+    
+                if self._state ~= "Visible" then
+                    return
+                end
+    
+                self._timerTask = nil
+                self._timerStartedAt = nil
+                self._timerDeadline = nil
+                self._remainingTime = 0
+    
+                Animation.Cancel(
+                    Visual.ProgressFill
+                )
+    
+                Visual.ProgressFill.Size =
+                    UDim2.fromScale(0, 1)
+    
+                self:Dismiss()
+            end
+        )
+    end
+    
+    -- Animation management
+    
+    function Notification.GetState(
+        self: NotificationObject
+    ): NotificationState
+    
+        return self._state
+    end
+    
+    function Notification.IsQueued(
+        self: NotificationObject
+    ): boolean
+    
+        return self._state == "Queued"
+    end
+    
+    function Notification.IsEntering(
+        self: NotificationObject
+    ): boolean
+    
+        return self._state == "Entering"
+    end
+    
+    function Notification.IsDismissing(
+        self: NotificationObject
+    ): boolean
+    
+        return self._state == "Dismissing"
+    end
+    
+    function Notification._cancelAnimation(
+        self: NotificationObject
+    )
+        -- Invalidate previous animation callbacks.
+    
+        self._animationVersion += 1
+    
+        local Pending = self._animationTask
+    
+        self._animationTask = nil
+    
+        if Pending and Pending ~= coroutine.running() then
+            task.cancel(Pending)
+        end
+    
+        local Visual = self._visuals
+    
+        if Visual then
+            Animation.Cancel(Visual.Card)
+        end
+    end
+    
+    function Notification._scheduleAnimationEnd(
+        self: NotificationObject,
+        Duration: number,
+        Callback: () -> ()
+    )
+        local Version = self._animationVersion
+    
+        self._animationTask = task.delay(
+            Duration,
+            function()
+                if self._destroyed then
+                    return
+                end
+    
+                if Version ~= self._animationVersion then
+                    return
+                end
+    
+                self._animationTask = nil
+    
+                Callback()
+            end
+        )
+    end
+    
+    -- Entrance animation
+    
+    function Notification._playEntrance(
+        self: NotificationObject
+    )
+        if self._destroyed then
+            return
+        end
+    
+        local Visual = self._visuals
+    
+        if not Visual then
+            self._state = "Visible"
+            return
+        end
+    
+        self:_cancelAnimation()
+    
+        self._state = "Entering"
+    
+        Visual.Card.Position = HIDDEN_POSITION
+        Visual.Card.GroupTransparency = 1
+    
+        Animation.Play(
+            Visual.Card,
+            {
+                Position = VISIBLE_POSITION,
+                GroupTransparency = 0,
+            },
+            ENTER_TWEEN
+        )
+    
+        self:_scheduleAnimationEnd(
+            ENTER_DURATION,
+            function()
+                if self._state ~= "Entering" then
+                    return
+                end
+    
+                -- Ensure exact final visual properties.
+    
+                Animation.Cancel(Visual.Card)
+    
+                Visual.Card.Position = VISIBLE_POSITION
+                Visual.Card.GroupTransparency = 0
+    
+                self._state = "Visible"
+    
+                self:_startTimer()
+            end
+        )
+    end
+    
+    -- Animated dismissal
+    
+    function Notification.Dismiss(
+        self: NotificationObject
+    ): boolean
+    
+        if self._destroyed
+            or self._state == "Dismissing"
+        then
+            return false
+        end
+    
+        local Visual = self._visuals
+    
+        if not Visual then
+            self:Destroy()
+            return true
+        end
+    
+        self:_cancelAnimation()
+        self:_cancelTimer()
+    
+        self._state = "Dismissing"
+    
+        -- Prevent additional close button interactions.
+    
+        Visual.CloseButton.Interactable = false
+        Visual.CloseButton.Selectable = false
+    
+        Animation.Play(
+            Visual.Card,
+            {
+                Position = HIDDEN_POSITION,
+                GroupTransparency = 1,
+            },
+            EXIT_TWEEN
+        )
+    
+        self:_scheduleAnimationEnd(
+            EXIT_DURATION,
+            function()
+                if self._state == "Dismissing" then
+                    self:Destroy()
+                end
+            end
+        )
+    
+        return true
+    end
+    
+    -- Lifecycle management
+    
+    function Notification.IsDestroyed(
+        self: NotificationObject
+    ): boolean
+    
+        return self._destroyed
+    end
+    
+    
+    function Notification._dispose(
+        self: NotificationObject,
+        DestroyRoot: boolean
+    )
+        if self._destroyed then
+            return
+        end
+    
+        self._destroyed = true
+        self._state = "Destroyed"
+    
+        self:_cancelAnimation()
+        self:_cancelTimer()
+    
+        self._remainingTime = 0
+    
+        -- Disconnect all event connections.
+    
+        for _, Connection in self._connections do
+            Connection:Disconnect()
+        end
+    
+        table.clear(self._connections)
+    
+        local Root = self.Root
+    
+        if Root then
+            Animation.Cancel(Root)
+    
+            for _, Descendant in Root:GetDescendants() do
+                Animation.Cancel(Descendant)
+            end
+    
+            if DestroyRoot then
+                Root:Destroy()
+            end
+        end
+    
+        self._visuals = nil
+    
+        -- Notify the owning manager after cleanup.
+    
+        local Callback = self._onDestroyed
+    
+        self._onDestroyed = nil
+    
+        if Callback then
+            Callback()
+        end
+    end
+    
+    
+    function Notification.Destroy(
+        self: NotificationObject
+    )
+        self:_dispose(true)
+    end
+    
+    return Notification
+end
+
+-- Module: Overlays/Popup
+__modules["Overlays/Popup"] = function()
+    
+    -- AstralFlow UI | Overlays/Popup.lua
+    -- Stage 9.6.4: pointer gestures, popup stacking, and transitions.
+    
+    local Theme = __require("Core/Theme")
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Animation = __require("Utilities/Tween")
+    local Dialog = __require("Overlays/Dialog")
+    
+    local InputService = game:GetService("UserInputService")
+    local TweenService = game:GetService("TweenService")
+    
+    local Popup = {}
+    Popup.__index = Popup
+    
+    export type ButtonStyle = "Primary" | "Secondary" | "Danger"
+    export type State = "Visible" | "Hidden" | "Destroyed"
+    export type CloseReason = "Closed" | "Destroyed"
+    
+    export type ButtonConfig = {
+        Name: string,
+        Style: ButtonStyle?,
+        Callback: (() -> ())?,
+        CloseOnClick: boolean?,
+        Disabled: boolean?,
+        Icon: string?,
+    }
+    
+    export type Button = {
+        Name: string,
+        Style: ButtonStyle,
+        Callback: (() -> ())?,
+        CloseOnClick: boolean,
+        Disabled: boolean,
+        Icon: string?,
+    }
+    
+    export type Config = {
+        Title: string?,
+        Description: string?,
+        Icon: string?,
+        Image: string?,
+        Theme: string?,
+        Accent: Color3?,
+        Size: Vector2?,
+        MinSize: Vector2?,
+        MaxSize: Vector2?,
+        Position: Vector2?,
+        Parent: Instance?,
+        Draggable: boolean?,
+        Resizable: boolean?,
+        Animations: boolean?,
+        Buttons: { ButtonConfig }?,
+        OnClose: ((CloseReason) -> ())?,
+    }
+    
+    type Settings = {
+        Title: string,
+        Description: string,
+        Icon: string?,
+        Image: string?,
+        Theme: string,
+        Accent: Color3?,
+        Size: Vector2,
+        MinSize: Vector2,
+        MaxSize: Vector2?,
+        Position: Vector2?,
+        Draggable: boolean,
+        Resizable: boolean,
+        Animations: boolean,
+        Buttons: { Button },
+    }
+    
+    type ActionView = {
+        Button: TextButton,
+        Label: TextLabel,
+        Icon: ImageLabel?,
+    }
+    
+    export type GestureKind = "Drag" | "Resize"
+    type Gesture = {
+        Kind: GestureKind,
+        Point: Vector2,
+        Position: Vector2,
+        Size: Vector2,
+        Pointer: InputObject?,
+    }
+    type PopupView = {
+        Gui: ScreenGui,
+        Parent: Instance?,
+        Scale: UIScale,
+        Grip: TextLabel?,
+        Gesture: Gesture?,
+        Closing: boolean,
+        ExitTween: Tween?,
+        ExitConnection: RBXScriptConnection?,
+        Panel: Frame,
+        Border: UIStroke,
+        Header: Frame,
+        DragRegion: Frame,
+        Title: TextLabel,
+        Icon: ImageLabel?,
+        Close: TextButton,
+        Body: ScrollingFrame,
+        Description: TextLabel,
+        Footer: ScrollingFrame,
+        Actions: { ActionView },
+        Connections: { RBXScriptConnection },
+    }
+    
+    export type PopupObject = typeof(setmetatable({} :: {
+        _settings: Settings,
+        _palette: Theme.Palette,
+        _state: State,
+        _view: PopupView?,
+        _actionBusy: boolean,
+        _closeReason: CloseReason?,
+        _onClose: ((CloseReason) -> ())?,
+        _ownerCleanup: (() -> ())?,
+    }, Popup))
+    
+    local DEFAULT_SIZE = Vector2.new(380, 260)
+    local DEFAULT_MIN_SIZE = Vector2.new(240, 140)
+    
+    local function IsFinite(Value: number): boolean
+        return Value == Value and Value > -math.huge and Value < math.huge
+    end
+    
+    local function CheckVector(Value: any, Name: string, Positive: boolean): Vector2
+        assert(typeof(Value) == "Vector2", "[AstralFlow] Popup " .. Name .. " must be a Vector2")
+        assert(IsFinite(Value.X) and IsFinite(Value.Y), "[AstralFlow] Popup " .. Name .. " must be finite")
+        if Positive then
+            assert(Value.X > 0 and Value.Y > 0, "[AstralFlow] Popup " .. Name .. " must be positive")
+        end
+        return Value
+    end
+    
+    local function CheckOptionalType(Value: any, Expected: string, Name: string)
+        assert(
+            Value == nil or typeof(Value) == Expected,
+            "[AstralFlow] Popup " .. Name .. " must be a " .. Expected
+        )
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    local function Fits(Minimum: Vector2, Maximum: Vector2): boolean
+        return Minimum.X <= Maximum.X and Minimum.Y <= Maximum.Y
+    end
+    
+    local function ResolveButtons(Raw: { ButtonConfig }?): { Button }
+        local Result: { Button } = {}
+        if Raw == nil then
+            return Result
+        end
+    
+        assert(type(Raw) == "table", "[AstralFlow] Popup Buttons must be an array")
+        local Count = 0
+        for Key in pairs(Raw) do
+            assert(
+                type(Key) == "number" and IsFinite(Key) and Key > 0 and Key % 1 == 0,
+                "[AstralFlow] Popup Buttons must be an array"
+            )
+            Count += 1
+        end
+    
+        for Index = 1, Count do
+            local Input = rawget(Raw, Index)
+            assert(type(Input) == "table", "[AstralFlow] Popup Buttons must contain button configs without gaps")
+            assert(NonBlank(Input.Name), "[AstralFlow] Popup button Name must not be blank")
+            local Style = Input.Style
+            assert(
+                Style == nil or Style == "Primary" or Style == "Secondary" or Style == "Danger",
+                "[AstralFlow] Invalid Popup button Style"
+            )
+            CheckOptionalType(Input.Callback, "function", "button Callback")
+            CheckOptionalType(Input.CloseOnClick, "boolean", "button CloseOnClick")
+            CheckOptionalType(Input.Disabled, "boolean", "button Disabled")
+            CheckOptionalType(Input.Icon, "string", "button Icon")
+            Result[Index] = {
+                Name = Input.Name,
+                Style = Style or "Primary",
+                Callback = Input.Callback,
+                CloseOnClick = Input.CloseOnClick ~= false,
+                Disabled = Input.Disabled == true,
+                Icon = Input.Icon,
+            }
+        end
+        return Result
+    end
+    
+    function Popup.new(Config: Config?): PopupObject
+        assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
+        local Input: Config = Config or {}
+        local Title = if Input.Title == nil then "Popup" else Input.Title
+        assert(NonBlank(Title), "[AstralFlow] Popup Title must not be blank")
+    
+        CheckOptionalType(Input.Description, "string", "Description")
+        CheckOptionalType(Input.Icon, "string", "Icon")
+        CheckOptionalType(Input.Image, "string", "Image")
+        CheckOptionalType(Input.Theme, "string", "Theme")
+        CheckOptionalType(Input.Accent, "Color3", "Accent")
+        CheckOptionalType(Input.Draggable, "boolean", "Draggable")
+        CheckOptionalType(Input.Resizable, "boolean", "Resizable")
+        CheckOptionalType(Input.Animations, "boolean", "Animations")
+        local Parent = Input.Parent
+        assert(
+            Parent == nil or (typeof(Parent) == "Instance" and (Parent:IsA("PlayerGui") or Parent:IsA("CoreGui"))),
+            "[AstralFlow] Popup Parent must be PlayerGui or CoreGui"
+        )
+        CheckOptionalType(Input.OnClose, "function", "OnClose")
+    
+        local Name = Input.Theme or "Dark"
+        local Palette = Theme.Resolve(Name, Input.Accent)
+        local MinSize = if Input.MinSize == nil then DEFAULT_MIN_SIZE else CheckVector(Input.MinSize, "MinSize", true)
+        local MaxSize = if Input.MaxSize == nil then nil else CheckVector(Input.MaxSize, "MaxSize", true)
+        assert(MaxSize == nil or Fits(MinSize, MaxSize), "[AstralFlow] Popup MaxSize must not be smaller than MinSize")
+    
+        local Size: Vector2
+        if Input.Size == nil then
+            local MaxX = if MaxSize then MaxSize.X else math.huge
+            local MaxY = if MaxSize then MaxSize.Y else math.huge
+            Size = Vector2.new(
+                math.clamp(DEFAULT_SIZE.X, MinSize.X, MaxX),
+                math.clamp(DEFAULT_SIZE.Y, MinSize.Y, MaxY)
+            )
+        else
+            Size = CheckVector(Input.Size, "Size", true)
+            assert(
+                Fits(MinSize, Size) and (MaxSize == nil or Fits(Size, MaxSize)),
+                "[AstralFlow] Popup Size must be within MinSize and MaxSize"
+            )
+        end
+    
+        local Resolved: Settings = {
+            Title = Title,
+            Description = Input.Description or "",
+            Icon = Input.Icon,
+            Image = Input.Image,
+            Theme = Name,
+            Accent = Input.Accent,
+            Size = Size,
+            MinSize = MinSize,
+            MaxSize = MaxSize,
+            Position = if Input.Position == nil then nil else CheckVector(Input.Position, "Position", false),
+            Draggable = Input.Draggable ~= false,
+            Resizable = Input.Resizable == true,
+            Animations = Input.Animations ~= false,
+            Buttons = ResolveButtons(Input.Buttons),
+        }
+    
+        local Self: PopupObject = setmetatable({
+            _settings = Resolved,
+            _palette = Palette,
+            _state = "Visible" :: State,
+            _view = nil,
+            _actionBusy = false,
+            _closeReason = nil,
+            _onClose = Input.OnClose,
+            _ownerCleanup = nil,
+        }, Popup)
+        return Self
+    end
+    
+    local function PutIcon(Parent: Instance, Icon: Icons.IconData, Name: string, Size: number): ImageLabel
+        return UI.Create("ImageLabel", {
+            Name = Name,
+            BackgroundTransparency = 1,
+            Image = Icon.Image,
+            ImageRectSize = Icon.ImageRectSize,
+            ImageRectOffset = Icon.ImageRectOffset,
+            ScaleType = Enum.ScaleType.Fit,
+            Size = UDim2.fromOffset(Size, Size),
+        }, Parent) :: ImageLabel
+    end
+    
+    local function Paint(Self: PopupObject)
+        local View = Self._view
+        if not View then return end
+    
+        local Palette = Self._palette
+        local Settings = Self._settings
+        View.Panel.BackgroundColor3 = Palette.Background
+        View.Border.Color = Palette.Border
+        View.Header.BackgroundColor3 = Palette.Header
+        View.Title.TextColor3 = Palette.Text
+        View.Close.TextColor3 = Palette.Muted
+        View.Description.TextColor3 = Palette.Muted
+        View.Body.ScrollBarImageColor3 = Palette.Accent
+        View.Footer.ScrollBarImageColor3 = Palette.Accent
+        if View.Grip then View.Grip.TextColor3 = Palette.Muted end
+        if View.Icon then View.Icon.ImageColor3 = Palette.Accent end
+    
+        for Index, Action in ipairs(View.Actions) do
+            local Button = Settings.Buttons[Index]
+            local Fill = Palette.Accent
+            local TextColor = Palette.AccentText
+            if Button.Disabled then
+                Fill = Palette.Surface
+                TextColor = Palette.Muted
+            elseif Button.Style == "Secondary" then
+                Fill = Palette.Surface
+                TextColor = Palette.Text
+            elseif Button.Style == "Danger" then
+                Fill = Palette.Error
+            end
+            Action.Button.BackgroundColor3 = Fill
+            Action.Label.TextColor3 = TextColor
+            if Action.Icon then Action.Icon.ImageColor3 = TextColor end
+        end
+    end
+    
+    local function BuildView(Self: PopupObject, Gui: ScreenGui): PopupView
+        local Settings = Self._settings
+        local Position = Settings.Position
+        local Panel = UI.Create("Frame", {
+            Name = "Panel",
+            Active = true,
+            ClipsDescendants = true,
+            BorderSizePixel = 0,
+            AnchorPoint = if Position then Vector2.zero else Vector2.new(0.5, 0.5),
+            Position = if Position then UDim2.fromOffset(Position.X, Position.Y) else UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(Settings.Size.X, Settings.Size.Y),
+        }, Gui) :: Frame
+        UI.Corner(Panel, 12)
+        local Border = UI.Stroke(Panel, Self._palette.Border, 1)
+        Border.BorderStrokePosition = Enum.BorderStrokePosition.Inner
+        local Scale = UI.Create("UIScale", {Name = "MotionScale", Scale = 1}, Panel) :: UIScale
+    
+        local Header = UI.Create("Frame", {
+            Name = "Header",
+            Active = true,
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(1, 1),
+            Size = UDim2.new(1, -2, 0, 43),
+        }, Panel) :: Frame
+        -- Inset the header fill so its rounded top follows the Panel's inner edge.
+        local HeaderCorners = UI.Corner(Header, 0)
+        HeaderCorners.TopLeftRadius = UDim.new(0, 11)
+        HeaderCorners.TopRightRadius = UDim.new(0, 11)
+        HeaderCorners.BottomLeftRadius = UDim.new(0, 0)
+        HeaderCorners.BottomRightRadius = UDim.new(0, 0)
+    
+        local IconData = Icons.Get(Settings.Icon)
+        local Icon: ImageLabel? = nil
+        local Left = 14
+        if IconData then
+            local HeaderIcon = PutIcon(Header, IconData, "Icon", 18)
+            HeaderIcon.Position = UDim2.fromOffset(14, 13)
+            Icon = HeaderIcon
+            Left = 40
+        end
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(Left, 0),
+            Size = UDim2.new(1, -Left - 46, 1, 0),
+            Font = Enum.Font.GothamBold,
+            RichText = false,
+            Text = Settings.Title,
+            TextSize = 16,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, Header) :: TextLabel
+    
+        local DragRegion = UI.Create("Frame", {
+            Name = "DragRegion",
+            Active = true,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, -42, 1, 0),
+            ZIndex = 2,
+        }, Header) :: Frame
+    
+        local Close = UI.Create("TextButton", {
+            Name = "Close",
+            Active = true,
+            BackgroundTransparency = 1,
+            Modal = false,
+            Position = UDim2.new(1, -40, 0, 6),
+            Size = UDim2.fromOffset(32, 32),
+            Font = Enum.Font.GothamBold,
+            Text = "×",
+            TextSize = 22,
+        }, Header) :: TextButton
+    
+        local HasActions = #Settings.Buttons > 0
+        local Body = UI.Create("ScrollingFrame", {
+            Name = "Body",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+            Position = UDim2.fromOffset(14, 51),
+            Size = UDim2.new(1, -28, 1, if HasActions then -103 else -61),
+            CanvasSize = UDim2.fromOffset(0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarThickness = 4,
+            VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+        }, Panel) :: ScrollingFrame
+        UI.Padding(Body, 0, 6, 3, 4)
+        UI.List(Body, {Padding = UDim.new(0, 8)})
+    
+        local Description = UI.Create("TextLabel", {
+            Name = "Description",
+            LayoutOrder = 1,
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Font = Enum.Font.Gotham,
+            Text = Settings.Description,
+            RichText = false,
+            TextSize = 14,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Visible = Settings.Description ~= "",
+        }, Body) :: TextLabel
+    
+        local Image = Settings.Image
+        if Image and Image ~= "" then
+            UI.Create("ImageLabel", {
+                Name = "Banner",
+                LayoutOrder = 2,
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 112),
+                Image = Image,
+                ScaleType = Enum.ScaleType.Fit,
+            }, Body)
+        end
+    
+        local Footer = UI.Create("ScrollingFrame", {
+            Name = "Actions",
+            Visible = HasActions,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+            Position = UDim2.new(0, 14, 1, -46),
+            Size = UDim2.new(1, if Settings.Resizable then -42 else -28, 0, 40),
+            CanvasSize = UDim2.fromOffset(0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.X,
+            ScrollingDirection = Enum.ScrollingDirection.X,
+            ScrollBarThickness = 4,
+            HorizontalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+        }, Panel) :: ScrollingFrame
+        UI.List(Footer, {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8)})
+    
+        local Actions: { ActionView } = {}
+        for Index, Config in ipairs(Settings.Buttons) do
+            local ButtonIconData = Icons.Get(Config.Icon)
+            local Button = UI.Create("TextButton", {
+                Name = "Action" .. Index,
+                LayoutOrder = Index,
+                BorderSizePixel = 0,
+                Active = not Config.Disabled,
+                Selectable = not Config.Disabled,
+                AutoButtonColor = not Config.Disabled,
+                Modal = false,
+                Size = UDim2.fromOffset(132, 32),
+                Font = Enum.Font.GothamMedium,
+                Text = "",
+            }, Footer) :: TextButton
+            UI.Corner(Button, 7)
+    
+            local ButtonIcon: ImageLabel? = nil
+            local TextLeft = if ButtonIconData then 30 else 8
+            local Label = UI.Create("TextLabel", {
+                Name = "Label",
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(TextLeft, 0),
+                Size = UDim2.new(1, -TextLeft - 8, 1, 0),
+                Font = Enum.Font.GothamMedium,
+                Text = Config.Name,
+                RichText = false,
+                TextSize = 13,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = if ButtonIconData then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center,
+            }, Button) :: TextLabel
+            if ButtonIconData then
+                local ImageLabel = PutIcon(Button, ButtonIconData, "Icon", 14)
+                ImageLabel.Position = UDim2.fromOffset(9, 9)
+                ButtonIcon = ImageLabel
+            end
+            Actions[Index] = {Button = Button, Label = Label, Icon = ButtonIcon}
+        end
+    
+        local Grip: TextLabel? = nil
+        if Settings.Resizable then
+            Grip = UI.Create("TextLabel", {
+                Name = "ResizeGrip",
+                Active = true,
+                BackgroundTransparency = 1,
+                Position = UDim2.new(1, -22, 1, -20),
+                Size = UDim2.fromOffset(19, 17),
+                Text = "◢",
+                TextSize = 14,
+                Font = Enum.Font.GothamBold,
+                ZIndex = 2,
+            }, Panel) :: TextLabel
+        end
+        return {
+            Gui = Gui,
+            Parent = nil,
+            Scale = Scale,
+            Grip = Grip,
+            Gesture = nil,
+            Closing = false,
+            ExitTween = nil,
+            ExitConnection = nil,
+            Panel = Panel,
+            Border = Border,
+            Header = Header,
+            DragRegion = DragRegion,
+            Title = Title,
+            Icon = Icon,
+            Close = Close,
+            Body = Body,
+            Description = Description,
+            Footer = Footer,
+            Actions = Actions,
+            Connections = {},
+        }
+    end
+    
+    -- Popups sit above normal Windows (100), below Dialogs (301+).
+    local Stack: { PopupView } = {}
+    local TopOrder = 279
+    
+    local function Restack(Parent: Instance?)
+        if not Parent then return end
+        local Order = TopOrder
+        for Index = #Stack, 1, -1 do
+            local View = Stack[Index]
+            if View.Gui.Parent == Parent then
+                View.Gui.DisplayOrder = Order
+                Order = math.max(200, Order - 1)
+            end
+        end
+    end
+    
+    local function Untrack(View: PopupView)
+        local Index = table.find(Stack, View)
+        if Index then
+            table.remove(Stack, Index)
+            Restack(View.Parent)
+        end
+    end
+    
+    local function Raise(View: PopupView)
+        local Index = table.find(Stack, View)
+        if Index then table.remove(Stack, Index) end
+        table.insert(Stack, View)
+        Restack(View.Parent)
+    end
+    
+    local function CanInteract(Self: PopupObject, View: PopupView): boolean
+        return Self._view == View and Self._state == "Visible"
+            and View.Gui.Parent ~= nil and View.Gui.Enabled
+            and not View.Closing and not Dialog._hasMountedModal()
+    end
+    
+    local function Viewport(View: PopupView): Vector2
+        local Size = View.Gui.AbsoluteSize
+        if Size.X > 0 and Size.Y > 0 then return Size end
+        local Camera = workspace.CurrentCamera
+        return if Camera then Camera.ViewportSize else Vector2.zero
+    end
+    
+    local function ClampPosition(Position: Vector2, Size: Vector2, ViewSize: Vector2): Vector2
+        return Vector2.new(
+            math.clamp(Position.X, 0, math.max(0, ViewSize.X - Size.X)),
+            math.clamp(Position.Y, 0, math.max(0, ViewSize.Y - Size.Y))
+        )
+    end
+    
+    local function Place(Self: PopupObject, View: PopupView, Position: Vector2, Size: Vector2)
+        Self._settings.Position = Position
+        Self._settings.Size = Size
+        View.Panel.AnchorPoint = Vector2.zero
+        View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
+        View.Panel.Size = UDim2.fromOffset(Size.X, Size.Y)
+    end
+    
+    local function Refit(Self: PopupObject, View: PopupView)
+        local Position = Self._settings.Position
+        if not Position then return end -- A not-yet-moved, centered popup stays centered.
+        local Bounds = Viewport(View)
+        if Bounds.X <= 0 or Bounds.Y <= 0 then return end
+        local Size = Self._settings.Size
+        Place(Self, View, ClampPosition(Position, Size, Bounds), Size)
+    end
+    
+    local function AnimateOpen(Self: PopupObject, View: PopupView)
+        Animation.Cancel(View.Scale)
+        View.Scale.Scale = 1
+        if Self._settings.Animations then
+            View.Scale.Scale = 0.96
+            Animation.Play(View.Scale, {Scale = 1}, "Fast")
+        end
+    end
+    
+    local function ReleaseView(View: PopupView)
+        View.Gesture = nil
+        Untrack(View)
+        Animation.Cancel(View.Scale)
+        for _, Connection in ipairs(View.Connections) do Connection:Disconnect() end
+        table.clear(View.Connections)
+    
+        local ExitConnection = View.ExitConnection
+        View.ExitConnection = nil
+        if ExitConnection then ExitConnection:Disconnect() end
+        local ExitTween = View.ExitTween
+        View.ExitTween = nil
+        if ExitTween then
+            ExitTween:Cancel()
+            ExitTween:Destroy()
+        end
+    end
+    
+    function Popup.BringToFront(self: PopupObject): boolean
+        local View = self._view
+        if not View or not CanInteract(self, View) then return false end
+        Raise(View)
+        return true
+    end
+    
+    function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: InputObject?): boolean
+        local View = self._view
+        if not View or View.Gesture or not CanInteract(self, View) then return false end
+        local Settings = self._settings
+        if Kind == "Drag" then
+            if not Settings.Draggable then return false end
+        elseif Kind == "Resize" then
+            if not Settings.Resizable then return false end
+        else
+            return false
+        end
+    
+        local Bounds = Viewport(View)
+        if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
+        Animation.Cancel(View.Scale)
+        View.Scale.Scale = 1
+        Raise(View)
+        local Size = Settings.Size
+        local BasePosition = Settings.Position or (Bounds - Size) / 2
+        View.Gesture = {
+            Kind = Kind,
+            Point = Point,
+            Position = BasePosition,
+            Size = Size,
+            Pointer = Pointer,
+        }
+        return true
+    end
+    
+    function Popup._updateGesture(self: PopupObject, Point: Vector2): boolean
+        local View = self._view
+        local Gesture = if View then View.Gesture else nil
+        if not View or not Gesture then return false end
+        if not CanInteract(self, View) then
+            View.Gesture = nil
+            return false
+        end
+        local Bounds = Viewport(View)
+        if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
+        local Delta = Point - Gesture.Point
+        if Gesture.Kind == "Drag" then
+            Place(self, View, ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds), Gesture.Size)
+        else
+            local Minimum = self._settings.MinSize
+            local Maximum = self._settings.MaxSize
+            local Position = ClampPosition(Gesture.Position, Minimum, Bounds)
+            local Available = Bounds - Position
+            local Limit = Vector2.new(
+                math.max(Minimum.X, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
+                math.max(Minimum.Y, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
+            )
+            local Size = Vector2.new(
+                math.clamp(Gesture.Size.X + Delta.X, Minimum.X, Limit.X),
+                math.clamp(Gesture.Size.Y + Delta.Y, Minimum.Y, Limit.Y)
+            )
+            Place(self, View, Position, Size)
+        end
+        return true
+    end
+    
+    function Popup._endGesture(self: PopupObject)
+        local View = self._view
+        if View then View.Gesture = nil end
+    end
+    
+    local function InputPoint(Input: InputObject): Vector2
+        return Vector2.new(Input.Position.X, Input.Position.Y)
+    end
+    
+    local function IsPress(Input: InputObject): boolean
+        return Input.UserInputType == Enum.UserInputType.MouseButton1
+            or Input.UserInputType == Enum.UserInputType.Touch
+    end
+    
+    local function WirePointer(Self: PopupObject, View: PopupView)
+        local Wired = View.Connections
+        local function Connect(Signal: RBXScriptSignal, Callback: (...any) -> ())
+            table.insert(Wired, Signal:Connect(Callback))
+        end
+        local function FocusOnPress(Input: InputObject)
+            if IsPress(Input) then Self:BringToFront() end
+        end
+        Connect(View.Panel.InputBegan, FocusOnPress)
+        Connect(View.Header.InputBegan, FocusOnPress)
+        Connect(View.Body.InputBegan, FocusOnPress)
+        Connect(View.Footer.InputBegan, FocusOnPress)
+        Connect(View.DragRegion.InputBegan, function(Input: InputObject)
+            if not IsPress(Input) then return end
+            Self:BringToFront()
+            local Point = InputPoint(Input)
+            local Pointer = if Input.UserInputType == Enum.UserInputType.Touch then Input else nil
+            Self:_beginGesture("Drag", Point, Pointer)
+        end)
+        local Grip = View.Grip
+        if Grip then
+            Connect(Grip.InputBegan, function(Input: InputObject)
+                if not IsPress(Input) then return end
+                local Pointer = if Input.UserInputType == Enum.UserInputType.Touch then Input else nil
+                Self:_beginGesture("Resize", InputPoint(Input), Pointer)
+            end)
+        end
+        Connect(InputService.InputChanged, function(Input: InputObject)
+            local Gesture = View.Gesture
+            if not Gesture then return end
+            if Gesture.Pointer then
+                if Input ~= Gesture.Pointer then return end
+            elseif Input.UserInputType ~= Enum.UserInputType.MouseMovement then
+                return
+            end
+            Self:_updateGesture(InputPoint(Input))
+        end)
+        Connect(InputService.InputEnded, function(Input: InputObject)
+            local Gesture = View.Gesture
+            if not Gesture then return end
+            if (Gesture.Pointer and Input == Gesture.Pointer)
+                or (not Gesture.Pointer and Input.UserInputType == Enum.UserInputType.MouseButton1) then
+                Self:_endGesture()
+            end
+        end)
+        Connect(InputService.WindowFocusReleased, function()
+            Self:_endGesture()
+        end)
+        Connect(View.Gui:GetPropertyChangedSignal("AbsoluteSize"), function()
+            Self:_endGesture()
+            Refit(Self, View)
+        end)
+    end
+    
+    -- UI closes can animate; programmatic Close and Destroy stay synchronous.
+    function Popup._requestUiClose(self: PopupObject): boolean
+        local View = self._view
+        if not View or not CanInteract(self, View) then return false end
+        if not self._settings.Animations then return self:Close() end
+    
+        View.Gesture = nil
+        View.Closing = true
+        Animation.Cancel(View.Scale)
+        local Tween = TweenService:Create(View.Scale, Animation.Presets.Fast, {Scale = 0.96})
+        View.ExitTween = Tween
+        View.ExitConnection = Tween.Completed:Connect(function()
+            if self._view == View and View.ExitTween == Tween then
+                self:Close()
+            end
+        end)
+        Tween:Play()
+        return true
+    end
+    
+    function Popup._activateAction(self: PopupObject, Index: number, FromUi: boolean?): boolean
+        local View = self._view
+        if not View or not CanInteract(self, View) or self._actionBusy then
+            return false
+        end
+        local Action = self._settings.Buttons[Index]
+        if Action == nil or Action.Disabled then
+            return false
+        end
+    
+        self._actionBusy = true
+        if Action.Callback then
+            local Ok = pcall(Action.Callback)
+            if not Ok then warn("[AstralFlow] Popup action callback failed") end
+        end
+        self._actionBusy = false
+    
+        if Action.CloseOnClick and not self:IsDestroyed() then
+            if FromUi and self:IsVisible() and not Dialog._hasMountedModal() then
+                self:_requestUiClose()
+            else
+                self:Close()
+            end
+        end
+        return true
+    end
+    
+    -- Internal mount entry point used by PopupManager and isolated Studio tests.
+    function Popup._mount(self: PopupObject, Parent: Instance): ScreenGui
+        assert(not self:IsDestroyed(), "[AstralFlow] Cannot mount a destroyed Popup")
+        assert(
+            typeof(Parent) == "Instance" and (Parent:IsA("PlayerGui") or Parent:IsA("CoreGui")),
+            "[AstralFlow] Popup parent must be PlayerGui or CoreGui"
+        )
+    
+        local Existing = self._view
+        if Existing then
+            assert(Existing.Gui.Parent == Parent, "[AstralFlow] Popup is already mounted")
+            return Existing.Gui
+        end
+    
+        local Gui = UI.Create("ScreenGui", {
+            Name = "AstralFlowPopup",
+            ResetOnSpawn = false,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+            DisplayOrder = TopOrder,
+            Enabled = self:IsVisible(),
+        }, nil) :: ScreenGui
+    
+        local Wired: { RBXScriptConnection } = {}
+        local Ok, Error = pcall(function()
+            local View = BuildView(self, Gui)
+            View.Connections = Wired
+            self._view = View
+            Paint(self)
+    
+            WirePointer(self, View)
+            table.insert(Wired, View.Close.Activated:Connect(function()
+                self:_requestUiClose()
+            end))
+            for Index, Slot in ipairs(View.Actions) do
+                table.insert(Wired, Slot.Button.Activated:Connect(function()
+                    if self:BringToFront() then self:_activateAction(Index, true) end
+                end))
+            end
+            table.insert(Wired, Gui.Destroying:Connect(function()
+                if self._view == View then
+                    -- The engine is already destroying this GUI.
+                    self._view = nil
+                    ReleaseView(View)
+                    self:Destroy()
+                end
+            end))
+            Gui.Parent = Parent
+            View.Parent = Parent
+            Refit(self, View)
+            if self:IsVisible() then
+                Raise(View)
+                AnimateOpen(self, View)
+            end
+        end)
+    
+        if not Ok then
+            local View = self._view
+            self._view = nil
+            if View then ReleaseView(View) end
+            Gui:Destroy()
+            error(Error, 2)
+        end
+        return Gui
+    end
+    
+    function Popup._getGui(self: PopupObject): ScreenGui?
+        local View = self._view
+        return if View then View.Gui else nil
+    end
+    
+    function Popup.GetTitle(self: PopupObject): string
+        return self._settings.Title
+    end
+    
+    function Popup.GetDescription(self: PopupObject): string
+        return self._settings.Description
+    end
+    
+    function Popup.GetIcon(self: PopupObject): string?
+        return self._settings.Icon
+    end
+    
+    function Popup.GetImage(self: PopupObject): string?
+        return self._settings.Image
+    end
+    
+    function Popup.GetSize(self: PopupObject): Vector2
+        return self._settings.Size
+    end
+    
+    function Popup.GetMinSize(self: PopupObject): Vector2
+        return self._settings.MinSize
+    end
+    
+    function Popup.GetMaxSize(self: PopupObject): Vector2?
+        return self._settings.MaxSize
+    end
+    
+    function Popup.GetPosition(self: PopupObject): Vector2?
+        return self._settings.Position
+    end
+    
+    function Popup.IsDraggable(self: PopupObject): boolean
+        return self._settings.Draggable
+    end
+    
+    function Popup.IsResizable(self: PopupObject): boolean
+        return self._settings.Resizable
+    end
+    
+    function Popup.GetButtons(self: PopupObject): { Button }
+        local Snapshot: { Button } = {}
+        for Index, Entry in ipairs(self._settings.Buttons) do
+            Snapshot[Index] = table.clone(Entry)
+        end
+        return Snapshot
+    end
+    
+    function Popup.GetTheme(self: PopupObject): string
+        return self._settings.Theme
+    end
+    
+    function Popup.GetPalette(self: PopupObject): Theme.Palette
+        return table.clone(self._palette)
+    end
+    
+    function Popup.GetState(self: PopupObject): State
+        return self._state
+    end
+    
+    function Popup.GetCloseReason(self: PopupObject): CloseReason?
+        return self._closeReason
+    end
+    
+    function Popup.IsVisible(self: PopupObject): boolean
+        return self._state == "Visible"
+    end
+    
+    function Popup.IsDestroyed(self: PopupObject): boolean
+        return self._state == "Destroyed"
+    end
+    
+    function Popup.SetTitle(self: PopupObject, Title: string): boolean
+        if self:IsDestroyed() or not NonBlank(Title) then
+            return false
+        end
+        self._settings.Title = Title
+        local View = self._view
+        if View then View.Title.Text = Title end
+        return true
+    end
+    
+    function Popup.SetDescription(self: PopupObject, Description: string): boolean
+        if self:IsDestroyed() or type(Description) ~= "string" then
+            return false
+        end
+        self._settings.Description = Description
+        local View = self._view
+        if View then
+            View.Description.Text = Description
+            View.Description.Visible = Description ~= ""
+        end
+        return true
+    end
+    
+    function Popup.SetTheme(self: PopupObject, Name: string): boolean
+        if self:IsDestroyed() or type(Name) ~= "string" or not Theme.Exists(Name) then
+            return false
+        end
+        self._palette = Theme.Resolve(Name, self._settings.Accent)
+        self._settings.Theme = Name
+        Paint(self)
+        return true
+    end
+    
+    -- Passing nil removes the override and restores the current theme's accent.
+    function Popup.SetAccent(self: PopupObject, Accent: Color3?): boolean
+        if self:IsDestroyed() or (Accent ~= nil and typeof(Accent) ~= "Color3") then
+            return false
+        end
+        self._palette = Theme.Resolve(self._settings.Theme, Accent)
+        self._settings.Accent = Accent
+        Paint(self)
+        return true
+    end
+    
+    -- Return true only when visibility changes.
+    function Popup.Show(self: PopupObject): boolean
+        if self._state ~= "Hidden" then
+            return false
+        end
+        self._state = "Visible"
+        local View = self._view
+        if View then
+            View.Gui.Enabled = true
+            Raise(View)
+            AnimateOpen(self, View)
+        end
+        return true
+    end
+    
+    function Popup.Hide(self: PopupObject): boolean
+        local View = self._view
+        if self._state ~= "Visible" or (View and View.Closing) then
+            return false
+        end
+        self._state = "Hidden"
+        if View then
+            View.Gesture = nil
+            Untrack(View)
+            Animation.Cancel(View.Scale)
+            View.Scale.Scale = 1
+            View.Gui.Enabled = false
+        end
+        return true
+    end
+    
+    function Popup.Toggle(self: PopupObject): boolean
+        if self:IsVisible() then
+            return self:Hide()
+        end
+        return self:Show()
+    end
+    
+    function Popup._setOwnerCleanup(self: PopupObject, Cleanup: () -> ())
+        assert(not self:IsDestroyed() and self._ownerCleanup == nil, "[AstralFlow] Popup already owned or destroyed")
+        self._ownerCleanup = Cleanup
+    end
+    
+    local function Finish(Self: PopupObject, Reason: CloseReason): boolean
+        if Self:IsDestroyed() then
+            return false
+        end
+    
+        Self._state = "Destroyed"
+        Self._closeReason = Reason
+        local Callback = Self._onClose
+        Self._onClose = nil
+        local OwnerCleanup = Self._ownerCleanup
+        Self._ownerCleanup = nil
+        table.clear(Self._settings.Buttons)
+    
+        local View = Self._view
+        Self._view = nil
+        if View then
+            ReleaseView(View)
+            View.Gui:Destroy()
+        end
+    
+        if OwnerCleanup then OwnerCleanup() end
+    
+        if Callback ~= nil then
+            local Ok = pcall(Callback, Reason)
+            if not Ok then
+                warn("[AstralFlow] Popup OnClose callback failed")
+            end
+        end
+        return true
+    end
+    
+    function Popup.Close(self: PopupObject): boolean
+        return Finish(self, "Closed")
+    end
+    
+    function Popup.Destroy(self: PopupObject): boolean
+        return Finish(self, "Destroyed")
+    end
+    
+    return Popup
 end
 
 -- Module: Themes/Dark
@@ -10239,6 +15872,10 @@ __modules["init"] = function()
     local Window = __require("Core/Window")
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
+    local Popup = __require("Overlays/Popup")
+    local PopupManager = __require("Core/PopupManager")
+    local GlobalNotificationManager = __require("Core/GlobalNotificationManager")
+    local NotificationManager = __require("Core/NotificationManager")
     
     local Library = {}
     
@@ -10246,11 +15883,34 @@ __modules["init"] = function()
     Library.Version = "0.1.0-alpha"
     
     export type WindowConfig = Window.Config
-    export type WindowObject = typeof(Window.new({}))
+    export type WindowObject = Window.WindowObject
     export type Palette = Theme.Palette
+    export type DialogConfig = Window.DialogConfig
+    export type DialogObject = Window.DialogObject
+    export type PopupConfig = Popup.Config
+    export type PopupObject = Popup.PopupObject
+    export type NotificationConfig = GlobalNotificationManager.NotificationConfig
+    export type NotificationObject = GlobalNotificationManager.NotificationObject
     
+    export type NotificationConfiguration = {
+        Theme: string?,
+        Accent: Color3?,
+        MaxVisibleNotifications: number?,
+    }
+    
+    local GlobalThemeOverride: string? = nil
+    local GlobalAccentOverride: Color3? = nil
     local Windows: { WindowObject } = {}
     local DefaultTheme = "Dark"
+    local Popups = PopupManager.new()
+    local GlobalNotifications = GlobalNotificationManager.new(Theme.Get(DefaultTheme))
+    local DestroyingAll = false
+    local DestroyGeneration = 0
+    local SharedNotificationAPI: Window.NotificationAPI
+    
+    local function ResolveGlobalPalette(): Palette
+        return Theme.Resolve(GlobalThemeOverride or DefaultTheme, GlobalAccentOverride)
+    end
     
     local function RemoveWindow(Object: WindowObject)
         local Index = table.find(Windows, Object)
@@ -10274,13 +15934,26 @@ __modules["init"] = function()
         Config: WindowConfig?
     ): WindowObject
     
+        assert(not DestroyingAll, "[AstralFlow] Cannot create a Window during library cleanup")
+        local Generation = DestroyGeneration
         local Settings: WindowConfig = table.clone(Config or {})
     
         if Settings.Theme == nil then
             Settings.Theme = DefaultTheme
         end
     
-        local Object = Window.new(Settings)
+        -- Legacy constructor capacity is an explicit update to the shared queue.
+        local RequestedCapacity = Settings.MaxVisibleNotifications
+        if RequestedCapacity ~= nil then
+            assert(not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during cleanup")
+            NotificationManager.ResolveCapacity(RequestedCapacity)
+        end
+    
+        local Object = Window.new(Settings, SharedNotificationAPI)
+        if Generation ~= DestroyGeneration or DestroyingAll then
+            Object:Close()
+            error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
+        end
     
         table.insert(Windows, Object)
     
@@ -10291,6 +15964,10 @@ __modules["init"] = function()
                 Object:Close()
             end
         end)
+    
+        if RequestedCapacity ~= nil then
+            self:SetMaxVisibleNotifications(RequestedCapacity)
+        end
     
         return Object
     end
@@ -10307,16 +15984,193 @@ __modules["init"] = function()
         return #Windows
     end
     
-    function Library:DestroyAll()
-        local Snapshot = table.clone(Windows)
+    -- Global notification management
     
+    function Library:Notify(Config: NotificationConfig?): NotificationObject
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot create a notification during cleanup")
+        if GlobalNotifications:GetNotificationCount() == 0 then
+            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        end
+        return GlobalNotifications:Notify(Config)
+    end
+    
+    function Library:GetNotifications(): { NotificationObject }
+        return GlobalNotifications:GetNotifications()
+    end
+    
+    function Library:GetNotificationCount(): number
+        return GlobalNotifications:GetNotificationCount()
+    end
+    
+    function Library:GetVisibleNotifications(): { NotificationObject }
+        return GlobalNotifications:GetVisibleNotifications()
+    end
+    
+    function Library:GetVisibleNotificationCount(): number
+        return GlobalNotifications:GetVisibleNotificationCount()
+    end
+    
+    function Library:GetQueuedNotifications(): { NotificationObject }
+        return GlobalNotifications:GetQueuedNotifications()
+    end
+    
+    function Library:GetQueuedNotificationCount(): number
+        return GlobalNotifications:GetQueuedNotificationCount()
+    end
+    
+    function Library:GetMaxVisibleNotifications(): number
+        return GlobalNotifications:GetMaxVisibleNotifications()
+    end
+    
+    function Library:ClearNotifications()
+        GlobalNotifications:ClearNotifications()
+    end
+    
+    function Library:SetMaxVisibleNotifications(Value: number)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
+        GlobalNotifications:SetMaxVisibleNotifications(Value)
+    end
+    
+    -- Global notification configuration
+    
+    function Library:ConfigureNotifications(Config: NotificationConfiguration)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
+        assert(type(Config) == "table", "[AstralFlow] Notification configuration must be a table")
+    
+        -- Validate the entire patch before changing any state.
+        for Key in pairs(Config) do
+            assert(Key == "Theme" or Key == "Accent" or Key == "MaxVisibleNotifications",
+                "[AstralFlow] Unknown notification configuration property: " .. tostring(Key))
+        end
+    
+        local NextTheme = GlobalThemeOverride
+        local NextAccent = GlobalAccentOverride
+        local NextCapacity = GlobalNotifications:GetMaxVisibleNotifications()
+    
+        if Config.Theme ~= nil then
+            assert(type(Config.Theme) == "string" and Theme.Exists(Config.Theme),
+                "[AstralFlow] Invalid global notification theme")
+            NextTheme = Config.Theme
+        end
+        if Config.Accent ~= nil then
+            assert(typeof(Config.Accent) == "Color3", "[AstralFlow] Accent must be a Color3")
+            NextAccent = Config.Accent
+        end
+        if Config.MaxVisibleNotifications ~= nil then
+            NextCapacity = NotificationManager.ResolveCapacity(Config.MaxVisibleNotifications)
+        end
+    
+        local ChangesPalette = Config.Theme ~= nil or Config.Accent ~= nil
+        local NextPalette = Theme.Resolve(NextTheme or DefaultTheme, NextAccent)
+        GlobalThemeOverride = NextTheme
+        GlobalAccentOverride = NextAccent
+    
+        -- Recolor queued objects before a capacity increase promotes them.
+        if ChangesPalette then GlobalNotifications:SetPalette(NextPalette) end
+        if Config.MaxVisibleNotifications ~= nil then
+            GlobalNotifications:SetMaxVisibleNotifications(NextCapacity)
+        end
+    end
+    
+    function Library:GetNotificationConfiguration(): NotificationConfiguration
+        return {
+            Theme = GlobalThemeOverride,
+            Accent = GlobalAccentOverride,
+            MaxVisibleNotifications = GlobalNotifications:GetMaxVisibleNotifications(),
+        }
+    end
+    
+    function Library:ResetNotificationConfiguration()
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
+        GlobalThemeOverride = nil
+        GlobalAccentOverride = nil
+        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        GlobalNotifications:SetMaxVisibleNotifications(NotificationManager.ResolveCapacity(nil))
+    end
+    
+    -- Window compatibility methods use this same library-level notification API.
+    SharedNotificationAPI = {
+        Notify = function(Config: NotificationConfig?)
+            return Library:Notify(Config)
+        end,
+        GetNotifications = function()
+            return Library:GetNotifications()
+        end,
+        GetNotificationCount = function()
+            return Library:GetNotificationCount()
+        end,
+        ClearNotifications = function()
+            return Library:ClearNotifications()
+        end,
+        SetMaxVisibleNotifications = function(Value: number)
+            return Library:SetMaxVisibleNotifications(Value)
+        end,
+        GetMaxVisibleNotifications = function()
+            return Library:GetMaxVisibleNotifications()
+        end,
+        GetVisibleNotifications = function()
+            return Library:GetVisibleNotifications()
+        end,
+        GetVisibleNotificationCount = function()
+            return Library:GetVisibleNotificationCount()
+        end,
+        GetQueuedNotifications = function()
+            return Library:GetQueuedNotifications()
+        end,
+        GetQueuedNotificationCount = function()
+            return Library:GetQueuedNotificationCount()
+        end,
+    }
+    
+    -- Popup management
+    
+    function Library:CreatePopup(Config: PopupConfig?): PopupObject
+        assert(not DestroyingAll, "[AstralFlow] Cannot create a Popup during library cleanup")
+        return Popups:Create(Config, DefaultTheme)
+    end
+    
+    -- Concise overlay factory; shares the existing validation, registry and cleanup.
+    function Library:Popup(Config: PopupConfig?): PopupObject
+        return self:CreatePopup(Config)
+    end
+    
+    function Library:GetPopups(): { PopupObject }
+        return Popups:GetPopups()
+    end
+    
+    function Library:GetPopupCount(): number
+        return Popups:GetCount()
+    end
+    
+    function Library:DestroyAllPopups()
+        Popups:DestroyAll()
+    end
+    
+    function Library:DestroyAll()
+        if DestroyingAll then return end
+        DestroyingAll = true
+        DestroyGeneration += 1
+        local Snapshot = table.clone(Windows)
         table.clear(Windows)
+    
+        local Failed = false
+        local FirstError: any = nil
+        local function Record(Ok: boolean, Problem: any)
+            if not Ok and not Failed then
+                Failed = true
+                FirstError = Problem
+            end
+        end
     
         for _, Object in Snapshot do
             if not Object.IsClosed then
-                Object:Close()
+                Record(pcall(Object.Close, Object))
             end
         end
+        Record(pcall(Popups.DestroyAll, Popups))
+        Record(pcall(GlobalNotifications.Reset, GlobalNotifications))
+        DestroyingAll = false
+        if Failed then error(FirstError, 2) end
     end
     
     -- Theme management
@@ -10337,12 +16191,16 @@ __modules["init"] = function()
     end
     
     function Library:SetDefaultTheme(Name: string)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change theme during cleanup")
         assert(
             Theme.Exists(Name),
             "[AstralFlow] Unknown theme: " .. Name
         )
     
         DefaultTheme = Name
+        if GlobalNotifications:GetNotificationCount() == 0 then
+            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        end
     end
     
     function Library:GetDefaultTheme(): string
@@ -10351,8 +16209,12 @@ __modules["init"] = function()
     
     function Library:SetTheme(Name: string)
         self:SetDefaultTheme(Name)
+        GlobalNotifications:SetPalette(ResolveGlobalPalette())
     
         for _, Object in self:GetWindows() do
+            Object:SetTheme(Name)
+        end
+        for _, Object in self:GetPopups() do
             Object:SetTheme(Name)
         end
     end
