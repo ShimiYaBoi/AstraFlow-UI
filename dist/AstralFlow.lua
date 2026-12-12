@@ -5403,6 +5403,309 @@ __modules["Components/Paragraph"] = function()
     return Paragraph
 end
 
+-- Module: Components/ProgressBar
+__modules["Components/ProgressBar"] = function()
+    
+    -- AstralFlow UI | Stage 10.5.6 — public API and lifecycle
+    local BaseComponent=__require("Components/BaseComponent")
+    local ValueModel=__require("Core/ProgressBarValue")
+    local Theme=__require("Core/Theme")
+    local UI=__require("Utilities/Instance")
+    local Icons=__require("Utilities/Icons")
+    
+    local Animation=__require("Utilities/Tween")
+    
+    local ProgressBar={}
+    export type Config=ValueModel.Config
+    export type ProgressBarObject=BaseComponent.ComponentObject & {
+        Description: string?, Icon: string?,
+        GetValue: (ProgressBarObject)->number,
+        GetDefault: (ProgressBarObject)->number,
+        SetValue: (ProgressBarObject,number,boolean?)->boolean,
+        Increment: (ProgressBarObject,number?,boolean?)->boolean,
+        Decrement: (ProgressBarObject,number?,boolean?)->boolean,
+        Reset: (ProgressBarObject,boolean?)->boolean,
+        Complete: (ProgressBarObject,boolean?)->boolean,
+        IsComplete: (ProgressBarObject)->boolean,
+        GetRange: (ProgressBarObject)->(number,number),
+        SetRange: (ProgressBarObject,number,number,boolean?)->boolean,
+        GetProgress: (ProgressBarObject)->number,
+        SetProgress: (ProgressBarObject,number,boolean?)->boolean,
+        GetPercentage: (ProgressBarObject)->number,
+        SetPercentage: (ProgressBarObject,number,boolean?)->boolean,
+        SetDisplayMode: (ProgressBarObject,ValueModel.DisplayMode)->(),
+        GetDisplayMode: (ProgressBarObject)->ValueModel.DisplayMode,
+        SetSuffix: (ProgressBarObject,string)->(),
+        SetPrecision: (ProgressBarObject,number)->(),
+        SetAnimated: (ProgressBarObject,boolean)->(),
+        SetAnimationDuration: (ProgressBarObject,number)->(),
+        SetColor: (ProgressBarObject,Color3?)->(),
+        GetColor: (ProgressBarObject)->Color3,
+        SetIndeterminate: (ProgressBarObject,boolean)->(),
+        IsIndeterminate: (ProgressBarObject)->boolean,
+        SetName: (ProgressBarObject,string)->(),
+        SetDescription: (ProgressBarObject,string?)->(),
+        SetIcon: (ProgressBarObject,string?)->(),
+        SetCallback: (ProgressBarObject,ValueModel.Callback?)->(),
+    }
+    function ProgressBar.new(Config: Config,Parent: Instance,Palette: Theme.Palette): ProgressBarObject
+        ValueModel.ValidateConfig(Config)
+        local Model=ValueModel.new(Config)
+        local Callback=Config.Callback
+        Model:SetCallback(nil)
+        local Root=UI.Create("Frame",{Name=Config.Name.."ProgressBar",Size=UDim2.new(1,0,0,60),
+            BackgroundColor3=Palette.Input,BorderSizePixel=0,ClipsDescendants=true},Parent) :: Frame
+        UI.Corner(Root,7)
+        local Stroke=UI.Stroke(Root,Palette.Border,1,.2)
+        local Icon=UI.Create("ImageLabel",{Name="Icon",Position=UDim2.fromOffset(12,12),
+            Size=UDim2.fromOffset(18,18),BackgroundTransparency=1,ScaleType=Enum.ScaleType.Fit,
+            Visible=false,Active=false},Root) :: ImageLabel
+        local Title=UI.Create("TextLabel",{Name="Title",Position=UDim2.fromOffset(12,10),
+            Size=UDim2.new(1,-100,0,20),Text=Config.Name,Font=Enum.Font.GothamMedium,
+            TextSize=13,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
+            BackgroundTransparency=1},Root) :: TextLabel
+        local Description=UI.Create("TextLabel",{Name="Description",Position=UDim2.fromOffset(12,29),
+            Size=UDim2.new(1,-100,0,18),Text=Config.Description or "",Font=Enum.Font.Gotham,
+            TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
+            BackgroundTransparency=1},Root) :: TextLabel
+        local Display=UI.Create("TextLabel",{Name="Display",AnchorPoint=Vector2.new(1,0),
+            Position=UDim2.new(1,-12,0,10),Size=UDim2.new(.35,0,0,20),
+            Text="",Font=Enum.Font.GothamMedium,TextSize=12,
+            TextXAlignment=Enum.TextXAlignment.Right,TextTruncate=Enum.TextTruncate.AtEnd,
+            BackgroundTransparency=1},Root) :: TextLabel
+        local Track=UI.Create("Frame",{Name="Track",Position=UDim2.new(0,12,1,-20),
+            Size=UDim2.new(1,-24,0,8),BackgroundColor3=Palette.Surface,BorderSizePixel=0,
+            ClipsDescendants=true,Active=false},Root) :: Frame
+        UI.Corner(Track,4)
+        local Fill=UI.Create("Frame",{Name="Fill",Size=UDim2.new(0,0,1,0),
+            BackgroundColor3=Palette.Accent,BorderSizePixel=0,Active=false},Track) :: Frame
+        UI.Corner(Fill,4)
+        local Segment=UI.Create("Frame",{Name="Indeterminate",Size=UDim2.fromScale(.3,1),
+            Position=UDim2.fromScale(.35,0),BackgroundColor3=Palette.Accent,
+            BorderSizePixel=0,Visible=false,Active=false},Track) :: Frame
+        UI.Corner(Segment,4)
+        local Object=BaseComponent.new(Config,"ProgressBar",Root,Palette) :: any
+        Object.Description=Config.Description
+        Object.Icon=Config.Icon
+        local Animated=Config.Animated~=false
+        local Duration=Config.AnimationDuration or .25
+        local CustomColor=Config.Color
+        local Indeterminate=Config.Indeterminate==true
+        local function VisibleInTree(): boolean
+            local A: Instance?=Root
+            while A do
+                if A:IsA("GuiObject") and not A.Visible then return false end
+                if A:IsA("ScreenGui") and not A.Enabled then return false end
+                A=A.Parent
+            end
+            return true
+        end
+        local function CanAnimate(): boolean
+            return Animated and Duration>0 and Object:IsEnabled() and VisibleInTree()
+        end
+        local function Layout()
+            local HasDescription=Object.Description~=nil and Object.Description~=""
+            local Left=if Icon.Visible then 38 else 12
+            Root.Size=UDim2.new(1,0,0,if HasDescription then 78 else 60)
+            Title.Position=UDim2.fromOffset(Left,10)
+            Title.Size=if Model:GetDisplayMode()=="None" then UDim2.new(1,-Left-12,0,20) else UDim2.new(.65,-Left-18,0,20)
+            Description.Position=UDim2.fromOffset(Left,29)
+            Description.Size=UDim2.new(1,-Left-12,0,18)
+            Description.Visible=HasDescription
+        end
+        local function RefreshDisplay()
+            Display.Text=if Indeterminate and Model:GetDisplayMode()~="None" then "Loading..." else Model:GetDisplayText()
+            Display.Visible=Model:GetDisplayMode()~="None"
+        end
+        local function Snap()
+            Animation.Cancel(Fill)
+            Fill.Size=UDim2.fromScale(Model:GetProgress(),1)
+            Fill.Visible=not Indeterminate and Model:GetProgress()>0
+        end
+        local function Refresh(Animate: boolean)
+            RefreshDisplay()
+            local Goal=UDim2.fromScale(Model:GetProgress(),1)
+            if not Indeterminate and Animate and CanAnimate() and Fill.Size~=Goal then
+                Fill.Visible=true
+                Animation.Play(Fill,{Size=Goal},TweenInfo.new(Duration,Enum.EasingStyle.Quad,Enum.EasingDirection.Out))
+            else
+                Snap()
+            end
+        end
+        local function UpdateSegment()
+            if not Indeterminate then
+                Animation.Cancel(Segment)
+                Segment.Visible=false
+                return
+            end
+            Segment.Visible=true
+            if CanAnimate() then
+                if not Animation.IsAnimating(Segment) then
+                    Segment.Position=UDim2.fromScale(-.3,0)
+                    Animation.Play(Segment,{Position=UDim2.fromScale(1,0)},
+                        TweenInfo.new(1.4,Enum.EasingStyle.Linear,Enum.EasingDirection.Out,-1,false))
+                end
+            else
+                Animation.Cancel(Segment)
+                Segment.Position=UDim2.fromScale(.35,0)
+            end
+        end
+        local function Style()
+            local C=Object:GetPalette()
+            local Enabled=Object:IsEnabled()
+            Root.BackgroundColor3=C.Input
+            Stroke.Color=C.Border
+            Title.TextColor3=if Enabled then C.Text else C.Muted
+            Description.TextColor3=C.Muted
+            local Effective=CustomColor or C.Accent
+            Icon.ImageColor3=if Enabled then Effective else C.Muted
+            Display.TextColor3=if Enabled then Effective else C.Muted
+            Track.BackgroundColor3=C.Surface
+            Fill.BackgroundColor3=if Enabled then Effective else C.Muted
+            Segment.BackgroundColor3=Fill.BackgroundColor3
+        end
+        local function Update(Silent: boolean?,Operation: (()->boolean)): boolean
+            if Object:IsDestroyed() then return false end
+            assert(Silent==nil or type(Silent)=="boolean","[AstralFlow] Silent must be a boolean")
+            local Before=Model:GetValue()
+            local PreviousProgress=Model:GetProgress()
+            local Result=Operation()
+            if Model:GetProgress()~=PreviousProgress then Refresh(true) else RefreshDisplay() end
+            if Model:GetValue()~=Before and not Silent then Object:_invokeCallback(Callback,Model:GetValue()) end
+            return Result
+        end
+        function Object:GetValue() return Model:GetValue() end
+        function Object:GetDefault() return Model:GetDefault() end
+        function Object:GetRange() return Model:GetRange() end
+        function Object:GetProgress() return Model:GetProgress() end
+        function Object:GetPercentage() return Model:GetPercentage() end
+        function Object:IsComplete() return Model:IsComplete() end
+        function Object:SetValue(V: number,Silent: boolean?) return Update(Silent,function() return Model:SetValue(V,true) end) end
+        function Object:Increment(N: number?,Silent: boolean?) return Update(Silent,function() return Model:Increment(N,true) end) end
+        function Object:Decrement(N: number?,Silent: boolean?) return Update(Silent,function() return Model:Decrement(N,true) end) end
+        function Object:Reset(Silent: boolean?) return Update(Silent,function() return Model:Reset(true) end) end
+        function Object:Complete(Silent: boolean?) return Update(Silent,function() return Model:Complete(true) end) end
+        function Object:SetRange(A: number,B: number,Silent: boolean?) return Update(Silent,function() return Model:SetRange(A,B,true) end) end
+        function Object:SetProgress(V: number,Silent: boolean?) return Update(Silent,function() return Model:SetProgress(V,true) end) end
+        function Object:SetPercentage(V: number,Silent: boolean?) return Update(Silent,function() return Model:SetPercentage(V,true) end) end
+        function Object:GetDisplayMode() return Model:GetDisplayMode() end
+        function Object:SetDisplayMode(Value: ValueModel.DisplayMode)
+            if self:IsDestroyed() then return end
+            Model:SetDisplayMode(Value); RefreshDisplay(); Layout()
+        end
+        function Object:SetSuffix(Value: string)
+            if self:IsDestroyed() then return end
+            Model:SetSuffix(Value); RefreshDisplay()
+        end
+        function Object:SetPrecision(Value: number)
+            if self:IsDestroyed() then return end
+            Model:SetPrecision(Value); RefreshDisplay()
+        end
+        function Object:SetAnimated(Value: boolean)
+            if self:IsDestroyed() then return end
+            assert(type(Value)=="boolean","[AstralFlow] Invalid Animated")
+            Animated=Value
+            if not Animated then Snap() end
+            UpdateSegment()
+        end
+        function Object:SetAnimationDuration(Value: number)
+            if self:IsDestroyed() then return end
+            assert(type(Value)=="number" and Value>=0 and Value<math.huge,"[AstralFlow] Invalid AnimationDuration")
+            Duration=Value
+            if Duration==0 then Snap() end
+            UpdateSegment()
+        end
+        function Object:GetColor(): Color3 return CustomColor or self:GetPalette().Accent end
+        function Object:SetColor(Value: Color3?)
+            if self:IsDestroyed() then return end
+            assert(Value==nil or (typeof(Value)=="Color3" and Value.R>=0 and Value.R<=1
+                and Value.G>=0 and Value.G<=1 and Value.B>=0 and Value.B<=1),"[AstralFlow] Invalid Color")
+            CustomColor=Value
+            Style()
+        end
+        function Object:IsIndeterminate(): boolean return not self:IsDestroyed() and Indeterminate end
+        function Object:SetIndeterminate(Value: boolean)
+            if self:IsDestroyed() then return end
+            assert(type(Value)=="boolean","[AstralFlow] Invalid Indeterminate")
+            if Value==Indeterminate then return end
+            Indeterminate=Value
+            Refresh(false)
+            UpdateSegment()
+        end
+        function Object:_isIndeterminateAnimating(): boolean
+            return not self:IsDestroyed() and Animation.IsAnimating(Segment)
+        end
+        function Object:_isProgressAnimating(): boolean return not self:IsDestroyed() and Animation.IsAnimating(Fill) end
+        function Object:SetVisible(Value: boolean)
+            BaseComponent.SetVisible(self,Value)
+            if not self:IsDestroyed() then
+                if not Value then Snap() end
+                UpdateSegment()
+            end
+        end
+        function Object:SetName(Value: string)
+            if self:IsDestroyed() then return end
+            assert(type(Value)=="string" and #Value>0,"[AstralFlow] Invalid name")
+            self.Name=Value; Root.Name=Value.."ProgressBar"; Title.Text=Value
+        end
+        function Object:SetDescription(Value: string?)
+            if self:IsDestroyed() then return end
+            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
+            self.Description=Value; Description.Text=Value or ""; Layout()
+        end
+        function Object:SetIcon(Value: string?)
+            if self:IsDestroyed() then return end
+            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid icon")
+            self.Icon=Value
+            local Data=Icons.Get(Value)
+            Icon.Image=if Data then Data.Image else ""
+            Icon.ImageRectSize=if Data then Data.ImageRectSize else Vector2.zero
+            Icon.ImageRectOffset=if Data then Data.ImageRectOffset else Vector2.zero
+            Icon.Visible=Data~=nil
+            Layout()
+        end
+        function Object:SetCallback(Value: ValueModel.Callback?)
+            if self:IsDestroyed() then return end
+            assert(Value==nil or type(Value)=="function","[AstralFlow] Invalid Callback")
+            Callback=Value
+        end
+        function Object:_dispose(DestroyRoot: boolean)
+            if self:IsDestroyed() then return end
+            Animation.Cancel(Segment)
+            Callback=nil; Model:Destroy()
+            BaseComponent._dispose(self,DestroyRoot)
+        end
+        Object:_setThemeHandler(Style)
+        Object:_setEnabledHandler(function(Enabled: boolean)
+            Style()
+            if not Enabled then Snap() end
+            UpdateSegment()
+        end)
+        Object:_trackConnection(Fill:GetPropertyChangedSignal("Size"):Connect(function()
+            Fill.Visible=not Indeterminate and Fill.Size.X.Scale>0
+        end))
+        local A: Instance?=Root
+        local function OnVisibility()
+            if Object:IsDestroyed() then return end
+            if not VisibleInTree() then Snap() end
+            UpdateSegment()
+        end
+        while A do
+            if A:IsA("GuiObject") then
+                Object:_trackConnection(A:GetPropertyChangedSignal("Visible"):Connect(OnVisibility))
+            elseif A:IsA("ScreenGui") then
+                Object:_trackConnection(A:GetPropertyChangedSignal("Enabled"):Connect(OnVisibility))
+            end
+            A=A.Parent
+        end
+        Object:SetIcon(Config.Icon)
+        Refresh(false)
+        UpdateSegment()
+        return Object :: ProgressBarObject
+    end
+    return ProgressBar
+end
+
 -- Module: Components/Slider
 __modules["Components/Slider"] = function()
     
@@ -8912,6 +9215,189 @@ __modules["Core/PopupManager"] = function()
     return PopupManager
 end
 
+-- Module: Core/ProgressBarValue
+__modules["Core/ProgressBarValue"] = function()
+    
+    -- AstralFlow UI | Stage 10.5.2 — ProgressBar value model
+    local ProgressBarValue = {}
+    ProgressBarValue.__index = ProgressBarValue
+    
+    export type DisplayMode = "Percentage" | "Fraction" | "Value" | "None"
+    export type Callback = (number) -> ()
+    export type Config = {
+        Name: string, Description: string?, Icon: string?,
+        Min: number?, Max: number?, Default: number?,
+        DisplayMode: DisplayMode?, Suffix: string?, Precision: number?,
+        Color: Color3?, Animated: boolean?, AnimationDuration: number?,
+        Indeterminate: boolean?, Visible: boolean?, Enabled: boolean?, Callback: Callback?,
+    }
+    export type Model = typeof(setmetatable({} :: {
+        _min: number, _max: number, _default: number, _value: number,
+        _displayMode: DisplayMode, _suffix: string, _precision: number,
+        _callback: Callback?, _destroyed: boolean,
+    }, ProgressBarValue))
+    
+    local function Finite(Value: any): boolean
+        return type(Value)=="number" and Value==Value and math.abs(Value)<math.huge
+    end
+    local function Number(Value: any): number
+        assert(Finite(Value),"[AstralFlow] ProgressBar requires a finite number")
+        return Value
+    end
+    local function SilentFlag(Silent: boolean?)
+        assert(Silent==nil or type(Silent)=="boolean","[AstralFlow] Silent must be a boolean")
+    end
+    local function Range(Min: number,Max: number)
+        assert(Finite(Min) and Finite(Max) and Min<Max and Finite(Max-Min),
+            "[AstralFlow] ProgressBar requires a finite, increasing range")
+    end
+    local function Mode(Value: any): DisplayMode
+        assert(Value=="Percentage" or Value=="Fraction" or Value=="Value" or Value=="None",
+            "[AstralFlow] Invalid ProgressBar DisplayMode")
+        return Value
+    end
+    local function Precision(Value: any): number
+        assert(Finite(Value) and Value>=0 and Value<=6 and Value%1==0,
+            "[AstralFlow] Precision must be an integer from 0 to 6")
+        return Value
+    end
+    local function Amount(Value: number?): number
+        local N=if Value==nil then 1 else Number(Value)
+        assert(N>=0,"[AstralFlow] ProgressBar amount must be nonnegative")
+        return N
+    end
+    function ProgressBarValue.ValidateConfig(Config: Config)
+        assert(type(Config)=="table" and type(Config.Name)=="string" and #Config.Name>0,
+            "[AstralFlow] ProgressBar requires a valid name")
+        assert(Config.Description==nil or type(Config.Description)=="string","[AstralFlow] Invalid Description")
+        assert(Config.Icon==nil or type(Config.Icon)=="string","[AstralFlow] Invalid Icon")
+        assert(Config.Visible==nil or type(Config.Visible)=="boolean","[AstralFlow] Invalid Visible")
+        assert(Config.Enabled==nil or type(Config.Enabled)=="boolean","[AstralFlow] Invalid Enabled")
+        assert(Config.Callback==nil or type(Config.Callback)=="function","[AstralFlow] Invalid Callback")
+        assert(Config.Suffix==nil or type(Config.Suffix)=="string","[AstralFlow] Invalid Suffix")
+        assert(Config.Animated==nil or type(Config.Animated)=="boolean","[AstralFlow] Invalid Animated")
+        assert(Config.Indeterminate==nil or type(Config.Indeterminate)=="boolean","[AstralFlow] Invalid Indeterminate")
+        if Config.Color~=nil then
+            local C=Config.Color
+            assert(typeof(C)=="Color3" and C.R>=0 and C.R<=1 and C.G>=0 and C.G<=1 and C.B>=0 and C.B<=1,
+                "[AstralFlow] Invalid Color")
+        end
+        if Config.AnimationDuration~=nil then
+            assert(Finite(Config.AnimationDuration) and Config.AnimationDuration>=0,
+                "[AstralFlow] AnimationDuration must be finite and nonnegative")
+        end
+        Range(if Config.Min==nil then 0 else Config.Min,if Config.Max==nil then 100 else Config.Max)
+        if Config.Default~=nil then Number(Config.Default) end
+        if Config.DisplayMode~=nil then Mode(Config.DisplayMode) end
+        if Config.Precision~=nil then Precision(Config.Precision) end
+    end
+    function ProgressBarValue.new(Config: Config): Model
+        ProgressBarValue.ValidateConfig(Config)
+        local Min,Max=Config.Min or 0,Config.Max or 100
+        local Default=math.clamp(Config.Default or Min,Min,Max)
+        return setmetatable({
+            _min=Min,_max=Max,_default=Default,_value=Default,
+            _displayMode=Config.DisplayMode or "Percentage",_suffix=Config.Suffix or "",
+            _precision=Config.Precision or 0,_callback=Config.Callback,_destroyed=false,
+        },ProgressBarValue)
+    end
+    function ProgressBarValue.GetValue(self: Model): number return self._value end
+    function ProgressBarValue.GetDefault(self: Model): number return self._default end
+    function ProgressBarValue.GetRange(self: Model): (number,number) return self._min,self._max end
+    function ProgressBarValue.GetProgress(self: Model): number
+        return (self._value-self._min)/(self._max-self._min)
+    end
+    function ProgressBarValue.GetPercentage(self: Model): number return self:GetProgress()*100 end
+    function ProgressBarValue.IsComplete(self: Model): boolean return self._value==self._max end
+    
+    local function Commit(self: Model,Value: number,Silent: boolean?): boolean
+        if self._value==Value then return false end
+        self._value=Value
+        if not Silent and self._callback then
+            local Ok,Problem=pcall(self._callback,Value)
+            if not Ok then warn("[AstralFlow] ProgressBar Callback failed: "..tostring(Problem)) end
+        end
+        return true
+    end
+    function ProgressBarValue.SetValue(self: Model,Value: number,Silent: boolean?): boolean
+        if self._destroyed then return false end
+        SilentFlag(Silent)
+        return Commit(self,math.clamp(Number(Value),self._min,self._max),Silent)
+    end
+    function ProgressBarValue.Increment(self: Model,Step: number?,Silent: boolean?): boolean
+        if self._destroyed then return false end
+        SilentFlag(Silent)
+        local N=Amount(Step)
+        return Commit(self,math.min(self._max,self._value+N),Silent)
+    end
+    function ProgressBarValue.Decrement(self: Model,Step: number?,Silent: boolean?): boolean
+        if self._destroyed then return false end
+        SilentFlag(Silent)
+        local N=Amount(Step)
+        return Commit(self,math.max(self._min,self._value-N),Silent)
+    end
+    function ProgressBarValue.Reset(self: Model,Silent: boolean?): boolean
+        return self:SetValue(self._default,Silent)
+    end
+    function ProgressBarValue.Complete(self: Model,Silent: boolean?): boolean
+        return self:SetValue(self._max,Silent)
+    end
+    function ProgressBarValue.SetRange(self: Model,Min: number,Max: number,Silent: boolean?): boolean
+        if self._destroyed then return false end
+        SilentFlag(Silent)
+        Range(Min,Max)
+        if self._min==Min and self._max==Max then return false end
+        self._min,self._max=Min,Max
+        -- Keep the original configured default; Reset clamps it to the current range.
+        Commit(self,math.clamp(self._value,Min,Max),Silent)
+        return true
+    end
+    function ProgressBarValue.SetProgress(self: Model,Progress: number,Silent: boolean?): boolean
+        if self._destroyed then return false end
+        SilentFlag(Silent)
+        local P=math.clamp(Number(Progress),0,1)
+        local V=if P==0 then self._min elseif P==1 then self._max else self._min+(self._max-self._min)*P
+        return self:SetValue(V,Silent)
+    end
+    function ProgressBarValue.SetPercentage(self: Model,Percentage: number,Silent: boolean?): boolean
+        if self._destroyed then return false end
+        return self:SetProgress(Number(Percentage)/100,Silent)
+    end
+    function ProgressBarValue.GetDisplayMode(self: Model): DisplayMode return self._displayMode end
+    function ProgressBarValue.SetDisplayMode(self: Model,Value: DisplayMode)
+        if not self._destroyed then self._displayMode=Mode(Value) end
+    end
+    function ProgressBarValue.SetSuffix(self: Model,Value: string)
+        if self._destroyed then return end
+        assert(type(Value)=="string","[AstralFlow] Invalid Suffix")
+        self._suffix=Value
+    end
+    function ProgressBarValue.SetPrecision(self: Model,Value: number)
+        if not self._destroyed then self._precision=Precision(Value) end
+    end
+    function ProgressBarValue.GetDisplayText(self: Model): string
+        local function Format(V: number): string
+            local Result=string.format("%."..self._precision.."f",V)
+            if tonumber(Result)==0 then Result=string.gsub(Result,"^-","") end
+            return Result
+        end
+        if self._displayMode=="None" then return "" end
+        if self._displayMode=="Percentage" then return Format(self:GetPercentage()).."%" end
+        if self._displayMode=="Fraction" then return Format(self._value).." / "..Format(self._max)..self._suffix end
+        return Format(self._value)..self._suffix
+    end
+    function ProgressBarValue.SetCallback(self: Model,Value: Callback?)
+        if self._destroyed then return end
+        assert(Value==nil or type(Value)=="function","[AstralFlow] Invalid Callback")
+        self._callback=Value
+    end
+    function ProgressBarValue.Destroy(self: Model)
+        self._destroyed=true
+        self._callback=nil
+    end
+    return ProgressBarValue
+end
+
 -- Module: Core/Section
 __modules["Core/Section"] = function()
     
@@ -8933,6 +9419,8 @@ __modules["Core/Section"] = function()
     local Keybind = __require("Components/Keybind")
     
     local ColorPicker = __require("Components/ColorPicker")
+    
+    local ProgressBar = __require("Components/ProgressBar")
     
     local Section = {}
     Section.__index = Section
@@ -8992,6 +9480,9 @@ __modules["Core/Section"] = function()
     
     export type ColorPickerConfig = ColorPicker.Config
     export type ColorPickerObject = ColorPicker.ColorPickerObject
+    
+    export type ProgressBarConfig = ProgressBar.Config
+    export type ProgressBarObject = ProgressBar.ProgressBarObject
     
     function Section.new(
         Config: Config,
@@ -9389,6 +9880,13 @@ __modules["Core/Section"] = function()
     end
     
     Section.ColorPicker = Section.CreateColorPicker
+    
+    function Section:CreateProgressBar(Config: ProgressBarConfig): ProgressBarObject
+        assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ProgressBar in a destroyed section")
+        local Object = ProgressBar.new(Config, self.Content, self._palette)
+        self:_registerComponent(Object)
+        return Object
+    end
     
     -- Component management
     
