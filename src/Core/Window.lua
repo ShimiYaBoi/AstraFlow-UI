@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
+local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
 local NotificationManager = require(script.Parent.NotificationManager)
 
@@ -19,6 +20,7 @@ Window.__index = Window
 export type Config = {
     Title: string?,
     Subtitle: string?,
+    Icon: string?,
     Parent: Instance?,
     Size: Vector2?,
     MinSize: Vector2?,
@@ -67,6 +69,8 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_minimizeButton: TextButton,
 	_maximizeButton: TextButton,
 	_titleBar: Frame,
+    _titleIcon: ImageLabel,
+    _iconName: string?,
 	_title: TextLabel,
 	_subtitle: TextLabel,
 	_themeName: string,
@@ -244,6 +248,7 @@ end
 function Window:Dialog(Settings: DialogConfig?): DialogObject
     assert(not self.IsClosed, "[AstralFlow] Cannot open a dialog in a closed window")
     assert(not self.IsMinimized, "[AstralFlow] Cannot open a dialog in a minimized window")
+    assert(self:IsVisible(), "[AstralFlow] Cannot open a dialog in a hidden window")
     assert(not self._dialogTransition, "[AstralFlow] Dialog transition already in progress")
 
     -- Validate before replacing the old modal.
@@ -253,11 +258,11 @@ function Window:Dialog(Settings: DialogConfig?): DialogObject
 
     local Success, Result = pcall(function()
         self:_disposeActiveDialog("Replaced")
-        assert(not self.IsClosed and not self.IsMinimized,
+        assert(not self.IsClosed and not self.IsMinimized and self:IsVisible(),
             "[AstralFlow] Window became unavailable during dialog replacement")
 
         local Object = DialogOverlay._newResolved(Resolved, self._palette, self.Root)
-        if self.IsClosed or self.IsMinimized or Object:IsDestroyed() then
+        if self.IsClosed or self.IsMinimized or not self:IsVisible() or Object:IsDestroyed() then
             Object:Destroy()
             error("[AstralFlow] Window became unavailable during dialog creation")
         end
@@ -352,6 +357,27 @@ function Window:SetTitle(title: string)
 end
 
 
+-- Optional top-left title-bar icon; uses the same icon resolver as components.
+function Window:GetIcon(): string?
+    return self._iconName
+end
+
+function Window:SetIcon(Name: string?)
+    if self.IsClosed then return end
+    assert(Name == nil or type(Name) == "string", "[AstralFlow] Window Icon must be a string or nil")
+    local Data = Icons.Get(Name)
+    self._iconName = Name
+    self._titleIcon.Image = if Data then Data.Image else ""
+    self._titleIcon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+    self._titleIcon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+    self._titleIcon.Visible = Data ~= nil
+    local Left = if Data then 54 else 20
+    self._title.Position = UDim2.fromOffset(Left, 8)
+    self._subtitle.Position = UDim2.fromOffset(Left, 29)
+    self._title.Size = UDim2.new(1, -166 - (Left - 20), 0, 22)
+    self._subtitle.Size = UDim2.new(1, -166 - (Left - 20), 0, 14)
+end
+
 function Window:_updateControl(
 	button: TextButton,
 	animated: boolean
@@ -385,6 +411,7 @@ function Window:_applyTheme()
 
 	local palette = self._palette
 
+    Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
 	Animation.Play(self.Root, {
 		BackgroundColor3 = palette.Background,
 	}, "Normal")
@@ -482,6 +509,40 @@ function Window:ResetAccent()
 end
 
 
+-- Visibility is independent of minimization, maximization and destruction.
+function Window:IsVisible(): boolean
+    return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
+end
+
+function Window:Show(): boolean
+    if self.IsClosed or self:IsVisible() then return false end
+    self.Gui.Enabled = true
+    self.Root.Visible = true
+    return true
+end
+
+function Window:Hide(): boolean
+    if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
+    self:_cancelGesture()
+    self.Root.Visible = false
+
+    -- Release only input focus belonging to this window.
+    local Focused = UserInputService:GetFocusedTextBox()
+    if Focused and Focused:IsDescendantOf(self.Root) then
+        Focused:ReleaseFocus()
+    end
+    for _, Button in self._controls do
+        self._hovered[Button] = false
+        self:_updateControl(Button, false)
+    end
+    return true
+end
+
+function Window:Toggle(): boolean
+    if self:IsVisible() then return self:Hide() end
+    return self:Show()
+end
+
 function Window:Minimize()
 	if self.IsClosed or self.IsMinimized then
 		return
@@ -570,6 +631,7 @@ Window.Destroy = Window.Close
 
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
+    assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
 
     local themeName = config.Theme or "Dark"
     local palette = Theme.Resolve(themeName, config.Accent)
@@ -624,6 +686,18 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		Size = UDim2.new(1, 0, 0, 12),
 		ZIndex = 10,
 	}, header) :: Frame
+    local titleIcon = make("ImageLabel", {
+        Name = "TitleIcon",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.fromOffset(20, HEADER_HEIGHT / 2),
+        Size = UDim2.fromOffset(24, 24),
+        ImageColor3 = palette.Accent,
+        ScaleType = Enum.ScaleType.Fit,
+        Visible = false,
+        Active = false,
+        ZIndex = 11,
+    }, header) :: ImageLabel
 	local title = make("TextLabel", {
 		Name = "Title",
 		BackgroundTransparency = 1,
@@ -728,6 +802,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_minimizeButton = minimize,
 		_maximizeButton = maximize,
 		_titleBar = header,
+        _titleIcon = titleIcon,
+        _iconName = nil :: string?,
 		_title = title,
 		_subtitle = subtitle,
 		_themeName = themeName,
@@ -748,6 +824,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_cancelGesture = function() end,
 	}, Window)
 
+    self:SetIcon(config.Icon)
+
 	local dragStart: Vector2? = nil
 	local dragPosition: Vector2? = nil
 	local dragging = false
@@ -765,7 +843,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
     end
 
 	self:_connect(header.InputBegan, function(input: InputObject)
-		if self.IsClosed or self.IsMaximized or self:_isModalLocked() then return end
+		if not self:IsVisible() or self.IsMaximized or self:_isModalLocked() then return end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 
@@ -781,7 +859,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	end)
 
 	self:_connect(grip.InputBegan, function(input: InputObject)
-		if self.IsClosed or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
+		if not self:IsVisible() or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
 			return
 		end
 
@@ -799,7 +877,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	end)
 
 	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-		if self.IsClosed or self:_isModalLocked() then return end
+		if not self:IsVisible() or self:_isModalLocked() then return end
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
 		local current = if input.UserInputType == Enum.UserInputType.Touch
 			then Vector2.new(input.Position.X, input.Position.Y)
@@ -840,9 +918,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		if self:_isModalLocked() then return end
 		if self.IsMaximized then self:Restore() else self:Maximize() end
 	end)
-	self:_connect(close.MouseButton1Click, function()
-		if self:_isModalLocked() then return end
-		self:Close()
+	self:_connect(close.Activated, function()
+		self:Hide()
 	end)
 
 
@@ -871,5 +948,3 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 end
 
 return Window
-
-
