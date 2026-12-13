@@ -4,6 +4,7 @@
 -- Public library entry point.
 
 local Window = require(script.Core.Window)
+local KeybindManager = require(script.Core.KeybindManager)
 local Theme = require(script.Core.Theme)
 local Icons = require(script.Utilities.Icons)
 local Popup = require(script.Overlays.Popup)
@@ -15,6 +16,11 @@ local Library = {}
 
 Library.Name = "AstralFlow UI"
 Library.Version = "0.1.0-alpha"
+
+export type KeybindConflictPolicy = KeybindManager.ConflictPolicy
+export type KeybindBindingKind = KeybindManager.BindingKind
+export type KeybindBinding = KeybindManager.Binding
+export type KeybindConflict = KeybindManager.Conflict
 
 export type WindowConfig = Window.Config
 export type WindowObject = Window.WindowObject
@@ -90,6 +96,7 @@ function Library:CreateWindow(
     end
 
     table.insert(Windows, Object)
+    Object._onClosed = function() RemoveWindow(Object) end
 
     Object.Gui.Destroying:Once(function()
         RemoveWindow(Object)
@@ -116,6 +123,37 @@ function Library:GetWindowCount(): number
     CleanupWindows()
 
     return #Windows
+end
+
+-- Global keybind management. Policy persists across DestroyAll, like an
+-- explicit library preference; callers can restore Allow explicitly.
+function Library:SetKeybindConflictPolicy(Policy: KeybindConflictPolicy): boolean
+    assert(not DestroyingAll, "[AstralFlow] Cannot change keybind policy during cleanup")
+    return KeybindManager._setConflictPolicy(Policy)
+end
+
+function Library:GetKeybindConflictPolicy(): KeybindConflictPolicy
+    return KeybindManager._getConflictPolicy()
+end
+
+function Library:GetKeybinds(): {KeybindBinding}
+    return KeybindManager._getBindings()
+end
+
+function Library:GetKeybindCount(): number
+    return #KeybindManager._getBindings()
+end
+
+function Library:GetKeybindsForKey(Key: Enum.KeyCode?): {KeybindBinding}
+    return KeybindManager._getBindingsForKey(Key)
+end
+
+function Library:HasKeybindConflict(Key: Enum.KeyCode?): boolean
+    return KeybindManager._hasConflict(Key)
+end
+
+function Library:GetKeybindConflicts(): {KeybindConflict}
+    return KeybindManager._getConflicts()
 end
 
 -- Global notification management

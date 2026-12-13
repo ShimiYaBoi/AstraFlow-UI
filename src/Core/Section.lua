@@ -15,6 +15,11 @@ local Dropdown = require(script.Parent.Parent.Components.Dropdown)
 local Label = require(script.Parent.Parent.Components.Label)
 local Paragraph = require(script.Parent.Parent.Components.Paragraph)
 local Divider = require(script.Parent.Parent.Components.Divider)
+local Keybind = require(script.Parent.Parent.Components.Keybind)
+
+local ColorPicker = require(script.Parent.Parent.Components.ColorPicker)
+
+local ProgressBar = require(script.Parent.Parent.Components.ProgressBar)
 
 local Section = {}
 Section.__index = Section
@@ -41,6 +46,7 @@ export type SectionObject = typeof(setmetatable({} :: {
     _palette: Theme.Palette,
     _components: { ComponentObject },
     _nextComponentOrder: number,
+    _onDestroyed: (() -> ())?,
 }, Section))
 
 export type ComponentObject = BaseComponent.ComponentObject
@@ -68,6 +74,15 @@ export type ParagraphObject = Paragraph.ParagraphObject
 
 export type DividerConfig = Divider.Config
 export type DividerObject = Divider.DividerObject
+
+export type KeybindConfig = Keybind.Config
+export type KeybindObject = Keybind.KeybindObject
+
+export type ColorPickerConfig = ColorPicker.Config
+export type ColorPickerObject = ColorPicker.ColorPickerObject
+
+export type ProgressBarConfig = ProgressBar.Config
+export type ProgressBarObject = ProgressBar.ProgressBarObject
 
 function Section.new(
     Config: Config,
@@ -225,6 +240,7 @@ function Section.new(
         _palette = Palette,
         _components = {} :: { ComponentObject },
         _nextComponentOrder = 0,
+        _onDestroyed = nil :: (() -> ())?,
     }, Section)
 
     return Self
@@ -442,6 +458,37 @@ function Section:CreateDivider(
 end
 
 
+function Section:CreateKeybind(
+    Config: KeybindConfig
+): KeybindObject
+    assert(
+        not self.IsDestroyed,
+        "[AstralFlow] Cannot create a keybind in a destroyed section"
+    )
+
+    local Object = Keybind.new(Config, self.Content, self._palette)
+    self:_registerComponent(Object)
+
+    return Object
+end
+
+
+function Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
+    assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ColorPicker in a destroyed section")
+    local Object = ColorPicker.new(Config, self.Content, self._palette)
+    self:_registerComponent(Object)
+    return Object
+end
+
+Section.ColorPicker = Section.CreateColorPicker
+
+function Section:CreateProgressBar(Config: ProgressBarConfig): ProgressBarObject
+    assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ProgressBar in a destroyed section")
+    local Object = ProgressBar.new(Config, self.Content, self._palette)
+    self:_registerComponent(Object)
+    return Object
+end
+
 -- Component management
 
 function Section:_registerComponent(
@@ -587,6 +634,9 @@ function Section:Destroy()
     end
 
     self.Root:Destroy()
+    local OnDestroyed = self._onDestroyed
+    self._onDestroyed = nil
+    if OnDestroyed then OnDestroyed() end
 end
 
 return Section

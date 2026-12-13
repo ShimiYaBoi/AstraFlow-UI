@@ -1,0 +1,52 @@
+-- Stage 10.2.5 | Public API parity across modular and standalone distributions
+return function(Context)
+    local L=Context.Library
+    local K=Enum.KeyCode
+    local function Clear()
+        L:DestroyAll()
+        L:SetDefaultTheme("Dark")
+        L:ResetNotificationConfiguration()
+        task.wait()
+    end
+    Context:Defer(Clear)
+    local function New(Config)
+        local W=L:CreateWindow(Config or {Title="Regression",Theme="Dark"})
+        local T=W:CreateTab({Name="Main"})
+        local S=T:CreateSection({Name="Settings"})
+        W:SelectTab(T)
+        return W,S,T
+    end
+    local function Test(Name,F)
+        Context:Test(Name,function()
+            Clear()
+            local Ok,Err=xpcall(F,debug.traceback)
+            Clear()
+            if not Ok then error(Err,0) end
+        end)
+    end
+    Test("Default toggle and visibility",function() local W=New(); assert(W:GetToggleKey()==K.RightShift and W:IsVisible()) end)
+    Test("Custom toggle key",function() local W=New({ToggleKey=K.Insert}); assert(W:GetToggleKey()==K.Insert) end)
+    Test("Runtime toggle reassignment and clearing",function() local W=New(); assert(W:SetToggleKey(K.F8) and W:GetToggleKey()==K.F8 and not W:SetToggleKey(K.F8)); assert(W:SetToggleKey(nil) and W:GetToggleKey()==nil and not W:SetToggleKey(nil)) end)
+    Test("Reject invalid config atomically",function() local N=L:GetWindowCount(); assert(not pcall(function() L:CreateWindow({ToggleKey=K.Unknown}) end) and L:GetWindowCount()==N) end)
+    Test("Reject invalid runtime key atomically",function() local W=New(); assert(not pcall(function() W:SetToggleKey(K.ButtonA) end) and W:GetToggleKey()==K.RightShift) end)
+    Test("Hide and show preserve root",function() local W=New(); local R=W.Root; assert(W:Hide() and not W:IsVisible() and not W:Hide()); assert(W:Show() and W:IsVisible() and W.Root==R and not W:Show()) end)
+    Test("Toggle preserves registration",function() local W=New(); assert(W:Toggle() and not W:IsVisible() and L:GetWindowCount()==1); assert(W:Toggle() and W:IsVisible()) end)
+    Test("Title icon retained",function() local W=New({Icon="keyboard"}); assert(W:GetIcon()=="keyboard"); W:Hide(); W:Show(); assert(W:GetIcon()=="keyboard"); W:SetIcon(nil); assert(W:GetIcon()==nil) end)
+    Test("Geometry preserved",function() local W=New(); W.Root.Position=UDim2.fromOffset(20,30); W.Root.Size=UDim2.fromOffset(530,350); local P,Z=W.Root.Position,W.Root.Size; W:Hide(); W:Show(); assert(W.Root.Position==P and W.Root.Size==Z) end)
+    Test("Tab selection preserved",function() local W=New(); local T=W:CreateTab({Name="Other"}); W:SelectTab(T); W:Hide(); W:Show(); assert(W:GetActiveTab()==T) end)
+    Test("Mixed component values preserved",function() local W,S=New(); local A=S:CreateToggle({Name="A",Default=true}); local B=S:CreateSlider({Name="B",Min=0,Max=100,Default=30}); local C=S:CreateInput({Name="C",Default="abc"}); local D=S:CreateDropdown({Name="D",Options={"a","b"},Default="b"}); W:Hide(); W:Show(); assert(A:GetValue() and B:GetValue()==30 and C:GetValue()=="abc" and D:GetValue()=="b") end)
+    Test("Keybind public registration and layout",function() local W,S=New(); S:CreateButton({Name="A"}); local B=S:CreateKeybind({Name="B",Default=K.E}); assert(S:GetComponent("B")==B and S:GetComponentCount()==2 and B.Root.LayoutOrder==2 and B:GetType()=="Keybind") end)
+    Test("Keybind reset and callback preserved",function() local W,S=New(); local N=0; local A=S:CreateKeybind({Name="A",Default=K.E,OnChanged=function() N+=1 end}); assert(A:SetValue(K.Q)); W:Hide(); W:Show(); assert(A:GetValue()==K.Q and A:GetDefault()==K.E and A:Reset() and N==2) end)
+    Test("Exclusive recording across windows",function() local W,S=New(); local X,T=New(); local A=S:CreateKeybind({Name="A"}); local B=T:CreateKeybind({Name="B"}); assert(A:StartRecording() and B:StartRecording() and not A:IsRecording() and B:IsRecording()) end)
+    Test("Hide cancels capture",function() local W,S=New(); local A=S:CreateKeybind({Name="A",Default=K.Q}); assert(A:StartRecording()); W:Hide(); task.wait(); assert(not A:IsRecording() and A:GetValue()==K.Q and not A:StartRecording()); W:Show(); assert(A:StartRecording()) end)
+    Test("Section visibility cancels capture",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); S:SetVisible(false); task.wait(); assert(not A:IsRecording()); S:SetVisible(true); assert(A:StartRecording()) end)
+    Test("Theme propagates while hidden",function() local W,S=New(); local A=S:CreateKeybind({Name="A",Icon="keyboard"}); W:Hide(); W:SetTheme("Light"); W:Show(); assert(A.Root.BackgroundColor3==W:GetPalette().Input and A.Root.Icon.ImageColor3==W:GetPalette().Accent) end)
+    Test("Minimize and maximize state preserved",function() local W=New(); W:Minimize(); W:Hide(); W:Show(); assert(W.IsMinimized); W:Restore(); W:Maximize(); W:Hide(); W:Show(); assert(W.IsMaximized); W:Restore(); assert(not W.IsMaximized and not W.IsMinimized) end)
+    Test("Modal cancels capture and blocks hide",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); local D=W:Dialog({Title="Modal"}); assert(not A:IsRecording() and not A:StartRecording() and not W:Hide()); D:Destroy(); assert(W:Hide()) end)
+    Test("Hidden window rejects modal",function() local W=New(); W:Hide(); assert(not pcall(function() W:Dialog({Title="Hidden"}) end)); W:Show(); assert(W:Dialog({Title="Visible"})) end)
+    Test("Global notification and popup independent",function() local W=New(); local N=L:Notify({Duration=0}); local P=L:Popup({Animations=false}); W:Hide(); assert(not N:IsDestroyed() and P:IsVisible()); W:Show(); assert(not N:IsDestroyed() and P:IsVisible()) end)
+    Test("Removing component cancels capture",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); assert(S:RemoveComponent(A) and A:IsDestroyed() and not A:IsRecording() and S:GetComponentCount()==0) end)
+    Test("Close hidden window destroys components",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); W:Hide(); W:Close(); assert(W.IsClosed and A:IsDestroyed() and not W:Show() and not W:SetToggleKey(K.Q)) end)
+    Test("External GUI destruction cleans registry",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); W.Gui:Destroy(); task.wait(); assert(W.IsClosed and A:IsDestroyed() and L:GetWindowCount()==0) end)
+    Test("DestroyAll cleans and recreates",function() local W,S=New(); local A=S:CreateKeybind({Name="A"}); A:StartRecording(); W:Hide(); L:DestroyAll(); assert(W.IsClosed and A:IsDestroyed() and L:GetWindowCount()==0); local B,T=New(); local C=T:CreateKeybind({Name="C"}); assert(B:IsVisible() and C:StartRecording()) end)
+end

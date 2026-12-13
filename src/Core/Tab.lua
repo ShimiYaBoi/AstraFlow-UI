@@ -338,6 +338,10 @@ function Tab:CreateSection(
     )
 
     table.insert(self._sections, Object)
+    Object._onDestroyed = function()
+        local Index = table.find(self._sections, Object)
+        if Index then table.remove(self._sections, Index) end
+    end
 
     return Object
 end
@@ -394,6 +398,7 @@ function Tab:RemoveSection(
     end
 
     table.remove(self._sections, Index)
+    Object._onDestroyed = nil
 
     Object:Destroy()
 
@@ -406,6 +411,7 @@ function Tab:ClearSections()
     table.clear(self._sections)
 
     for _, Object in Sections do
+        Object._onDestroyed = nil
         Object:Destroy()
     end
 

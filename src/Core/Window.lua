@@ -8,7 +8,11 @@ local UserInputService = game:GetService("UserInputService")
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
+local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
+local KeybindValue = require(script.Parent.KeybindValue)
+local KeybindManager = require(script.Parent.KeybindManager)
+local InteractionManager=require(script.Parent.InteractionManager)
 local NotificationManager = require(script.Parent.NotificationManager)
 
 local DialogOverlay = require(script.Parent.Parent.Overlays.Dialog)
@@ -19,6 +23,8 @@ Window.__index = Window
 export type Config = {
     Title: string?,
     Subtitle: string?,
+    Icon: string?,
+    ToggleKey: Enum.KeyCode?,
     Parent: Instance?,
     Size: Vector2?,
     MinSize: Vector2?,
@@ -67,6 +73,9 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_minimizeButton: TextButton,
 	_maximizeButton: TextButton,
 	_titleBar: Frame,
+    _titleIcon: ImageLabel,
+    _iconName: string?,
+    _toggleKey: Enum.KeyCode?,
 	_title: TextLabel,
 	_subtitle: TextLabel,
 	_themeName: string,
@@ -85,6 +94,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_activeDialog: DialogObject?,
 	_dialogTransition: boolean,
 	_cancelGesture: () -> (),
+    _onClosed: (() -> ())?,
 }, Window))
 
 local HEADER_HEIGHT = 54
@@ -244,20 +254,22 @@ end
 function Window:Dialog(Settings: DialogConfig?): DialogObject
     assert(not self.IsClosed, "[AstralFlow] Cannot open a dialog in a closed window")
     assert(not self.IsMinimized, "[AstralFlow] Cannot open a dialog in a minimized window")
+    assert(self:IsVisible(), "[AstralFlow] Cannot open a dialog in a hidden window")
     assert(not self._dialogTransition, "[AstralFlow] Dialog transition already in progress")
 
     -- Validate before replacing the old modal.
     local Resolved = DialogOverlay.ResolveConfig(Settings)
     self._dialogTransition = true
+    KeybindManager._cancelRecording()
     self._cancelGesture()
 
     local Success, Result = pcall(function()
         self:_disposeActiveDialog("Replaced")
-        assert(not self.IsClosed and not self.IsMinimized,
+        assert(not self.IsClosed and not self.IsMinimized and self:IsVisible(),
             "[AstralFlow] Window became unavailable during dialog replacement")
 
         local Object = DialogOverlay._newResolved(Resolved, self._palette, self.Root)
-        if self.IsClosed or self.IsMinimized or Object:IsDestroyed() then
+        if self.IsClosed or self.IsMinimized or not self:IsVisible() or Object:IsDestroyed() then
             Object:Destroy()
             error("[AstralFlow] Window became unavailable during dialog creation")
         end
@@ -352,6 +364,27 @@ function Window:SetTitle(title: string)
 end
 
 
+-- Optional top-left title-bar icon; uses the same icon resolver as components.
+function Window:GetIcon(): string?
+    return self._iconName
+end
+
+function Window:SetIcon(Name: string?)
+    if self.IsClosed then return end
+    assert(Name == nil or type(Name) == "string", "[AstralFlow] Window Icon must be a string or nil")
+    local Data = Icons.Get(Name)
+    self._iconName = Name
+    self._titleIcon.Image = if Data then Data.Image else ""
+    self._titleIcon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+    self._titleIcon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+    self._titleIcon.Visible = Data ~= nil
+    local Left = if Data then 54 else 20
+    self._title.Position = UDim2.fromOffset(Left, 8)
+    self._subtitle.Position = UDim2.fromOffset(Left, 29)
+    self._title.Size = UDim2.new(1, -166 - (Left - 20), 0, 22)
+    self._subtitle.Size = UDim2.new(1, -166 - (Left - 20), 0, 14)
+end
+
 function Window:_updateControl(
 	button: TextButton,
 	animated: boolean
@@ -385,6 +418,7 @@ function Window:_applyTheme()
 
 	local palette = self._palette
 
+    Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
 	Animation.Play(self.Root, {
 		BackgroundColor3 = palette.Background,
 	}, "Normal")
@@ -482,6 +516,77 @@ function Window:ResetAccent()
 end
 
 
+-- Visibility is independent of minimization, maximization and destruction.
+function Window:IsVisible(): boolean
+    return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
+end
+
+function Window:Show(): boolean
+    if self.IsClosed or self:IsVisible() then return false end
+    self.Gui.Enabled = true
+    self.Root.Visible = true
+    return true
+end
+
+function Window:Hide(): boolean
+    if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
+    InteractionManager.CancelWithin(self.Root)
+    self:_cancelGesture()
+    self.Root.Visible = false
+
+    -- Release only input focus belonging to this window.
+    local Focused = UserInputService:GetFocusedTextBox()
+    if Focused and Focused:IsDescendantOf(self.Root) then
+        Focused:ReleaseFocus()
+    end
+    for _, Button in self._controls do
+        self._hovered[Button] = false
+        self:_updateControl(Button, false)
+    end
+    return true
+end
+
+function Window:Toggle(): boolean
+    if self:IsVisible() then return self:Hide() end
+    return self:Show()
+end
+
+-- nil clears the binding at runtime; omission in Config uses RightShift.
+function Window:GetToggleKey(): Enum.KeyCode?
+    return self._toggleKey
+end
+
+function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
+    if self.IsClosed then return false end
+    local Validated = KeybindValue.ValidateKey(Key)
+    if self._toggleKey == Validated then return false end
+    local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
+    if not Allowed then return false end
+    local Cleared = KeybindManager._applyReplacements(Conflicts)
+    self._toggleKey = Validated
+    KeybindManager._notifyReplacements(Cleared)
+    return true
+end
+
+-- Window scope includes the visibility toggle plus its component bindings.
+function Window:GetKeybinds(): {KeybindManager.Binding}
+    return KeybindManager._getWindowBindings(self)
+end
+
+function Window:GetKeybindCount(): number
+    return #KeybindManager._getWindowBindings(self)
+end
+
+-- Internal input seam for deterministic regression tests.
+function Window:_dispatchToggleKey(Key: Enum.KeyCode, Processed: boolean?, Focused: boolean?): boolean
+    if self.IsClosed or Processed or Focused or KeybindManager._isRecording()
+        or self:_isModalLocked() or DialogOverlay._hasMountedModal()
+        or self._toggleKey == nil or Key ~= self._toggleKey then
+        return false
+    end
+    return self:Toggle()
+end
+
 function Window:Minimize()
 	if self.IsClosed or self.IsMinimized then
 		return
@@ -491,6 +596,7 @@ function Window:Minimize()
 	end
 	self:_rememberNormal()
 	self.IsMinimized = true
+    InteractionManager.CancelWithin(self.Root)
 	self._cancelGesture()
 	self._body.Visible = false
 	self._resizeHandle.Visible = false
@@ -508,6 +614,7 @@ function Window:Maximize()
 	end
 	self:_rememberNormal()
 	self.IsMaximized = true
+    self:_cancelGesture()
 	self._maximizeButton.Text = "❐"
 	self._resizeHandle.Visible = false
 	local viewport = self:_viewport()
@@ -536,6 +643,12 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    InteractionManager.CancelWithin(self.Root)
+    local OnClosed = self._onClosed
+    self._onClosed = nil
+    if OnClosed then OnClosed() end
+    self._toggleKey = nil
+    KeybindManager._unregisterWindow(self)
     self._cancelGesture()
     self:_disposeActiveDialog("Destroyed")
 
@@ -570,6 +683,9 @@ Window.Destroy = Window.Close
 
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
+    assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
+
+    local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
 
     local themeName = config.Theme or "Dark"
     local palette = Theme.Resolve(themeName, config.Accent)
@@ -583,6 +699,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	size = Vector2.new(math.max(minimum.X, size.X), math.max(minimum.Y, size.Y))
 	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
 	local centered = clampToViewport((viewport - size) / 2, size, viewport)
+    local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
+    assert(Accepted, "[AstralFlow] Window toggle key conflicts with an existing binding")
 	local gui = make("ScreenGui", {
 		Name = "AstralFlowUI",
 		ResetOnSpawn = false,
@@ -624,6 +742,18 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		Size = UDim2.new(1, 0, 0, 12),
 		ZIndex = 10,
 	}, header) :: Frame
+    local titleIcon = make("ImageLabel", {
+        Name = "TitleIcon",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.fromOffset(20, HEADER_HEIGHT / 2),
+        Size = UDim2.fromOffset(24, 24),
+        ImageColor3 = palette.Accent,
+        ScaleType = Enum.ScaleType.Fit,
+        Visible = false,
+        Active = false,
+        ZIndex = 11,
+    }, header) :: ImageLabel
 	local title = make("TextLabel", {
 		Name = "Title",
 		BackgroundTransparency = 1,
@@ -728,6 +858,9 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_minimizeButton = minimize,
 		_maximizeButton = maximize,
 		_titleBar = header,
+        _titleIcon = titleIcon,
+        _iconName = nil :: string?,
+        _toggleKey = ToggleKey,
 		_title = title,
 		_subtitle = subtitle,
 		_themeName = themeName,
@@ -746,92 +879,90 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_activeDialog = nil :: DialogObject?,
 		_dialogTransition = false,
 		_cancelGesture = function() end,
+        _onClosed = nil :: (() -> ())?,
 	}, Window)
 
-	local dragStart: Vector2? = nil
-	local dragPosition: Vector2? = nil
-	local dragging = false
-	local resizing = false
-	local resizeStart: Vector2? = nil
-	local resizeSize: Vector2? = nil
+    self:SetIcon(config.Icon)
+
+    local dragStart: Vector2? = nil
+    local dragPosition: Vector2? = nil
+    local dragging = false
+    local resizing = false
+    local resizeStart: Vector2? = nil
+    local resizeSize: Vector2? = nil
 
     self._cancelGesture = function()
-        dragging = false
-        resizing = false
-        dragStart = nil
-        dragPosition = nil
-        resizeStart = nil
-        resizeSize = nil
+        dragging=false
+        resizing=false
+        dragStart=nil
+        dragPosition=nil
+        resizeStart=nil
+        resizeSize=nil
+        InteractionManager.Release(self)
     end
-
-	self:_connect(header.InputBegan, function(input: InputObject)
-		if self.IsClosed or self.IsMaximized or self:_isModalLocked() then return end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-
-			dragStart = if input.UserInputType == Enum.UserInputType.Touch
-				then Vector2.new(input.Position.X, input.Position.Y)
-				else UserInputService:GetMouseLocation()
-
-			dragPosition = Vector2.new(
-				root.Position.X.Offset,
-				root.Position.Y.Offset
-			)
-		end
-	end)
-
-	self:_connect(grip.InputBegan, function(input: InputObject)
-		if self.IsClosed or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
-			return
-		end
-
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
-
-			resizing = true
-
-			resizeStart = if input.UserInputType == Enum.UserInputType.Touch
-				then Vector2.new(input.Position.X, input.Position.Y)
-				else UserInputService:GetMouseLocation()
-
-			resizeSize = root.AbsoluteSize
-		end
-	end)
-
-	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-		if self.IsClosed or self:_isModalLocked() then return end
-		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-		local current = if input.UserInputType == Enum.UserInputType.Touch
-			then Vector2.new(input.Position.X, input.Position.Y)
-			else UserInputService:GetMouseLocation()
-		if dragging and dragStart and dragPosition then
-			local delta = current - Vector2.new(dragStart.X, dragStart.Y)
-			local nextPos = clampToViewport(dragPosition + delta, root.AbsoluteSize, self:_viewport())
-			root.Position = UDim2.fromOffset(nextPos.X, nextPos.Y)
-			self:_rememberNormal()
-		elseif resizing and resizeStart and resizeSize then
-			local delta = current - Vector2.new(resizeStart.X, resizeStart.Y)
-			local viewportNow = self:_viewport()
-			local rootPosition = Vector2.new(
-				root.Position.X.Offset,
-				root.Position.Y.Offset
-			)
-
-			local maxSize = viewportNow - rootPosition
-			local nextWidth = math.clamp(resizeSize.X + delta.X, math.min(minimum.X, maxSize.X), math.max(minimum.X, maxSize.X))
-			local nextHeight = math.clamp(resizeSize.Y + delta.Y, math.min(minimum.Y, maxSize.Y), math.max(minimum.Y, maxSize.Y))
-			root.Size = UDim2.fromOffset(nextWidth, nextHeight)
-			self:_rememberNormal()
-		end
-	end)
-	self:_connect(UserInputService.InputEnded, function(input: InputObject)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-			resizing = false
-			dragStart = nil
-			resizeStart = nil
-		end
-	end)
+    local function CanGesture(): boolean
+        return self:IsVisible() and not self.IsMaximized and not DialogOverlay._hasMountedModal()
+            and (not resizing or not self.IsMinimized)
+    end
+    local Internal=self :: any
+    function Internal:_beginWindowGesture(Kind: string,Pointer: any,Touch: boolean,Point: Vector2): boolean
+        if Kind~="Drag" and Kind~="Resize" then return false end
+        if not CanGesture() or (Kind=="Resize" and self.IsMinimized) then return false end
+        if not InteractionManager.Claim(self,Pointer,Touch,self._cancelGesture,CanGesture) then return false end
+        if Kind=="Drag" then
+            dragging=true
+            dragStart=Point
+            dragPosition=Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
+        else
+            resizing=true
+            resizeStart=Point
+            resizeSize=root.AbsoluteSize
+        end
+        return true
+    end
+    function Internal:_moveWindowGesture(Pointer: any,MouseMovement: boolean,current: Vector2): boolean
+        if not InteractionManager.MatchesMove(self,Pointer,MouseMovement) then return false end
+        if dragging and dragStart and dragPosition then
+            local delta=current-dragStart
+            local nextPos=clampToViewport(dragPosition+delta,root.AbsoluteSize,self:_viewport())
+            root.Position=UDim2.fromOffset(nextPos.X,nextPos.Y)
+            self:_rememberNormal()
+        elseif resizing and resizeStart and resizeSize then
+            local delta=current-resizeStart
+            local maxSize=self:_viewport()-Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
+            local nextWidth=math.clamp(resizeSize.X+delta.X,math.min(minimum.X,maxSize.X),math.max(minimum.X,maxSize.X))
+            local nextHeight=math.clamp(resizeSize.Y+delta.Y,math.min(minimum.Y,maxSize.Y),math.max(minimum.Y,maxSize.Y))
+            root.Size=UDim2.fromOffset(nextWidth,nextHeight)
+            self:_rememberNormal()
+        end
+        return true
+    end
+    function Internal:_endWindowGesture(Pointer: any,MouseRelease: boolean): boolean
+        if not InteractionManager.MatchesEnd(self,Pointer,MouseRelease) then return false end
+        self:_cancelGesture()
+        return true
+    end
+    function Internal:_isWindowGesturing(): boolean return InteractionManager.IsOwner(self) end
+    local function Point(Input: InputObject): Vector2
+        return if Input.UserInputType==Enum.UserInputType.Touch
+            then Vector2.new(Input.Position.X,Input.Position.Y) else UserInputService:GetMouseLocation()
+    end
+    local function Begin(Kind: string,Input: InputObject)
+        local T=Input.UserInputType
+        if T==Enum.UserInputType.MouseButton1 or T==Enum.UserInputType.Touch then
+            Internal:_beginWindowGesture(Kind,Input,T==Enum.UserInputType.Touch,Point(Input))
+        end
+    end
+    self:_connect(header.InputBegan,function(Input) Begin("Drag",Input) end)
+    self:_connect(grip.InputBegan,function(Input) Begin("Resize",Input) end)
+    self:_connect(UserInputService.InputChanged,function(Input)
+        if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
+            Internal:_moveWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseMovement,Point(Input))
+        end
+    end)
+    self:_connect(UserInputService.InputEnded,function(Input)
+        Internal:_endWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
+    end)
 	self:_connect(minimize.MouseButton1Click, function()
 		if self:_isModalLocked() then return end
 		if self.IsMinimized then self:Restore() else self:Minimize() end
@@ -840,9 +971,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		if self:_isModalLocked() then return end
 		if self.IsMaximized then self:Restore() else self:Maximize() end
 	end)
-	self:_connect(close.MouseButton1Click, function()
-		if self:_isModalLocked() then return end
-		self:Close()
+	self:_connect(close.Activated, function()
+		self:Hide()
 	end)
 
 
@@ -867,9 +997,10 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	end
 
 
+    local Cleared = KeybindManager._applyReplacements(InitialConflicts)
+    KeybindManager._registerWindow(self)
+    if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
 	return (self :: any) :: WindowObject
 end
 
 return Window
-
-
