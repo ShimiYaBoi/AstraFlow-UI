@@ -3,6 +3,8 @@
 -- AstralFlow UI | Components/Slider.lua
 
 local UserInputService = game:GetService("UserInputService")
+local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
+local Dialog=require(script.Parent.Parent.Overlays.Dialog)
 
 local BaseComponent = require(script.Parent.BaseComponent)
 
@@ -232,7 +234,7 @@ function Slider.new(
     local Callback = Config.Callback
 
     local Hovered = false
-    local DragInput: InputObject? = nil
+    local DragInput: any = nil
     local EditingValue = false
 
     local LockedPage: ScrollingFrame? = nil
@@ -804,6 +806,7 @@ function Slider.new(
 
     local function StopDragging()
         DragInput = nil
+        InteractionManager.Release(Object)
 
         local Page = LockedPage
         LockedPage = nil
@@ -988,92 +991,45 @@ Object:_trackConnection(
     )
 
 
-    -- Begin dragging
-
-    Object:_trackConnection(
-        Hitbox.InputBegan:Connect(function(Input)
-            if not Object:IsEnabled()
-                or DragInput ~= nil
-                or not IsEffectivelyVisible()
-            then
-                return
-            end
-
-            local InputType = Input.UserInputType
-
-            if InputType == Enum.UserInputType.MouseButton1
-                or InputType == Enum.UserInputType.Touch
-            then
-                DragInput = Input
-
-                if InputType == Enum.UserInputType.Touch then
-                    LockScrolling()
-                end
-
-                UpdateColors()
-
-                UpdateFromPosition(Input.Position.X)
-            end
-        end)
-    )
-
-    -- Continue dragging outside the original hitbox.
-
-    Object:_trackConnection(
-        UserInputService.InputChanged:Connect(function(Input)
-            local ActiveInput = DragInput
-
-            if not ActiveInput then
-                return
-            end
-
-            if ActiveInput.UserInputType
-                == Enum.UserInputType.MouseButton1
-            then
-                if Input.UserInputType
-                    == Enum.UserInputType.MouseMovement
-                then
-                    UpdateFromPosition(Input.Position.X)
-                end
-
-            elseif Input == ActiveInput then
-                UpdateFromPosition(Input.Position.X)
-            end
-        end)
-    )
-
-    -- Release mouse or touch input.
-
-    Object:_trackConnection(
-        UserInputService.InputEnded:Connect(function(Input)
-            local ActiveInput = DragInput
-
-            if not ActiveInput then
-                return
-            end
-
-            if Input == ActiveInput
-                or (
-                    ActiveInput.UserInputType
-                        == Enum.UserInputType.MouseButton1
-                    and Input.UserInputType
-                        == Enum.UserInputType.MouseButton1
-                )
-            then
-                StopDragging()
-            end
-        end)
-    )
-
-    -- Prevent stuck dragging after losing window focus.
-
-    Object:_trackConnection(
-        UserInputService.WindowFocusReleased:Connect(function()
-            if DragInput then
-                StopDragging()
-            end
-        end)
-    )
+    local function CanDrag(): boolean
+        return not Object:IsDestroyed() and Object:IsEnabled()
+            and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+    end
+    -- Internal seams shared by real input and automated tests.
+    function Object:_beginSliderDrag(Pointer: any,Touch: boolean,X: number): boolean
+        if DragInput~=nil or not CanDrag() then return false end
+        if not InteractionManager.Claim(Object,Pointer,Touch,StopDragging,CanDrag) then return false end
+        DragInput=Pointer
+        if Touch then LockScrolling() end
+        UpdateColors()
+        UpdateFromPosition(X)
+        return true
+    end
+    function Object:_moveSliderDrag(Pointer: any,MouseMovement: boolean,X: number): boolean
+        if not InteractionManager.MatchesMove(Object,Pointer,MouseMovement) then return false end
+        UpdateFromPosition(X)
+        return true
+    end
+    function Object:_endSliderDrag(Pointer: any,MouseRelease: boolean): boolean
+        if not InteractionManager.MatchesEnd(Object,Pointer,MouseRelease) then return false end
+        StopDragging()
+        return true
+    end
+    function Object:_isSliderDragging(): boolean return DragInput~=nil end
+    Object:_trackConnection(Hitbox.InputBegan:Connect(function(Input)
+        local T=Input.UserInputType
+        if T==Enum.UserInputType.MouseButton1 or T==Enum.UserInputType.Touch then
+            Object:_beginSliderDrag(Input,T==Enum.UserInputType.Touch,Input.Position.X)
+        end
+    end))
+    Object:_trackConnection(UserInputService.InputChanged:Connect(function(Input)
+        if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
+            Object:_moveSliderDrag(Input,Input.UserInputType==Enum.UserInputType.MouseMovement,Input.Position.X)
+        end
+    end))
+    Object:_trackConnection(UserInputService.InputEnded:Connect(function(Input)
+        Object:_endSliderDrag(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
+    end))
 
     -- Cleanup
 

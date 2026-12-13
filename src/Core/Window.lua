@@ -12,6 +12,7 @@ local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
 local KeybindValue = require(script.Parent.KeybindValue)
 local KeybindManager = require(script.Parent.KeybindManager)
+local InteractionManager=require(script.Parent.InteractionManager)
 local NotificationManager = require(script.Parent.NotificationManager)
 
 local DialogOverlay = require(script.Parent.Parent.Overlays.Dialog)
@@ -93,6 +94,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_activeDialog: DialogObject?,
 	_dialogTransition: boolean,
 	_cancelGesture: () -> (),
+    _onClosed: (() -> ())?,
 }, Window))
 
 local HEADER_HEIGHT = 54
@@ -528,6 +530,7 @@ end
 
 function Window:Hide(): boolean
     if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
+    InteractionManager.CancelWithin(self.Root)
     self:_cancelGesture()
     self.Root.Visible = false
 
@@ -593,6 +596,7 @@ function Window:Minimize()
 	end
 	self:_rememberNormal()
 	self.IsMinimized = true
+    InteractionManager.CancelWithin(self.Root)
 	self._cancelGesture()
 	self._body.Visible = false
 	self._resizeHandle.Visible = false
@@ -610,6 +614,7 @@ function Window:Maximize()
 	end
 	self:_rememberNormal()
 	self.IsMaximized = true
+    self:_cancelGesture()
 	self._maximizeButton.Text = "❐"
 	self._resizeHandle.Visible = false
 	local viewport = self:_viewport()
@@ -638,6 +643,10 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    InteractionManager.CancelWithin(self.Root)
+    local OnClosed = self._onClosed
+    self._onClosed = nil
+    if OnClosed then OnClosed() end
     self._toggleKey = nil
     KeybindManager._unregisterWindow(self)
     self._cancelGesture()
@@ -870,94 +879,90 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_activeDialog = nil :: DialogObject?,
 		_dialogTransition = false,
 		_cancelGesture = function() end,
+        _onClosed = nil :: (() -> ())?,
 	}, Window)
 
     self:SetIcon(config.Icon)
 
-	local dragStart: Vector2? = nil
-	local dragPosition: Vector2? = nil
-	local dragging = false
-	local resizing = false
-	local resizeStart: Vector2? = nil
-	local resizeSize: Vector2? = nil
+    local dragStart: Vector2? = nil
+    local dragPosition: Vector2? = nil
+    local dragging = false
+    local resizing = false
+    local resizeStart: Vector2? = nil
+    local resizeSize: Vector2? = nil
 
     self._cancelGesture = function()
-        dragging = false
-        resizing = false
-        dragStart = nil
-        dragPosition = nil
-        resizeStart = nil
-        resizeSize = nil
+        dragging=false
+        resizing=false
+        dragStart=nil
+        dragPosition=nil
+        resizeStart=nil
+        resizeSize=nil
+        InteractionManager.Release(self)
     end
-
-	self:_connect(header.InputBegan, function(input: InputObject)
-		if not self:IsVisible() or self.IsMaximized or self:_isModalLocked() then return end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-
-			dragStart = if input.UserInputType == Enum.UserInputType.Touch
-				then Vector2.new(input.Position.X, input.Position.Y)
-				else UserInputService:GetMouseLocation()
-
-			dragPosition = Vector2.new(
-				root.Position.X.Offset,
-				root.Position.Y.Offset
-			)
-		end
-	end)
-
-	self:_connect(grip.InputBegan, function(input: InputObject)
-		if not self:IsVisible() or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
-			return
-		end
-
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
-
-			resizing = true
-
-			resizeStart = if input.UserInputType == Enum.UserInputType.Touch
-				then Vector2.new(input.Position.X, input.Position.Y)
-				else UserInputService:GetMouseLocation()
-
-			resizeSize = root.AbsoluteSize
-		end
-	end)
-
-	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-		if not self:IsVisible() or self:_isModalLocked() then return end
-		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-		local current = if input.UserInputType == Enum.UserInputType.Touch
-			then Vector2.new(input.Position.X, input.Position.Y)
-			else UserInputService:GetMouseLocation()
-		if dragging and dragStart and dragPosition then
-			local delta = current - Vector2.new(dragStart.X, dragStart.Y)
-			local nextPos = clampToViewport(dragPosition + delta, root.AbsoluteSize, self:_viewport())
-			root.Position = UDim2.fromOffset(nextPos.X, nextPos.Y)
-			self:_rememberNormal()
-		elseif resizing and resizeStart and resizeSize then
-			local delta = current - Vector2.new(resizeStart.X, resizeStart.Y)
-			local viewportNow = self:_viewport()
-			local rootPosition = Vector2.new(
-				root.Position.X.Offset,
-				root.Position.Y.Offset
-			)
-
-			local maxSize = viewportNow - rootPosition
-			local nextWidth = math.clamp(resizeSize.X + delta.X, math.min(minimum.X, maxSize.X), math.max(minimum.X, maxSize.X))
-			local nextHeight = math.clamp(resizeSize.Y + delta.Y, math.min(minimum.Y, maxSize.Y), math.max(minimum.Y, maxSize.Y))
-			root.Size = UDim2.fromOffset(nextWidth, nextHeight)
-			self:_rememberNormal()
-		end
-	end)
-	self:_connect(UserInputService.InputEnded, function(input: InputObject)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-			resizing = false
-			dragStart = nil
-			resizeStart = nil
-		end
-	end)
+    local function CanGesture(): boolean
+        return self:IsVisible() and not self.IsMaximized and not DialogOverlay._hasMountedModal()
+            and (not resizing or not self.IsMinimized)
+    end
+    local Internal=self :: any
+    function Internal:_beginWindowGesture(Kind: string,Pointer: any,Touch: boolean,Point: Vector2): boolean
+        if Kind~="Drag" and Kind~="Resize" then return false end
+        if not CanGesture() or (Kind=="Resize" and self.IsMinimized) then return false end
+        if not InteractionManager.Claim(self,Pointer,Touch,self._cancelGesture,CanGesture) then return false end
+        if Kind=="Drag" then
+            dragging=true
+            dragStart=Point
+            dragPosition=Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
+        else
+            resizing=true
+            resizeStart=Point
+            resizeSize=root.AbsoluteSize
+        end
+        return true
+    end
+    function Internal:_moveWindowGesture(Pointer: any,MouseMovement: boolean,current: Vector2): boolean
+        if not InteractionManager.MatchesMove(self,Pointer,MouseMovement) then return false end
+        if dragging and dragStart and dragPosition then
+            local delta=current-dragStart
+            local nextPos=clampToViewport(dragPosition+delta,root.AbsoluteSize,self:_viewport())
+            root.Position=UDim2.fromOffset(nextPos.X,nextPos.Y)
+            self:_rememberNormal()
+        elseif resizing and resizeStart and resizeSize then
+            local delta=current-resizeStart
+            local maxSize=self:_viewport()-Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
+            local nextWidth=math.clamp(resizeSize.X+delta.X,math.min(minimum.X,maxSize.X),math.max(minimum.X,maxSize.X))
+            local nextHeight=math.clamp(resizeSize.Y+delta.Y,math.min(minimum.Y,maxSize.Y),math.max(minimum.Y,maxSize.Y))
+            root.Size=UDim2.fromOffset(nextWidth,nextHeight)
+            self:_rememberNormal()
+        end
+        return true
+    end
+    function Internal:_endWindowGesture(Pointer: any,MouseRelease: boolean): boolean
+        if not InteractionManager.MatchesEnd(self,Pointer,MouseRelease) then return false end
+        self:_cancelGesture()
+        return true
+    end
+    function Internal:_isWindowGesturing(): boolean return InteractionManager.IsOwner(self) end
+    local function Point(Input: InputObject): Vector2
+        return if Input.UserInputType==Enum.UserInputType.Touch
+            then Vector2.new(Input.Position.X,Input.Position.Y) else UserInputService:GetMouseLocation()
+    end
+    local function Begin(Kind: string,Input: InputObject)
+        local T=Input.UserInputType
+        if T==Enum.UserInputType.MouseButton1 or T==Enum.UserInputType.Touch then
+            Internal:_beginWindowGesture(Kind,Input,T==Enum.UserInputType.Touch,Point(Input))
+        end
+    end
+    self:_connect(header.InputBegan,function(Input) Begin("Drag",Input) end)
+    self:_connect(grip.InputBegan,function(Input) Begin("Resize",Input) end)
+    self:_connect(UserInputService.InputChanged,function(Input)
+        if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
+            Internal:_moveWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseMovement,Point(Input))
+        end
+    end)
+    self:_connect(UserInputService.InputEnded,function(Input)
+        Internal:_endWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
+    end)
 	self:_connect(minimize.MouseButton1Click, function()
 		if self:_isModalLocked() then return end
 		if self.IsMinimized then self:Restore() else self:Minimize() end

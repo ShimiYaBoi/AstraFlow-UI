@@ -6,6 +6,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
+local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
 local Theme = require(script.Parent.Parent.Core.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 
@@ -1011,19 +1012,12 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 		end)
 	elseif Config.Style == "Options" then
 		for Index, Option in ipairs(Config.Options) do
-			local Default = self._value
-			local Selected = if type(Default) == "table"
-				then table.find(Default, Option) ~= nil
-				else Default == Option
-			local Marker = if Config.Multi
-				then (if Selected then "☑ " else "☐ ")
-				else (if Selected then "● " else "○ ")
 			local Row = UI.Create("TextButton", {
 				Name = "Option" .. Index,
 				Size = UDim2.new(1, 0, 0, 32),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BorderSizePixel = 0,
-				Text = Marker .. Option,
+				Text = "",
 				TextWrapped = true,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextSize = 13,
@@ -1040,16 +1034,43 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 			end))
 			UI.Corner(Row, 6)
 			UI.Padding(Row, 10, 10, 6, 6)
+			UI.List(Row, {
+				FillDirection = Enum.FillDirection.Horizontal,
+				VerticalAlignment = Enum.VerticalAlignment.Center,
+				Padding = UDim.new(0, 8),
+			})
+			local Marker = UI.Create("ImageLabel", {
+				Name = "SelectionIcon",
+				BackgroundTransparency = 1,
+				Size = UDim2.fromOffset(16, 16),
+				ScaleType = Enum.ScaleType.Fit,
+				Active = false,
+				LayoutOrder = 1,
+			}, Row) :: ImageLabel
+			local Label = UI.Create("TextLabel", {
+				Name = "Label",
+				BackgroundTransparency = 1,
+				Size = UDim2.new(1, -24, 0, 20),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				Text = Option,
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextSize = 13,
+				Font = Enum.Font.Gotham,
+				Active = false,
+				LayoutOrder = 2,
+			}, Row) :: TextLabel
 			local RowStroke = UI.Stroke(Row, Palette.Border)
 			Bind(function(P)
 				local Value = self._value
 				local Selected = if type(Value) == "table"
 					then table.find(Value, Option) ~= nil else Value == Option
-				Row.Text = (if Config.Multi
-					then (if Selected then "☑ " else "☐ ")
-					else (if Selected then "● " else "○ ")) .. Option
+				local IconName = if not Selected then "circle"
+					elseif Config.Multi then "circle-check" else "circle-dot"
+				SetImage(Marker, Icons.Get(IconName))
+				Marker.ImageColor3 = if Selected then P.Accent else P.Muted
 				Row.BackgroundColor3 = if Selected then P.Hover else P.Input
-				Row.TextColor3 = if Selected then P.Accent else P.Text
+				Label.TextColor3 = if Selected then P.Accent else P.Text
 				RowStroke.Color = if Selected then P.Accent else P.Border
 			end)
 		end
@@ -1337,6 +1358,7 @@ function Dialog._newResolved(
 	if Owner then
 		local Success, Error = pcall(function()
 			self:_buildVisuals(Owner)
+            InteractionManager.CancelAll()
 		end)
 		if not Success then
 			self._config.OnClose = nil

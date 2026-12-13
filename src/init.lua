@@ -96,6 +96,7 @@ function Library:CreateWindow(
     end
 
     table.insert(Windows, Object)
+    Object._onClosed = function() RemoveWindow(Object) end
 
     Object.Gui.Destroying:Once(function()
         RemoveWindow(Object)

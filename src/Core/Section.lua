@@ -46,6 +46,7 @@ export type SectionObject = typeof(setmetatable({} :: {
     _palette: Theme.Palette,
     _components: { ComponentObject },
     _nextComponentOrder: number,
+    _onDestroyed: (() -> ())?,
 }, Section))
 
 export type ComponentObject = BaseComponent.ComponentObject
@@ -239,6 +240,7 @@ function Section.new(
         _palette = Palette,
         _components = {} :: { ComponentObject },
         _nextComponentOrder = 0,
+        _onDestroyed = nil :: (() -> ())?,
     }, Section)
 
     return Self
@@ -632,6 +634,9 @@ function Section:Destroy()
     end
 
     self.Root:Destroy()
+    local OnDestroyed = self._onDestroyed
+    self._onDestroyed = nil
+    if OnDestroyed then OnDestroyed() end
 end
 
 return Section

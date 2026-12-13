@@ -56,6 +56,7 @@ local function Cleanup(
     Record: TweenRecord
 )
     local State = Active[Object]
+    if not State or not table.find(State.Tweens, Record) then return end
 
     if Record.Connection then
         Record.Connection:Disconnect()

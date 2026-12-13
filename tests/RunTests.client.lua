@@ -94,6 +94,12 @@ for _, Entry in {
     {"ProgressBarIndeterminate", 30},
     {"ProgressBarIntegration", 30},
 
+    -- Stage 10.6 advanced integration regression
+    {"AdvancedCrossComponent", 30},
+    {"SharedInteraction", 40},
+    {"AdvancedLifecycle", 30},
+    {"DialogOptionIcons", 10},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

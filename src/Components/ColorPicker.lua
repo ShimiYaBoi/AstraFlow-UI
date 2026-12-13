@@ -11,7 +11,7 @@ local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 
 local ColorPicker = {}
-local ActiveDragOwner: any = nil
+local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
 export type Config = ValueModel.Config
 export type ColorPickerObject = BaseComponent.ComponentObject & {
     Description: string?,
@@ -155,7 +155,7 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
     local function CancelDrag(): boolean
         if not Drag then return false end
         Drag=nil
-        if ActiveDragOwner==Object then ActiveDragOwner=nil end
+        InteractionManager.Release(Object)
         for Scroller, Enabled in ScrollStates do
             if Scroller.Parent then Scroller.ScrollingEnabled=Enabled end
         end
@@ -313,7 +313,7 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         return true
     end
     function Object:_beginColorDrag(Kind: DragKind, Owner: any, Touch: boolean, Position: Vector2): boolean
-        if Drag or ActiveDragOwner~=nil or not CanDrag() or (Kind~="SV" and Kind~="Hue") then return false end
+        if Drag or InteractionManager.IsBusy() or not CanDrag() or (Kind~="SV" and Kind~="Hue") then return false end
         local Target=if Kind=="SV" then SV else Hue
         if Target.AbsoluteSize.X<=0 or Target.AbsoluteSize.Y<=0 then return false end
         if Editing then
@@ -321,10 +321,10 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
             local Draft=F.Text
             CancelEdit()
             Object:_commitColorField(F.Name,Draft)
-            if not CanDrag() or ActiveDragOwner~=nil then return false end
+            if not CanDrag() or InteractionManager.IsBusy() then return false end
         end
+        if not InteractionManager.Claim(Object,Owner,Touch,function() CancelDrag() end,CanDrag) then return false end
         Drag={Kind=Kind,Owner=Owner,Touch=Touch}
-        ActiveDragOwner=Object
         LockScroll()
         ApplyPointer(Kind,Position)
         return true
@@ -332,16 +332,12 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
     function Object:_moveColorDrag(Owner: any, IsMouseMovement: boolean, Position: Vector2): boolean
         if not Drag then return false end
         if not CanDrag() then CancelDrag(); return false end
-        if Drag.Touch then
-            if Owner~=Drag.Owner then return false end
-        elseif not IsMouseMovement then return false end
+        if not InteractionManager.MatchesMove(Object,Owner,IsMouseMovement) then return false end
         return ApplyPointer(Drag.Kind,Position)
     end
     function Object:_endColorDrag(Owner: any, IsMouseRelease: boolean): boolean
         if not Drag then return false end
-        if Drag.Touch then
-            if Owner~=Drag.Owner then return false end
-        elseif not IsMouseRelease then return false end
+        if not InteractionManager.MatchesEnd(Object,Owner,IsMouseRelease) then return false end
         return CancelDrag()
     end
     function Object:_isColorDragging(): boolean return Drag~=nil end
@@ -446,9 +442,8 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
     Object:_trackConnection(UserInputService.InputEnded:Connect(function(Input)
         Object:_endColorDrag(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
     end))
-    Object:_trackConnection(UserInputService.WindowFocusReleased:Connect(function() CancelDrag(); CancelEdit() end))
+    Object:_trackConnection(UserInputService.WindowFocusReleased:Connect(function() CancelEdit() end))
     Object:_trackConnection(RunService.Heartbeat:Connect(function()
-        if Drag and not CanDrag() then CancelDrag() end
         if Editing and not CanEdit() then CancelEdit() end
     end))
     local A: Instance?=Root
