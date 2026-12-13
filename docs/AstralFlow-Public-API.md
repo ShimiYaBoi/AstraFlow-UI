@@ -1,10 +1,10 @@
 # AstralFlow UI — Public API Reference
 
 **Version:** 0.1.0-alpha  
-**Milestone:** Stage 10.5.6 — ProgressBar API & Lifecycle Integration (verified); 10.5.7 regression pending  
-**Status:** Development snapshot, not a final release.
+**Milestone:** Stage 10.7.2 — Public API Documentation Review  
+**Status:** Development snapshot; Stage 10.6 verified, final merge pending.
 
-This reference documents the implemented public API from the Stage 9 source and validated Stage 10 patches through 10.5.6. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
+This reference documents the implemented public API from the audited Stage 10.6.5B runtime and Stage 10.6.6B regression updates. Private underscore-prefixed methods and implementation helpers are intentionally omitted. Signatures are Luau-style reference notation (not executable calls); `?` means optional/nilable. A method without a return annotation returns no documented value.
 
 ## Contents
 
@@ -14,6 +14,7 @@ This reference documents the implemented public API from the Stage 9 source and 
 - [Tab](#tab)
 - [Section](#section)
 - [Components](#components)
+- [Shared interaction and lifecycle](#shared-interaction-and-lifecycle)
 - [Keybind management](#keybind-management)
 - [Notifications](#notifications)
 - [Modal dialogs](#modal-dialogs)
@@ -40,6 +41,8 @@ Section:CreateButton({
     end,
 })
 ```
+
+For the standalone distribution, require the bundled ModuleScript named `AstralFlowStandalone` instead. Both distributions expose the same public API; do not load both into a production workspace at once.
 
 Hierarchy: Library → Window → Tab → Section → Component. Notifications and standalone popups belong to the library; modal dialogs belong to a window.
 
@@ -92,6 +95,8 @@ Library:HasIcon(Name: string): boolean
 ```
 
 The notification and popup methods are detailed in their respective sections below.
+
+`SetDefaultTheme` sets the default for subsequent windows. `SetTheme` also updates existing windows, popups and the global notification palette (subject to notification overrides). SetDefaultTheme also refreshes the notification palette when its queue is empty. `DestroyAll` closes all windows, destroys popups and clears global notifications; the library can be reused afterward. Keybind conflict policy persists.
 
 ## Window
 
@@ -169,8 +174,8 @@ Window:Destroy() -- alias for Close()
 - `Show()`, `Hide()`, and `Toggle()` return true when the visibility changes; otherwise false.
 - Hide preserves position, size, selected tab, theme, component values, and minimize/maximize state.
 - Active modal dialogs block hiding; opening a modal while hidden is rejected.
-- Hiding cancels recording; assigned component hotkeys remain active.
-- RightShift is the default toggle key. Supply `ToggleKey` in configuration or call `SetToggleKey()` at runtime. Constructor nil means default; runtime nil disables toggling. Invalid keys are rejected without changing the previous binding.
+- Hiding cancels recording and pointer gestures in that window; assigned component hotkeys remain active.
+- RightShift is the default toggle key. Supply `ToggleKey` in configuration or call `SetToggleKey()` at runtime. Constructor nil means default; runtime nil disables toggling. Invalid keys raise a validation error without changing the previous binding. An unchanged or policy-rejected assignment returns false.
 - A shared dispatcher gives recording exclusive ownership of the entire keypress. Focused TextBoxes, processed input and mounted modals suppress window toggles and component activation.
 - Duplicate assignments trigger multiple actions under the default Allow policy. Reject and Replace constrain subsequent assignments.
 - State properties: `IsMinimized`, `IsMaximized`, `IsClosed` (booleans).
@@ -695,6 +700,17 @@ P:SetIndeterminate(false)
 P:Complete()
 ```
 
+## Shared interaction and lifecycle
+
+- Slider dragging, ColorPicker saturation/value and hue dragging, and window dragging/resizing share exclusive pointer ownership across windows. The first eligible gesture owns the interaction until it ends or is canceled.
+- On touch devices, only the initiating touch can move or end its gesture; unrelated touch events are ignored. Mouse movement and release are handled separately.
+- Mounting a modal cancels active managed pointer gestures. Losing application window focus also releases ownership.
+- Hiding, minimizing or closing a window cancels gestures in its subtree; hiding/disabling/removing a component or switching away from a tab cancels its ineligible gesture.
+- Pointer restrictions concern physical interaction, not programmatic value setters. Programmatic updates can still be used for cross-component callbacks.
+- Removing a component, section or tab disposes its descendants as applicable. Closing a window removes it from the library registry, disposes its modal and descendants, and unregisters its toggle key and component keybinds. Closing one window does not clear the shared notification queue or destroy unrelated windows/popups.
+- Repeated explicit destruction is safe. Component `IsVisible()` reports the component's own visibility flag, not the visibility of every ancestor. A hidden parent may suspend or cancel interactions even when that flag remains true.
+- The interaction manager and diagnostic seams are internal implementation details, not public API. Popup motion is separate from this managed pointer ownership.
+
 ## Keybind management
 
 ### Policies
@@ -744,7 +760,7 @@ Library:SetKeybindConflictPolicy("Allow")
 
 ## Notifications
 
-Create using `Library:Notify(Config?)` or `Window:Notify(Config?)`. Both refer to one shared global notification queue. Window hiding does not hide global notifications.
+Create using `Library:Notify(Config?)` or `Window:Notify(Config?)`. Both refer to one shared global notification queue. Window hiding or closing does not hide or clear global notifications. Duration defaults to 5 seconds; 0 creates a persistent notification. Default visible capacity is 5, with additional notifications queued for promotion.
 
 ### Configuration
 
@@ -902,6 +918,18 @@ export type ButtonConfig = {
 	Icon: string?,
 }
 ```
+
+### Dialog style behavior
+
+| Style | Result callback |
+| --- | --- |
+| Info | Called without a result when its action button is activated |
+| Confirm | Receives true for Confirm or false for Cancel |
+| Input | Receives the submitted string after validation |
+| Options | Receives the submitted option string, nil for an optional unselected single choice, or an ordered list of selected strings in multi mode |
+| Custom | Uses each button's own callback; CloseOnClick controls whether the modal closes |
+
+Dismissal via close button, backdrop, Escape or programmatic dismissal is not a successful submission. Input and Options Cancel do not invoke a result callback. Required or invalid values prevent submission. Options use Lucide circle, circle-dot (single selected) and circle-check (multi selected) icons; selection and theme/accent updates are reflected immediately. Modal input priority is independent of programmatic component updates.
 
 ### Window modal management
 
@@ -1090,15 +1118,15 @@ export type IconData = {
 
 ## Upcoming API
 
-These features are planned, **not yet implemented**.
-
-| Milestone | Planned feature |
-| --- | --- |
-| 10.5.7 | Permanent ProgressBar regression |
-| Future | Mobile visibility toggle pill |
+The mobile visibility toggle pill is planned, not implemented. Official repository examples will be prepared separately after development is complete; the Studio-only showcase is not a required library file.
 
 ---
 
-Stage 9 final regression: 2060/2060 tests, 64/64 suites. Stage 10 incremental verification through 10.5.6: 326/326 tests, plus manual verification, as reported by the project owner.
+## Verification status
 
-Stage 10.2 full regression: 2140/2140 tests, 67/67 suite executions passed. Stage 10.3.7 regression passed as reported by the project owner. Stage 10.4.7 regression passed as reported by the project owner. Stage 10.5.7 expected: 2845 tests across 91 suite executions; runtime verification pending.
+- Stage 9 final regression: 2060/2060 tests, 64/64 suite executions.
+- Stage 10.5.7 regression: 2845/2845 tests, 91/91 suite executions.
+- Stage 10.6.6B regression: 3065/3065 tests across Modular and Standalone, as reported by the project owner (99 registered suite executions).
+- Stage 10.7.1 source and distribution audit: all 35 bundled modules rebuilt from the pushed sources; standalone output matched the committed distribution byte for byte.
+
+This document does not change the runtime version or introduce new public API methods.
