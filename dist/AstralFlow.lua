@@ -929,7 +929,7 @@ __modules["Components/ColorPicker"] = function()
     local Animation = __require("Utilities/Tween")
     
     local ColorPicker = {}
-    local ActiveDragOwner: any = nil
+    local InteractionManager=__require("Core/InteractionManager")
     export type Config = ValueModel.Config
     export type ColorPickerObject = BaseComponent.ComponentObject & {
         Description: string?,
@@ -1073,7 +1073,7 @@ __modules["Components/ColorPicker"] = function()
         local function CancelDrag(): boolean
             if not Drag then return false end
             Drag=nil
-            if ActiveDragOwner==Object then ActiveDragOwner=nil end
+            InteractionManager.Release(Object)
             for Scroller, Enabled in ScrollStates do
                 if Scroller.Parent then Scroller.ScrollingEnabled=Enabled end
             end
@@ -1231,7 +1231,7 @@ __modules["Components/ColorPicker"] = function()
             return true
         end
         function Object:_beginColorDrag(Kind: DragKind, Owner: any, Touch: boolean, Position: Vector2): boolean
-            if Drag or ActiveDragOwner~=nil or not CanDrag() or (Kind~="SV" and Kind~="Hue") then return false end
+            if Drag or InteractionManager.IsBusy() or not CanDrag() or (Kind~="SV" and Kind~="Hue") then return false end
             local Target=if Kind=="SV" then SV else Hue
             if Target.AbsoluteSize.X<=0 or Target.AbsoluteSize.Y<=0 then return false end
             if Editing then
@@ -1239,10 +1239,10 @@ __modules["Components/ColorPicker"] = function()
                 local Draft=F.Text
                 CancelEdit()
                 Object:_commitColorField(F.Name,Draft)
-                if not CanDrag() or ActiveDragOwner~=nil then return false end
+                if not CanDrag() or InteractionManager.IsBusy() then return false end
             end
+            if not InteractionManager.Claim(Object,Owner,Touch,function() CancelDrag() end,CanDrag) then return false end
             Drag={Kind=Kind,Owner=Owner,Touch=Touch}
-            ActiveDragOwner=Object
             LockScroll()
             ApplyPointer(Kind,Position)
             return true
@@ -1250,16 +1250,12 @@ __modules["Components/ColorPicker"] = function()
         function Object:_moveColorDrag(Owner: any, IsMouseMovement: boolean, Position: Vector2): boolean
             if not Drag then return false end
             if not CanDrag() then CancelDrag(); return false end
-            if Drag.Touch then
-                if Owner~=Drag.Owner then return false end
-            elseif not IsMouseMovement then return false end
+            if not InteractionManager.MatchesMove(Object,Owner,IsMouseMovement) then return false end
             return ApplyPointer(Drag.Kind,Position)
         end
         function Object:_endColorDrag(Owner: any, IsMouseRelease: boolean): boolean
             if not Drag then return false end
-            if Drag.Touch then
-                if Owner~=Drag.Owner then return false end
-            elseif not IsMouseRelease then return false end
+            if not InteractionManager.MatchesEnd(Object,Owner,IsMouseRelease) then return false end
             return CancelDrag()
         end
         function Object:_isColorDragging(): boolean return Drag~=nil end
@@ -1364,9 +1360,8 @@ __modules["Components/ColorPicker"] = function()
         Object:_trackConnection(UserInputService.InputEnded:Connect(function(Input)
             Object:_endColorDrag(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
         end))
-        Object:_trackConnection(UserInputService.WindowFocusReleased:Connect(function() CancelDrag(); CancelEdit() end))
+        Object:_trackConnection(UserInputService.WindowFocusReleased:Connect(function() CancelEdit() end))
         Object:_trackConnection(RunService.Heartbeat:Connect(function()
-            if Drag and not CanDrag() then CancelDrag() end
             if Editing and not CanEdit() then CancelEdit() end
         end))
         local A: Instance?=Root
@@ -5712,6 +5707,8 @@ __modules["Components/Slider"] = function()
     -- AstralFlow UI | Components/Slider.lua
     
     local UserInputService = game:GetService("UserInputService")
+    local InteractionManager=__require("Core/InteractionManager")
+    local Dialog=__require("Overlays/Dialog")
     
     local BaseComponent = __require("Components/BaseComponent")
     
@@ -5935,7 +5932,7 @@ __modules["Components/Slider"] = function()
         local Callback = Config.Callback
     
         local Hovered = false
-        local DragInput: InputObject? = nil
+        local DragInput: any = nil
         local EditingValue = false
     
         local LockedPage: ScrollingFrame? = nil
@@ -6507,6 +6504,7 @@ __modules["Components/Slider"] = function()
     
         local function StopDragging()
             DragInput = nil
+            InteractionManager.Release(Object)
     
             local Page = LockedPage
             LockedPage = nil
@@ -6691,92 +6689,45 @@ __modules["Components/Slider"] = function()
         )
     
     
-        -- Begin dragging
-    
-        Object:_trackConnection(
-            Hitbox.InputBegan:Connect(function(Input)
-                if not Object:IsEnabled()
-                    or DragInput ~= nil
-                    or not IsEffectivelyVisible()
-                then
-                    return
-                end
-    
-                local InputType = Input.UserInputType
-    
-                if InputType == Enum.UserInputType.MouseButton1
-                    or InputType == Enum.UserInputType.Touch
-                then
-                    DragInput = Input
-    
-                    if InputType == Enum.UserInputType.Touch then
-                        LockScrolling()
-                    end
-    
-                    UpdateColors()
-    
-                    UpdateFromPosition(Input.Position.X)
-                end
-            end)
-        )
-    
-        -- Continue dragging outside the original hitbox.
-    
-        Object:_trackConnection(
-            UserInputService.InputChanged:Connect(function(Input)
-                local ActiveInput = DragInput
-    
-                if not ActiveInput then
-                    return
-                end
-    
-                if ActiveInput.UserInputType
-                    == Enum.UserInputType.MouseButton1
-                then
-                    if Input.UserInputType
-                        == Enum.UserInputType.MouseMovement
-                    then
-                        UpdateFromPosition(Input.Position.X)
-                    end
-    
-                elseif Input == ActiveInput then
-                    UpdateFromPosition(Input.Position.X)
-                end
-            end)
-        )
-    
-        -- Release mouse or touch input.
-    
-        Object:_trackConnection(
-            UserInputService.InputEnded:Connect(function(Input)
-                local ActiveInput = DragInput
-    
-                if not ActiveInput then
-                    return
-                end
-    
-                if Input == ActiveInput
-                    or (
-                        ActiveInput.UserInputType
-                            == Enum.UserInputType.MouseButton1
-                        and Input.UserInputType
-                            == Enum.UserInputType.MouseButton1
-                    )
-                then
-                    StopDragging()
-                end
-            end)
-        )
-    
-        -- Prevent stuck dragging after losing window focus.
-    
-        Object:_trackConnection(
-            UserInputService.WindowFocusReleased:Connect(function()
-                if DragInput then
-                    StopDragging()
-                end
-            end)
-        )
+        local function CanDrag(): boolean
+            return not Object:IsDestroyed() and Object:IsEnabled()
+                and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end
+        -- Internal seams shared by real input and automated tests.
+        function Object:_beginSliderDrag(Pointer: any,Touch: boolean,X: number): boolean
+            if DragInput~=nil or not CanDrag() then return false end
+            if not InteractionManager.Claim(Object,Pointer,Touch,StopDragging,CanDrag) then return false end
+            DragInput=Pointer
+            if Touch then LockScrolling() end
+            UpdateColors()
+            UpdateFromPosition(X)
+            return true
+        end
+        function Object:_moveSliderDrag(Pointer: any,MouseMovement: boolean,X: number): boolean
+            if not InteractionManager.MatchesMove(Object,Pointer,MouseMovement) then return false end
+            UpdateFromPosition(X)
+            return true
+        end
+        function Object:_endSliderDrag(Pointer: any,MouseRelease: boolean): boolean
+            if not InteractionManager.MatchesEnd(Object,Pointer,MouseRelease) then return false end
+            StopDragging()
+            return true
+        end
+        function Object:_isSliderDragging(): boolean return DragInput~=nil end
+        Object:_trackConnection(Hitbox.InputBegan:Connect(function(Input)
+            local T=Input.UserInputType
+            if T==Enum.UserInputType.MouseButton1 or T==Enum.UserInputType.Touch then
+                Object:_beginSliderDrag(Input,T==Enum.UserInputType.Touch,Input.Position.X)
+            end
+        end))
+        Object:_trackConnection(UserInputService.InputChanged:Connect(function(Input)
+            if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
+                Object:_moveSliderDrag(Input,Input.UserInputType==Enum.UserInputType.MouseMovement,Input.Position.X)
+            end
+        end))
+        Object:_trackConnection(UserInputService.InputEnded:Connect(function(Input)
+            Object:_endSliderDrag(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
+        end))
     
         -- Cleanup
     
@@ -7811,6 +7762,80 @@ __modules["Core/GlobalNotificationManager"] = function()
     end
     
     return GlobalNotificationManager
+end
+
+-- Module: Core/InteractionManager
+__modules["Core/InteractionManager"] = function()
+    
+    -- AstralFlow UI | exclusive pointer gesture ownership (internal)
+    local RunService=game:GetService("RunService")
+    local UserInputService=game:GetService("UserInputService")
+    local Manager={}
+    type Lease={Owner: any, Pointer: any, Touch: boolean, Cancel: ()->(), Eligible: ()->boolean}
+    local Active: Lease?=nil
+    local Heartbeat: RBXScriptConnection?=nil
+    local Focus: RBXScriptConnection?=nil
+    local function Detach(): Lease?
+        local Old=Active
+        Active=nil
+        if Heartbeat then Heartbeat:Disconnect(); Heartbeat=nil end
+        if Focus then Focus:Disconnect(); Focus=nil end
+        return Old
+    end
+    function Manager.CancelAll(): boolean
+        local Old=Detach()
+        if not Old then return false end
+        local Ok,Problem=pcall(Old.Cancel)
+        if not Ok then warn("[AstralFlow] Interaction cancellation failed: "..tostring(Problem)) end
+        return true
+    end
+    function Manager.CancelWithin(Root: Instance): boolean
+        local Current=Active
+        if not Current then return false end
+        local OwnerRoot=Current.Owner.Root
+        if typeof(OwnerRoot)=="Instance" and (OwnerRoot==Root or OwnerRoot:IsDescendantOf(Root)) then
+            return Manager.CancelAll()
+        end
+        return false
+    end
+    function Manager.IsOwner(Owner: any): boolean return Active~=nil and Active.Owner==Owner end
+    function Manager.IsBusy(): boolean return Active~=nil end
+    function Manager.Release(Owner: any): boolean
+        if not Manager.IsOwner(Owner) then return false end
+        Detach()
+        return true
+    end
+    function Manager.Claim(Owner: any,Pointer: any,Touch: boolean,Cancel: ()->(),Eligible: ()->boolean): boolean
+        if Active or Owner==nil or Pointer==nil or type(Touch)~="boolean" or not Eligible() then return false end
+        Active={Owner=Owner,Pointer=Pointer,Touch=Touch,Cancel=Cancel,Eligible=Eligible}
+        Heartbeat=RunService.Heartbeat:Connect(function()
+            local Current=Active
+            if Current then
+                local Ok,Result=pcall(Current.Eligible)
+                if not Ok or not Result then Manager.CancelAll() end
+            end
+        end)
+        Focus=UserInputService.WindowFocusReleased:Connect(function() Manager.CancelAll() end)
+        return true
+    end
+    function Manager.MatchesMove(Owner: any,Pointer: any,MouseMovement: boolean): boolean
+        local Current=Active
+        if not Current or Current.Owner~=Owner then return false end
+        if not Current.Eligible() then Manager.CancelAll(); return false end
+        if Current.Touch then return Pointer==Current.Pointer end
+        return MouseMovement
+    end
+    function Manager.MatchesEnd(Owner: any,Pointer: any,MouseRelease: boolean): boolean
+        local Current=Active
+        if not Current or Current.Owner~=Owner then return false end
+        if Current.Touch then return Pointer==Current.Pointer end
+        return MouseRelease
+    end
+    function Manager._getState()
+        return {Owner=if Active then Active.Owner else nil, Touch=if Active then Active.Touch else false,
+            HeartbeatConnected=Heartbeat~=nil,FocusConnected=Focus~=nil}
+    end
+    return Manager
 end
 
 -- Module: Core/KeybindManager
@@ -9447,6 +9472,7 @@ __modules["Core/Section"] = function()
         _palette: Theme.Palette,
         _components: { ComponentObject },
         _nextComponentOrder: number,
+        _onDestroyed: (() -> ())?,
     }, Section))
     
     export type ComponentObject = BaseComponent.ComponentObject
@@ -9640,6 +9666,7 @@ __modules["Core/Section"] = function()
             _palette = Palette,
             _components = {} :: { ComponentObject },
             _nextComponentOrder = 0,
+            _onDestroyed = nil :: (() -> ())?,
         }, Section)
     
         return Self
@@ -10033,6 +10060,9 @@ __modules["Core/Section"] = function()
         end
     
         self.Root:Destroy()
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+        if OnDestroyed then OnDestroyed() end
     end
     
     return Section
@@ -10379,6 +10409,10 @@ __modules["Core/Tab"] = function()
         )
     
         table.insert(self._sections, Object)
+        Object._onDestroyed = function()
+            local Index = table.find(self._sections, Object)
+            if Index then table.remove(self._sections, Index) end
+        end
     
         return Object
     end
@@ -10435,6 +10469,7 @@ __modules["Core/Tab"] = function()
         end
     
         table.remove(self._sections, Index)
+        Object._onDestroyed = nil
     
         Object:Destroy()
     
@@ -10447,6 +10482,7 @@ __modules["Core/Tab"] = function()
         table.clear(self._sections)
     
         for _, Object in Sections do
+            Object._onDestroyed = nil
             Object:Destroy()
         end
     
@@ -10616,6 +10652,7 @@ __modules["Core/Window"] = function()
     local Navigation = __require("Core/Navigation")
     local KeybindValue = __require("Core/KeybindValue")
     local KeybindManager = __require("Core/KeybindManager")
+    local InteractionManager=__require("Core/InteractionManager")
     local NotificationManager = __require("Core/NotificationManager")
     
     local DialogOverlay = __require("Overlays/Dialog")
@@ -10697,6 +10734,7 @@ __modules["Core/Window"] = function()
     	_activeDialog: DialogObject?,
     	_dialogTransition: boolean,
     	_cancelGesture: () -> (),
+        _onClosed: (() -> ())?,
     }, Window))
     
     local HEADER_HEIGHT = 54
@@ -11132,6 +11170,7 @@ __modules["Core/Window"] = function()
     
     function Window:Hide(): boolean
         if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
+        InteractionManager.CancelWithin(self.Root)
         self:_cancelGesture()
         self.Root.Visible = false
     
@@ -11197,6 +11236,7 @@ __modules["Core/Window"] = function()
     	end
     	self:_rememberNormal()
     	self.IsMinimized = true
+        InteractionManager.CancelWithin(self.Root)
     	self._cancelGesture()
     	self._body.Visible = false
     	self._resizeHandle.Visible = false
@@ -11214,6 +11254,7 @@ __modules["Core/Window"] = function()
     	end
     	self:_rememberNormal()
     	self.IsMaximized = true
+        self:_cancelGesture()
     	self._maximizeButton.Text = "❐"
     	self._resizeHandle.Visible = false
     	local viewport = self:_viewport()
@@ -11242,6 +11283,10 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        InteractionManager.CancelWithin(self.Root)
+        local OnClosed = self._onClosed
+        self._onClosed = nil
+        if OnClosed then OnClosed() end
         self._toggleKey = nil
         KeybindManager._unregisterWindow(self)
         self._cancelGesture()
@@ -11474,94 +11519,90 @@ __modules["Core/Window"] = function()
     		_activeDialog = nil :: DialogObject?,
     		_dialogTransition = false,
     		_cancelGesture = function() end,
+            _onClosed = nil :: (() -> ())?,
     	}, Window)
     
         self:SetIcon(config.Icon)
     
-    	local dragStart: Vector2? = nil
-    	local dragPosition: Vector2? = nil
-    	local dragging = false
-    	local resizing = false
-    	local resizeStart: Vector2? = nil
-    	local resizeSize: Vector2? = nil
+        local dragStart: Vector2? = nil
+        local dragPosition: Vector2? = nil
+        local dragging = false
+        local resizing = false
+        local resizeStart: Vector2? = nil
+        local resizeSize: Vector2? = nil
     
         self._cancelGesture = function()
-            dragging = false
-            resizing = false
-            dragStart = nil
-            dragPosition = nil
-            resizeStart = nil
-            resizeSize = nil
+            dragging=false
+            resizing=false
+            dragStart=nil
+            dragPosition=nil
+            resizeStart=nil
+            resizeSize=nil
+            InteractionManager.Release(self)
         end
-    
-    	self:_connect(header.InputBegan, function(input: InputObject)
-    		if not self:IsVisible() or self.IsMaximized or self:_isModalLocked() then return end
-    		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-    			dragging = true
-    
-    			dragStart = if input.UserInputType == Enum.UserInputType.Touch
-    				then Vector2.new(input.Position.X, input.Position.Y)
-    				else UserInputService:GetMouseLocation()
-    
-    			dragPosition = Vector2.new(
-    				root.Position.X.Offset,
-    				root.Position.Y.Offset
-    			)
-    		end
-    	end)
-    
-    	self:_connect(grip.InputBegan, function(input: InputObject)
-    		if not self:IsVisible() or self.IsMinimized or self.IsMaximized or self:_isModalLocked() then
-    			return
-    		end
-    
-    		if input.UserInputType == Enum.UserInputType.MouseButton1
-    			or input.UserInputType == Enum.UserInputType.Touch then
-    
-    			resizing = true
-    
-    			resizeStart = if input.UserInputType == Enum.UserInputType.Touch
-    				then Vector2.new(input.Position.X, input.Position.Y)
-    				else UserInputService:GetMouseLocation()
-    
-    			resizeSize = root.AbsoluteSize
-    		end
-    	end)
-    
-    	self:_connect(UserInputService.InputChanged, function(input: InputObject)
-    		if not self:IsVisible() or self:_isModalLocked() then return end
-    		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-    		local current = if input.UserInputType == Enum.UserInputType.Touch
-    			then Vector2.new(input.Position.X, input.Position.Y)
-    			else UserInputService:GetMouseLocation()
-    		if dragging and dragStart and dragPosition then
-    			local delta = current - Vector2.new(dragStart.X, dragStart.Y)
-    			local nextPos = clampToViewport(dragPosition + delta, root.AbsoluteSize, self:_viewport())
-    			root.Position = UDim2.fromOffset(nextPos.X, nextPos.Y)
-    			self:_rememberNormal()
-    		elseif resizing and resizeStart and resizeSize then
-    			local delta = current - Vector2.new(resizeStart.X, resizeStart.Y)
-    			local viewportNow = self:_viewport()
-    			local rootPosition = Vector2.new(
-    				root.Position.X.Offset,
-    				root.Position.Y.Offset
-    			)
-    
-    			local maxSize = viewportNow - rootPosition
-    			local nextWidth = math.clamp(resizeSize.X + delta.X, math.min(minimum.X, maxSize.X), math.max(minimum.X, maxSize.X))
-    			local nextHeight = math.clamp(resizeSize.Y + delta.Y, math.min(minimum.Y, maxSize.Y), math.max(minimum.Y, maxSize.Y))
-    			root.Size = UDim2.fromOffset(nextWidth, nextHeight)
-    			self:_rememberNormal()
-    		end
-    	end)
-    	self:_connect(UserInputService.InputEnded, function(input: InputObject)
-    		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-    			dragging = false
-    			resizing = false
-    			dragStart = nil
-    			resizeStart = nil
-    		end
-    	end)
+        local function CanGesture(): boolean
+            return self:IsVisible() and not self.IsMaximized and not DialogOverlay._hasMountedModal()
+                and (not resizing or not self.IsMinimized)
+        end
+        local Internal=self :: any
+        function Internal:_beginWindowGesture(Kind: string,Pointer: any,Touch: boolean,Point: Vector2): boolean
+            if Kind~="Drag" and Kind~="Resize" then return false end
+            if not CanGesture() or (Kind=="Resize" and self.IsMinimized) then return false end
+            if not InteractionManager.Claim(self,Pointer,Touch,self._cancelGesture,CanGesture) then return false end
+            if Kind=="Drag" then
+                dragging=true
+                dragStart=Point
+                dragPosition=Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
+            else
+                resizing=true
+                resizeStart=Point
+                resizeSize=root.AbsoluteSize
+            end
+            return true
+        end
+        function Internal:_moveWindowGesture(Pointer: any,MouseMovement: boolean,current: Vector2): boolean
+            if not InteractionManager.MatchesMove(self,Pointer,MouseMovement) then return false end
+            if dragging and dragStart and dragPosition then
+                local delta=current-dragStart
+                local nextPos=clampToViewport(dragPosition+delta,root.AbsoluteSize,self:_viewport())
+                root.Position=UDim2.fromOffset(nextPos.X,nextPos.Y)
+                self:_rememberNormal()
+            elseif resizing and resizeStart and resizeSize then
+                local delta=current-resizeStart
+                local maxSize=self:_viewport()-Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
+                local nextWidth=math.clamp(resizeSize.X+delta.X,math.min(minimum.X,maxSize.X),math.max(minimum.X,maxSize.X))
+                local nextHeight=math.clamp(resizeSize.Y+delta.Y,math.min(minimum.Y,maxSize.Y),math.max(minimum.Y,maxSize.Y))
+                root.Size=UDim2.fromOffset(nextWidth,nextHeight)
+                self:_rememberNormal()
+            end
+            return true
+        end
+        function Internal:_endWindowGesture(Pointer: any,MouseRelease: boolean): boolean
+            if not InteractionManager.MatchesEnd(self,Pointer,MouseRelease) then return false end
+            self:_cancelGesture()
+            return true
+        end
+        function Internal:_isWindowGesturing(): boolean return InteractionManager.IsOwner(self) end
+        local function Point(Input: InputObject): Vector2
+            return if Input.UserInputType==Enum.UserInputType.Touch
+                then Vector2.new(Input.Position.X,Input.Position.Y) else UserInputService:GetMouseLocation()
+        end
+        local function Begin(Kind: string,Input: InputObject)
+            local T=Input.UserInputType
+            if T==Enum.UserInputType.MouseButton1 or T==Enum.UserInputType.Touch then
+                Internal:_beginWindowGesture(Kind,Input,T==Enum.UserInputType.Touch,Point(Input))
+            end
+        end
+        self:_connect(header.InputBegan,function(Input) Begin("Drag",Input) end)
+        self:_connect(grip.InputBegan,function(Input) Begin("Resize",Input) end)
+        self:_connect(UserInputService.InputChanged,function(Input)
+            if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
+                Internal:_moveWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseMovement,Point(Input))
+            end
+        end)
+        self:_connect(UserInputService.InputEnded,function(Input)
+            Internal:_endWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
+        end)
     	self:_connect(minimize.MouseButton1Click, function()
     		if self:_isModalLocked() then return end
     		if self.IsMinimized then self:Restore() else self:Minimize() end
@@ -11615,6 +11656,7 @@ __modules["Overlays/Dialog"] = function()
     local UserInputService = game:GetService("UserInputService")
     local GuiService = game:GetService("GuiService")
     
+    local InteractionManager=__require("Core/InteractionManager")
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     
@@ -12620,19 +12662,12 @@ __modules["Overlays/Dialog"] = function()
     		end)
     	elseif Config.Style == "Options" then
     		for Index, Option in ipairs(Config.Options) do
-    			local Default = self._value
-    			local Selected = if type(Default) == "table"
-    				then table.find(Default, Option) ~= nil
-    				else Default == Option
-    			local Marker = if Config.Multi
-    				then (if Selected then "☑ " else "☐ ")
-    				else (if Selected then "● " else "○ ")
     			local Row = UI.Create("TextButton", {
     				Name = "Option" .. Index,
     				Size = UDim2.new(1, 0, 0, 32),
     				AutomaticSize = Enum.AutomaticSize.Y,
     				BorderSizePixel = 0,
-    				Text = Marker .. Option,
+    				Text = "",
     				TextWrapped = true,
     				TextXAlignment = Enum.TextXAlignment.Left,
     				TextSize = 13,
@@ -12649,16 +12684,43 @@ __modules["Overlays/Dialog"] = function()
     			end))
     			UI.Corner(Row, 6)
     			UI.Padding(Row, 10, 10, 6, 6)
+    			UI.List(Row, {
+    				FillDirection = Enum.FillDirection.Horizontal,
+    				VerticalAlignment = Enum.VerticalAlignment.Center,
+    				Padding = UDim.new(0, 8),
+    			})
+    			local Marker = UI.Create("ImageLabel", {
+    				Name = "SelectionIcon",
+    				BackgroundTransparency = 1,
+    				Size = UDim2.fromOffset(16, 16),
+    				ScaleType = Enum.ScaleType.Fit,
+    				Active = false,
+    				LayoutOrder = 1,
+    			}, Row) :: ImageLabel
+    			local Label = UI.Create("TextLabel", {
+    				Name = "Label",
+    				BackgroundTransparency = 1,
+    				Size = UDim2.new(1, -24, 0, 20),
+    				AutomaticSize = Enum.AutomaticSize.Y,
+    				Text = Option,
+    				TextWrapped = true,
+    				TextXAlignment = Enum.TextXAlignment.Left,
+    				TextSize = 13,
+    				Font = Enum.Font.Gotham,
+    				Active = false,
+    				LayoutOrder = 2,
+    			}, Row) :: TextLabel
     			local RowStroke = UI.Stroke(Row, Palette.Border)
     			Bind(function(P)
     				local Value = self._value
     				local Selected = if type(Value) == "table"
     					then table.find(Value, Option) ~= nil else Value == Option
-    				Row.Text = (if Config.Multi
-    					then (if Selected then "☑ " else "☐ ")
-    					else (if Selected then "● " else "○ ")) .. Option
+    				local IconName = if not Selected then "circle"
+    					elseif Config.Multi then "circle-check" else "circle-dot"
+    				SetImage(Marker, Icons.Get(IconName))
+    				Marker.ImageColor3 = if Selected then P.Accent else P.Muted
     				Row.BackgroundColor3 = if Selected then P.Hover else P.Input
-    				Row.TextColor3 = if Selected then P.Accent else P.Text
+    				Label.TextColor3 = if Selected then P.Accent else P.Text
     				RowStroke.Color = if Selected then P.Accent else P.Border
     			end)
     		end
@@ -12946,6 +13008,7 @@ __modules["Overlays/Dialog"] = function()
     	if Owner then
     		local Success, Error = pcall(function()
     			self:_buildVisuals(Owner)
+                InteractionManager.CancelAll()
     		end)
     		if not Success then
     			self._config.OnClose = nil
@@ -16498,6 +16561,7 @@ __modules["Utilities/Tween"] = function()
         Record: TweenRecord
     )
         local State = Active[Object]
+        if not State or not table.find(State.Tweens, Record) then return end
     
         if Record.Connection then
             Record.Connection:Disconnect()
@@ -18071,6 +18135,7 @@ __modules["init"] = function()
         end
     
         table.insert(Windows, Object)
+        Object._onClosed = function() RemoveWindow(Object) end
     
         Object.Gui.Destroying:Once(function()
             RemoveWindow(Object)
