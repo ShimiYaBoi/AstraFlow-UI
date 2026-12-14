@@ -129,11 +129,14 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
             end
         end
     end
+    local CompactHost = UI.CompactHost(Parent)
     local function UpdateLayout()
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
         local HasDescription = Object.Description ~= nil and Object.Description ~= ""
         local Left = if Icon.Visible then 38 else 12
-        Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else 42)
+        Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else (if Compact then 48 else 42))
+        Display.Size = UDim2.fromOffset(124, if Compact then 36 else 28)
         TextContainer.Position = UDim2.fromOffset(Left, 0)
         TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
         Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
@@ -329,6 +332,11 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         Ancestor = Ancestor.Parent
     end
 
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then UpdateLayout() end
+        end))
+    end
     Object:SetIcon(Config.Icon)
     UpdateLayout()
     Update(false)

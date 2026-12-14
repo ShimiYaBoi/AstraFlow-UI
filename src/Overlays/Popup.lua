@@ -586,12 +586,35 @@ local function Place(Self: PopupObject, View: PopupView, Position: Vector2, Size
 end
 
 local function Refit(Self: PopupObject, View: PopupView)
-    local Position = Self._settings.Position
-    if not Position then return end -- A not-yet-moved, centered popup stays centered.
     local Bounds = Viewport(View)
     if Bounds.X <= 0 or Bounds.Y <= 0 then return end
-    local Size = Self._settings.Size
-    Place(Self, View, ClampPosition(Position, Size, Bounds), Size)
+    local Settings = Self._settings
+    local Size = Vector2.new(math.min(Settings.Size.X, Bounds.X), math.min(Settings.Size.Y, Bounds.Y))
+    View.Panel.Size = UDim2.fromOffset(Size.X, Size.Y)
+    if Settings.Position then
+        local Position = ClampPosition(Settings.Position, Size, Bounds)
+        Settings.Position = Position
+        View.Panel.AnchorPoint = Vector2.zero
+        View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
+    else
+        View.Panel.AnchorPoint = Vector2.new(.5,.5)
+        View.Panel.Position = UDim2.fromScale(.5,.5)
+    end
+    local Compact = Bounds.X < 560
+    View.Close.Position = UDim2.new(1, if Compact then -44 else -40, 0, if Compact then 2 else 6)
+    View.Close.Size = if Compact then UDim2.fromOffset(40,40) else UDim2.fromOffset(32,32)
+    View.DragRegion.Size = UDim2.new(1, if Compact then -46 else -42, 1, 0)
+    View.Footer.Position = UDim2.new(0,14,1,if Compact then -58 else -46)
+    View.Footer.Size = UDim2.new(1,if Settings.Resizable then (if Compact then -56 else -42) else -28,0,if Compact then 52 else 40)
+    View.Body.Size = UDim2.new(1,-28,1,if #Settings.Buttons>0 then (if Compact then -115 else -103) else -61)
+    for _, Action in View.Actions do
+        Action.Button.Size = UDim2.fromOffset(132,if Compact then 44 else 32)
+        if Action.Icon then Action.Icon.Position = UDim2.fromOffset(9,if Compact then 15 else 9) end
+    end
+    if View.Grip then
+        View.Grip.Position = UDim2.new(1,if Compact then -34 else -22,1,if Compact then -34 else -20)
+        View.Grip.Size = if Compact then UDim2.fromOffset(32,32) else UDim2.fromOffset(19,17)
+    end
 end
 
 local function AnimateOpen(Self: PopupObject, View: PopupView)
@@ -656,7 +679,7 @@ function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector
     Animation.Cancel(View.Scale)
     View.Scale.Scale = 1
     Raise(View)
-    local Size = Settings.Size
+    local Size = Vector2.new(View.Panel.Size.X.Offset, View.Panel.Size.Y.Offset)
     local BasePosition = Settings.Position or (Bounds - Size) / 2
     View.Gesture = {
         Kind = Kind,
@@ -679,19 +702,22 @@ function Popup._updateGesture(self: PopupObject, Point: Vector2): boolean
     if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
     local Delta = Point - Gesture.Point
     if Gesture.Kind == "Drag" then
-        Place(self, View, ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds), Gesture.Size)
+        local Position = ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds)
+        self._settings.Position = Position
+        View.Panel.AnchorPoint = Vector2.zero
+        View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
     else
         local Minimum = self._settings.MinSize
         local Maximum = self._settings.MaxSize
         local Position = ClampPosition(Gesture.Position, Minimum, Bounds)
         local Available = Bounds - Position
         local Limit = Vector2.new(
-            math.max(Minimum.X, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
-            math.max(Minimum.Y, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
+            math.max(1, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
+            math.max(1, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
         )
         local Size = Vector2.new(
-            math.clamp(Gesture.Size.X + Delta.X, Minimum.X, Limit.X),
-            math.clamp(Gesture.Size.Y + Delta.Y, Minimum.Y, Limit.Y)
+            math.clamp(Gesture.Size.X + Delta.X, math.min(Minimum.X, Limit.X), Limit.X),
+            math.clamp(Gesture.Size.Y + Delta.Y, math.min(Minimum.Y, Limit.Y), Limit.Y)
         )
         Place(self, View, Position, Size)
     end

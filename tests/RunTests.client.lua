@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Modular"
+local Mode = "Both"
 
 assert(
     Mode == "Both"
@@ -115,6 +115,12 @@ for _, Entry in {
     {"WindowPopupTouchIntegration", 30},
     {"ComponentTouchScroll", 30},
     {"TouchTextEntry", 30, true},
+
+    -- Stage 11.4 responsive window and overlay regression
+    {"ResponsiveWindowSizing", 30},
+    {"ResponsiveWindowState", 30},
+    {"ResponsiveNavigation", 30},
+    {"AdaptiveControls", 30},
 
 } do
     Runner:RegisterSuite({

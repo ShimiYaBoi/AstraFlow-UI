@@ -17,6 +17,10 @@ export type NavigationObject = typeof(setmetatable({} :: {
     Container: ScrollingFrame,
 
     _content: Frame,
+    _layout: UIListLayout,
+    _padding: UIPadding,
+    _compact: boolean,
+    _sizeConnection: RBXScriptConnection?,
     _palette: Theme.Palette,
 
     _tabs: { TabObject },
@@ -29,6 +33,10 @@ export type NavigationObject = typeof(setmetatable({} :: {
 
     _destroyed: boolean,
 }, Navigation))
+
+local COMPACT_TAB_WIDTH = 144
+local TAB_GAP = 5
+local COMPACT_PADDING = 2
 
 function Navigation.new(
     Sidebar: Frame,
@@ -56,9 +64,9 @@ function Navigation.new(
         ClipsDescendants = true,
     }, Sidebar) :: ScrollingFrame
 
-    UI.Padding(Container, 2, 4, 2, 2)
+    local Padding = UI.Padding(Container, 2, 4, 2, 2)
 
-    UI.List(Container, {
+    local Layout = UI.List(Container, {
         Padding = UDim.new(0, 5),
         SortOrder = Enum.SortOrder.LayoutOrder,
     })
@@ -67,6 +75,10 @@ function Navigation.new(
         Container = Container,
 
         _content = Content,
+        _layout = Layout,
+        _padding = Padding,
+        _compact = false,
+        _sizeConnection = nil :: RBXScriptConnection?,
         _palette = Palette,
 
         _tabs = {} :: { TabObject },
@@ -80,7 +92,60 @@ function Navigation.new(
         _destroyed = false,
     }, Navigation)
 
+    Self._sizeConnection = Container:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if Self._compact then Self:_revealActive() end
+    end)
     return Self
+end
+
+-- Fixed widths allow predictable horizontal overflow for any tab count.
+function Navigation:_updateCompactCanvas()
+    if not self._compact then return end
+    local Count = #self._tabs
+    local Width = if Count == 0 then 0
+        else Count * COMPACT_TAB_WIDTH + (Count - 1) * TAB_GAP + COMPACT_PADDING * 2
+    self.Container.CanvasSize = UDim2.fromOffset(Width, 0)
+end
+
+function Navigation:_revealActive()
+    if self._destroyed or not self._compact then return end
+    local Object = self._activeTab
+    if not Object then return end
+    local Index = table.find(self._tabs, Object)
+    local Width = self.Container.AbsoluteWindowSize.X
+    if not Index or Width <= 0 then return end
+    local Left = COMPACT_PADDING + (Index - 1) * (COMPACT_TAB_WIDTH + TAB_GAP)
+    local Right = Left + COMPACT_TAB_WIDTH
+    local X = self.Container.CanvasPosition.X
+    if Left < X or Width < COMPACT_TAB_WIDTH then
+        X = Left
+    elseif Right > X + Width then
+        X = Right - Width
+    end
+    local Limit = math.max(0, self.Container.CanvasSize.X.Offset - Width)
+    self.Container.CanvasPosition = Vector2.new(math.clamp(X, 0, Limit), 0)
+end
+
+function Navigation:_setCompact(Compact: boolean)
+    if self._destroyed or self._compact == Compact then return end
+    self._compact = Compact
+    local Container = self.Container
+    Container.CanvasPosition = Vector2.zero
+    Container.CanvasSize = UDim2.fromOffset(0, 0)
+    Container.Position = if Compact then UDim2.fromOffset(8, 4) else UDim2.fromOffset(8, 12)
+    Container.Size = if Compact then UDim2.new(1, -16, 1, -8) else UDim2.new(1, -16, 1, -24)
+    Container.AutomaticCanvasSize = if Compact then Enum.AutomaticSize.None else Enum.AutomaticSize.Y
+    Container.ScrollingDirection = if Compact then Enum.ScrollingDirection.X else Enum.ScrollingDirection.Y
+    Container.ScrollBarThickness = if Compact then 3 else 2
+    self._padding.PaddingRight = UDim.new(0, if Compact then COMPACT_PADDING else 4)
+    self._layout.FillDirection = if Compact then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+    for _, Object in self._tabs do
+        Object:_setCompact(Compact, COMPACT_TAB_WIDTH)
+    end
+    self:_updateCompactCanvas()
+    if Compact then
+        task.defer(function() self:_revealActive() end)
+    end
 end
 
 function Navigation:CreateTab(
@@ -115,6 +180,8 @@ function Navigation:CreateTab(
     )
 
     table.insert(self._tabs, Object)
+    Object:_setCompact(self._compact, COMPACT_TAB_WIDTH)
+    self:_updateCompactCanvas()
 
     self._connections[Object] =
         Object.Button.Activated:Connect(function()
@@ -149,6 +216,7 @@ function Navigation:_detachTab(Object: TabObject)
     end
 
     table.remove(self._tabs, Index)
+    self:_updateCompactCanvas()
 
     Object._onDestroyed = nil
 
@@ -221,6 +289,12 @@ function Navigation:SelectTab(
     end
 
     self._activeTab = Object
+    self:_revealActive()
+    if self._compact then
+        task.defer(function()
+            if self._activeTab == Object then self:_revealActive() end
+        end)
+    end
 end
 
 function Navigation:RemoveTab(
@@ -268,6 +342,8 @@ function Navigation:ClearTabs()
     end
 
     self._nextTabOrder = 0
+    self:_updateCompactCanvas()
+    self.Container.CanvasPosition = Vector2.zero
 end
 
 function Navigation:SetPalette(
@@ -290,6 +366,10 @@ function Navigation:Destroy()
     if self._destroyed then return end
 
     self._destroyed = true
+    if self._sizeConnection then
+        self._sizeConnection:Disconnect()
+        self._sizeConnection = nil
+    end
 
     self:ClearTabs()
 

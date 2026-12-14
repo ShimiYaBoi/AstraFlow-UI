@@ -29,6 +29,7 @@ export type Config = {
     Size: Vector2?,
     MinSize: Vector2?,
     MaxSize: Vector2?,
+    Responsive: boolean?,
     Accent: Color3?,
     Theme: string?,
     MaxVisibleNotifications: number?,
@@ -67,6 +68,12 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_connections: { RBXScriptConnection },
 	_normalPosition: UDim2,
 	_normalSize: UDim2,
+    _responsive: boolean,
+    _compact: boolean,
+    _preferredNormalPosition: UDim2,
+    _preferredNormalSize: UDim2,
+    _lastViewport: Vector2,
+    _viewportConnection: RBXScriptConnection?,
     _geometryTarget: {Position: UDim2, Size: UDim2}?,
 	_minimumSize: Vector2,
 	_maximumSize: Vector2?,
@@ -75,6 +82,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_minimizeButton: TextButton,
 	_maximizeButton: TextButton,
 	_titleBar: Frame,
+    _controlsFrame: Frame,
     _titleIcon: ImageLabel,
     _iconName: string?,
     _toggleKey: Enum.KeyCode?,
@@ -100,6 +108,9 @@ export type WindowObject = typeof(setmetatable({} :: {
 }, Window))
 
 local HEADER_HEIGHT = 54
+local COMPACT_BREAKPOINT = 560
+local COMPACT_NAV_HEIGHT = 60
+local SIDEBAR_WIDTH = 180
 local DEFAULT_SIZE = Vector2.new(680, 440)
 local DEFAULT_MIN = Vector2.new(430, 300)
 
@@ -185,6 +196,34 @@ local function ClampResizeAxis(Requested: number, Minimum: number, Maximum: numb
     return math.clamp(Requested, Lower, Upper)
 end
 
+-- A camera may temporarily have no valid viewport during initialization.
+local function CurrentViewport(): Vector2
+    local Camera = workspace.CurrentCamera
+    if Camera then
+        local Size = Camera.ViewportSize
+        if Size.X > 0 and Size.Y > 0 then return Size end
+    end
+    return Vector2.new(1280, 720)
+end
+
+local function ConstrainSize(Requested: Vector2, Minimum: Vector2, Maximum: Vector2?): Vector2
+    return Vector2.new(
+        math.clamp(Requested.X, Minimum.X, if Maximum then Maximum.X else math.huge),
+        math.clamp(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else math.huge)
+    )
+end
+
+local function FitSize(Requested: Vector2, Minimum: Vector2, Maximum: Vector2?, Viewport: Vector2): Vector2
+    return Vector2.new(
+        ClampResizeAxis(Requested.X, Minimum.X, if Maximum then Maximum.X else nil, Viewport.X),
+        ClampResizeAxis(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else nil, Viewport.Y)
+    )
+end
+
+local function OffsetVector(Value: UDim2): Vector2
+    return Vector2.new(Value.X.Offset, Value.Y.Offset)
+end
+
 function Window:_connect(signal: RBXScriptSignal, fn: (...any) -> ())
 	table.insert(self._connections, signal:Connect(fn))
 end
@@ -194,11 +233,34 @@ function Window:_tween(instance: Instance, properties: { [string]: any })
 end
 
 function Window:_viewport(): Vector2
-	local camera = workspace.CurrentCamera
-	if camera then
-		return camera.ViewportSize
-	end
-	return Vector2.new(1280, 720)
+    return CurrentViewport()
+end
+
+-- Layout follows the displayed width, not the input device or orientation.
+-- Pages, components, and selected tabs retain their original identity.
+function Window:_updateResponsiveLayout(): boolean
+    if self.IsClosed then return false end
+    local Compact = self._responsive and self.Root.Size.X.Offset < COMPACT_BREAKPOINT
+    if self._compact == Compact then return false end
+    self._compact = Compact
+    self.Root:SetAttribute("AstralFlowCompact", Compact)
+    self._controlsFrame.Size = UDim2.fromOffset(if Compact then 144 else 102, if Compact then 44 else 30)
+    self._controlsFrame.Position = UDim2.new(1, if Compact then -10 else -15, 0, HEADER_HEIGHT / 2)
+    for _, Button in self._controls do
+        Button.Size = if Compact then UDim2.fromOffset(44, 44) else UDim2.fromOffset(30, 30)
+    end
+    self._resizeHandle.Size = if Compact then UDim2.fromOffset(40, 40) else UDim2.fromOffset(22, 22)
+    self:SetIcon(self._iconName)
+    self.Sidebar.Size = if Compact then UDim2.new(1, 0, 0, COMPACT_NAV_HEIGHT)
+        else UDim2.new(0, SIDEBAR_WIDTH, 1, 0)
+    self._separator.Position = if Compact then UDim2.new(0, 0, 1, -1) else UDim2.new(1, -1, 0, 0)
+    self._separator.Size = if Compact then UDim2.new(1, 0, 0, 1) else UDim2.new(0, 1, 1, 0)
+    self.Content.Position = if Compact then UDim2.fromOffset(0, COMPACT_NAV_HEIGHT)
+        else UDim2.fromOffset(SIDEBAR_WIDTH, 0)
+    self.Content.Size = if Compact then UDim2.new(1, 0, 1, -COMPACT_NAV_HEIGHT)
+        else UDim2.new(1, -SIDEBAR_WIDTH, 1, 0)
+    self._navigation:_setCompact(Compact)
+    return true
 end
 
 function Window:_applyBounds()
@@ -219,6 +281,8 @@ function Window:_rememberNormal()
 	if not self.IsMaximized and not self.IsMinimized then
 		self._normalPosition = self.Root.Position
 		self._normalSize = self.Root.Size
+        self._preferredNormalPosition = self._normalPosition
+        self._preferredNormalSize = self._normalSize
 	end
 end
 
@@ -425,8 +489,11 @@ function Window:SetIcon(Name: string?)
     local Left = if Data then 54 else 20
     self._title.Position = UDim2.fromOffset(Left, 8)
     self._subtitle.Position = UDim2.fromOffset(Left, 29)
-    self._title.Size = UDim2.new(1, -166 - (Left - 20), 0, 22)
-    self._subtitle.Size = UDim2.new(1, -166 - (Left - 20), 0, 14)
+    local Reserved = if self._compact then 184 else 166
+    self._title.Size = UDim2.new(1, -Reserved - (Left - 20), 0, 22)
+    self._subtitle.Size = UDim2.new(1, -Reserved - (Left - 20), 0, 14)
+    self._title.TextTruncate = if self._compact then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None
+    self._subtitle.TextTruncate = self._title.TextTruncate
 end
 
 function Window:_updateControl(
@@ -636,19 +703,33 @@ end
 -- Resolve against explicit candidate bounds before mutating configuration.
 function Window:_resolveNormalGeometry(Requested: Vector2?, minimum: Vector2, maximum: Vector2?): (UDim2, UDim2)
     local viewport = self:_viewport()
-    local requested = Requested or Vector2.new(self._normalSize.X.Offset, self._normalSize.Y.Offset)
-    local size = Vector2.new(
-        ClampResizeAxis(requested.X, minimum.X, if maximum then maximum.X else nil, viewport.X),
-        ClampResizeAxis(requested.Y, minimum.Y, if maximum then maximum.Y else nil, viewport.Y)
-    )
-    local position = clampToViewport(
-        Vector2.new(self._normalPosition.X.Offset, self._normalPosition.Y.Offset), size, viewport
-    )
+    local sourceSize = if self._responsive then self._preferredNormalSize else self._normalSize
+    local sourcePosition = if self._responsive and Requested == nil
+        then self._preferredNormalPosition else self._normalPosition
+    local size = FitSize(Requested or OffsetVector(sourceSize), minimum, maximum, viewport)
+    local position = clampToViewport(OffsetVector(sourcePosition), size, viewport)
     return UDim2.fromOffset(position.X, position.Y), UDim2.fromOffset(size.X, size.Y)
 end
 
 function Window:_normalGeometry(Requested: Vector2?): (UDim2, UDim2)
     return self:_resolveNormalGeometry(Requested, self._minimumSize, self._maximumSize)
+end
+
+-- Shared state targets used by explicit state changes and viewport refits.
+function Window:_collapsedGeometry(Position: UDim2, Size: UDim2): (UDim2, UDim2)
+    local Height = self._collapsedHeight
+    if self._responsive then
+        Height = math.min(Height, math.max(1, self:_viewport().Y))
+    end
+    return Position, UDim2.fromOffset(Size.X.Offset, Height)
+end
+
+function Window:_maximizedGeometry(): (UDim2, UDim2)
+    local viewport = self:_viewport()
+    local marginX = math.min(12, math.max(0, (viewport.X - 1) / 2))
+    local marginY = math.min(12, math.max(0, (viewport.Y - 1) / 2))
+    return UDim2.fromOffset(marginX, marginY),
+        UDim2.fromOffset(math.max(1, viewport.X - marginX * 2), math.max(1, viewport.Y - marginY * 2))
 end
 
 function Window:_animateGeometry(Position: UDim2, Size: UDim2)
@@ -697,10 +778,11 @@ function Window:_setNormalGeometry(Position: UDim2, Size: UDim2): boolean
 
     -- Cancel any pending state transition before writing new geometry.
     self:_finishGeometry()
+    if self.IsMinimized then
+        Position, Size = self:_collapsedGeometry(Position, Size)
+    end
     self.Root.Position = Position
-    self.Root.Size = if self.IsMinimized
-        then UDim2.fromOffset(Size.X.Offset, self._collapsedHeight)
-        else Size
+    self.Root.Size = Size
     return true
 end
 
@@ -708,7 +790,70 @@ function Window:SetSize(Size: Vector2): boolean
     if self.IsClosed then return false end
     local Requested = ValidateSize(Size, "Size")
     local Position, Resolved = self:_normalGeometry(Requested)
-    return self:_setNormalGeometry(Position, Resolved)
+    local Changed = self:_setNormalGeometry(Position, Resolved)
+    if Changed then
+        -- Explicit sizing replaces the saved preference with the achieved size.
+        self._preferredNormalPosition = Position
+        self._preferredNormalSize = Resolved
+    end
+    return Changed
+end
+
+-- Refit the canonical normal geometry and the currently displayed state.
+-- The preferred geometry, visibility, and state flags are never overwritten.
+function Window:_refitViewport(): boolean
+    if self.IsClosed or not self._responsive then return false end
+    local Position, Size = self:_normalGeometry()
+    local NormalChanged = self._normalPosition ~= Position or self._normalSize ~= Size
+    local DisplayPosition, DisplaySize = Position, Size
+    if self.IsMaximized then
+        DisplayPosition, DisplaySize = self:_maximizedGeometry()
+    elseif self.IsMinimized then
+        DisplayPosition, DisplaySize = self:_collapsedGeometry(Position, Size)
+    end
+    local Target = self._geometryTarget
+    local DisplayChanged = self.Root.Position ~= DisplayPosition or self.Root.Size ~= DisplaySize
+        or (Target ~= nil and (Target.Position ~= DisplayPosition or Target.Size ~= DisplaySize))
+    if not NormalChanged and not DisplayChanged then return false end
+
+    InteractionManager.CancelWithin(self.Root)
+    self._cancelGesture()
+    self._normalPosition, self._normalSize = Position, Size
+    -- A viewport change supersedes any old state-animation target immediately.
+    self:_finishGeometry()
+    self.Root.Position = DisplayPosition
+    self.Root.Size = DisplaySize
+    return true
+end
+
+-- Deduplicate viewport events (including camera replacements of equal size).
+function Window:_onViewportChanged(): boolean
+    if self.IsClosed or not self._responsive then return false end
+    local Viewport = self:_viewport()
+    if Viewport.X <= 0 or Viewport.Y <= 0 or Viewport == self._lastViewport then return false end
+    self._lastViewport = Viewport
+    -- Even if geometry still fits, an active pointer's coordinate space changed.
+    InteractionManager.CancelWithin(self.Root)
+    self._cancelGesture()
+    self:_refitViewport()
+    return true
+end
+
+function Window:_bindViewportCamera()
+    local Previous = self._viewportConnection
+    if Previous then Previous:Disconnect() end
+    self._viewportConnection = nil
+    if self.IsClosed or not self._responsive then return end
+    local Camera = workspace.CurrentCamera
+    if not Camera then return end
+    local function Refresh()
+        if self.IsClosed or workspace.CurrentCamera ~= Camera then return end
+        local Viewport = Camera.ViewportSize
+        if Viewport.X <= 0 or Viewport.Y <= 0 then return end
+        self:_onViewportChanged()
+    end
+    self._viewportConnection = Camera:GetPropertyChangedSignal("ViewportSize"):Connect(Refresh)
+    Refresh()
 end
 
 -- Configured bounds, not the temporarily reduced viewport-effective bounds.
@@ -734,6 +879,8 @@ function Window:SetSizeConstraints(MinSize: Vector2, MaxSize: Vector2?): boolean
     local Position, Size = self:_resolveNormalGeometry(nil, Minimum, Maximum)
     self._minimumSize = Minimum
     self._maximumSize = Maximum
+    local Preferred = ConstrainSize(OffsetVector(self._preferredNormalSize), Minimum, Maximum)
+    self._preferredNormalSize = UDim2.fromOffset(Preferred.X, Preferred.Y)
 
     if not self:_setNormalGeometry(Position, Size) then
         -- A changed constraint invalidates the active gesture even when
@@ -763,7 +910,11 @@ function Window:Minimize()
     self._resizeHandle.Visible = false
     self._minimizeButton.Text = "+"
     self._maximizeButton.Text = "□"
-    self:_animateGeometry(Position, UDim2.fromOffset(Size.X.Offset, self._collapsedHeight))
+    if self._responsive then
+        self._normalPosition, self._normalSize = Position, Size
+    end
+    local DisplayPosition, DisplaySize = self:_collapsedGeometry(Position, Size)
+    self:_animateGeometry(DisplayPosition, DisplaySize)
     self:_disposeActiveDialog("Minimized")
 end
 
@@ -777,11 +928,8 @@ function Window:Maximize()
     self._resizeHandle.Visible = false
     self._minimizeButton.Text = "−"
     self._maximizeButton.Text = "❐"
-    local viewport = self:_viewport()
-    local marginX = math.min(12, math.max(0, (viewport.X - 1) / 2))
-    local marginY = math.min(12, math.max(0, (viewport.Y - 1) / 2))
-    self:_animateGeometry(UDim2.fromOffset(marginX, marginY),
-        UDim2.fromOffset(math.max(1, viewport.X - marginX * 2), math.max(1, viewport.Y - marginY * 2)))
+    local Position, Size = self:_maximizedGeometry()
+    self:_animateGeometry(Position, Size)
 end
 
 function Window:Restore()
@@ -806,6 +954,9 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    local ViewportConnection = self._viewportConnection
+    if ViewportConnection then ViewportConnection:Disconnect() end
+    self._viewportConnection = nil
     self._geometryTarget = nil
     InteractionManager.CancelWithin(self.Root)
     local OnClosed = self._onClosed
@@ -848,6 +999,9 @@ Window.Destroy = Window.Close
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
     local size, minimum, maximum = ResolveSizeConfig(config)
+    assert(config.Responsive == nil or type(config.Responsive) == "boolean",
+        "[AstralFlow] Window Responsive must be a boolean")
+    local responsive = config.Responsive ~= false
     assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
 
     local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
@@ -859,8 +1013,13 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 	end
 	assert(requestedParent:IsA("PlayerGui") or requestedParent:IsA("CoreGui"), "Window Parent must be PlayerGui or CoreGui")
-	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
-	local centered = clampToViewport((viewport - size) / 2, size, viewport)
+    local viewport = CurrentViewport()
+    local preferredSize = size
+    local preferredPosition = clampToViewport((viewport - size) / 2, size, viewport)
+    if responsive then
+        size = FitSize(preferredSize, minimum, maximum, viewport)
+    end
+    local centered = clampToViewport((viewport - size) / 2, size, viewport)
     local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
     assert(Accepted, "[AstralFlow] Window toggle key conflicts with an existing binding")
 	local gui = make("ScreenGui", {
@@ -879,6 +1038,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 	}, gui) :: Frame
+    root:SetAttribute("AstralFlowResponsive", responsive)
+    root:SetAttribute("AstralFlowCompact", false)
 	corner(root, 12)
 	local rootStroke = UI.Stroke(
 		root,
@@ -1013,6 +1174,12 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_connections = {} :: { RBXScriptConnection },
 		_normalPosition = root.Position,
 		_normalSize = root.Size,
+        _responsive = responsive,
+        _compact = false,
+        _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
+        _preferredNormalSize = UDim2.fromOffset(preferredSize.X, preferredSize.Y),
+        _lastViewport = viewport,
+        _viewportConnection = nil :: RBXScriptConnection?,
         _geometryTarget = nil :: {Position: UDim2, Size: UDim2}?,
 		_minimumSize = minimum,
 		_maximumSize = maximum,
@@ -1021,6 +1188,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_minimizeButton = minimize,
 		_maximizeButton = maximize,
 		_titleBar = header,
+        _controlsFrame = controls,
         _titleIcon = titleIcon,
         _iconName = nil :: string?,
         _toggleKey = ToggleKey,
@@ -1090,7 +1258,12 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
             local delta=current-dragStart
             local nextPos=clampToViewport(dragPosition+delta,root.AbsoluteSize,self:_viewport())
             root.Position=UDim2.fromOffset(nextPos.X,nextPos.Y)
-            self:_rememberNormal()
+            if not self.IsMinimized then
+                -- Moving an automatically fitted window changes its position,
+                -- not the preferred size it will recover on a larger viewport.
+                self._normalPosition=root.Position
+                self._preferredNormalPosition=root.Position
+            end
         elseif resizing and resizeStart and resizeSize then
             local delta=current-resizeStart
             local viewport=self:_viewport()
@@ -1175,6 +1348,17 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		end)
 	end
 
+
+    if self._responsive then
+        self:_connect(root:GetPropertyChangedSignal("Size"), function()
+            self:_updateResponsiveLayout()
+        end)
+        self:_updateResponsiveLayout()
+        self:_connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+            self:_bindViewportCamera()
+        end)
+        self:_bindViewportCamera()
+    end
 
     local Cleared = KeybindManager._applyReplacements(InitialConflicts)
     KeybindManager._registerWindow(self)

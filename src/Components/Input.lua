@@ -403,7 +403,9 @@ function Input.new(
 
     -- Layout management
 
+    local CompactHost = UI.CompactHost(Parent)
     local function UpdateLayout()
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
         local HasDescription =
@@ -416,7 +418,7 @@ function Input.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            if HasDescription then 92 else 76
+            (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
         )
 
         TextContainer.Position =
@@ -427,6 +429,7 @@ function Input.new(
             0, 36
         )
 
+        Field.Size = UDim2.new(1, -24, 0, if Compact then 44 else 32)
         Description.Visible = HasDescription
     end
 
@@ -977,6 +980,11 @@ function Input.new(
 
     -- Initial appearance
 
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then UpdateLayout() end
+        end))
+    end
     Object:SetIcon(Config.Icon)
     Object:SetDescription(Config.Description)
 

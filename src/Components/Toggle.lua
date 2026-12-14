@@ -246,7 +246,9 @@ function Toggle.new(
 
     -- Layout management
 
+    local CompactHost = UI.CompactHost(Parent)
     local function UpdateLayout()
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
         local HasDescription =
@@ -259,7 +261,7 @@ function Toggle.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            if HasDescription then 58 else 42
+            if HasDescription then 58 else (if Compact then 48 else 42)
         )
 
         TextContainer.Position =
@@ -584,6 +586,11 @@ function Toggle.new(
 
     -- Initial appearance
 
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then UpdateLayout() end
+        end))
+    end
     Object:SetIcon(Config.Icon)
     Object:SetDescription(Config.Description)
 

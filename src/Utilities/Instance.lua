@@ -105,5 +105,15 @@ function UI.List(
 		Parent
 	) :: UIListLayout
 end
+-- Component layout follows the owning tab's compact attribute.
+-- Standalone components without a tab retain legacy dimensions.
+function UI.CompactHost(Parent: Instance): Instance?
+    local Current: Instance? = Parent
+    while Current do
+        if Current:GetAttribute("AstralFlowCompact") ~= nil then return Current end
+        Current = Current.Parent
+    end
+    return nil
+end
 
 return UI

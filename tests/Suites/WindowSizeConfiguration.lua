@@ -11,7 +11,12 @@ return function(Context)
         L:SetMaxVisibleNotifications(OriginalCapacity)
         task.wait()
     end
-    local function New(Config) return L:CreateWindow(Config) end
+    -- This suite isolates configured size constraints from viewport fitting.
+    local function New(Config)
+        local Settings = table.clone(Config or {})
+        Settings.Responsive = false
+        return L:CreateWindow(Settings)
+    end
     local function Size(W, X, Y)
         assert(W.Root.Size == UDim2.fromOffset(X,Y), tostring(W.Root.Size))
         assert(W._normalSize == W.Root.Size, "Initial normal size mismatch")

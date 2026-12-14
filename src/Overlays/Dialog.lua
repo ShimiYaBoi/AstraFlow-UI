@@ -167,6 +167,7 @@ type DialogVisuals = {
 	Input: TextBox?,
 	InputAction: TextButton?,
 	OptionRows: { TextButton },
+    Refit: (() -> ())?,
 }
 
 -- Object type
@@ -181,7 +182,7 @@ export type DialogObject = typeof(
 			IconColor: Color3?,
 			Width: number,
 
-			Root: Frame?,
+			Root: (Frame | ScrollingFrame)?,
 			_layer: Frame?,
 			_overlayScreen: ScreenGui?,
 			_ownerScreen: ScreenGui?,
@@ -791,7 +792,7 @@ function Dialog._refreshVisuals(self: DialogObject)
 		return
 	end
 
-	Root.Size = UDim2.fromOffset(self.Width, 0)
+	if not Visuals.Refit then Root.Size = UDim2.fromOffset(self.Width, 0) end
 	Visuals.Title.Text = self.Title
 	Visuals.Description.Text = self.Description
 	Visuals.Description.Visible = self.Description ~= ""
@@ -807,6 +808,7 @@ function Dialog._refreshVisuals(self: DialogObject)
 	for _, Apply in ipairs(Visuals.ThemeBindings) do
 		Apply(self._palette)
 	end
+    if Visuals.Refit then Visuals.Refit() end
 end
 
 function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
@@ -865,23 +867,35 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 	Offset.Value = 12
 	Offset.Parent = Layer
 
-	local Root = UI.Create("Frame", {
+    local Responsive = Owner:GetAttribute("AstralFlowResponsive") == true
+    -- Responsive roots keep the same child paths and support vertical overflow.
+    -- Legacy/opt-out owners retain their original Frame and auto-height mode.
+	local Root = UI.Create(if Responsive then "ScrollingFrame" else "Frame", {
 		Name = "Dialog",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Size = UDim2.fromOffset(self.Width, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
+		AutomaticSize = if Responsive then Enum.AutomaticSize.None else Enum.AutomaticSize.Y,
 		BorderSizePixel = 0,
 		Active = true,
 		ZIndex = 2,
-	}, Layer) :: Frame
+	}, Layer) :: (Frame | ScrollingFrame)
+    if Root:IsA("ScrollingFrame") then
+        Root.CanvasSize = UDim2.fromOffset(0, 0)
+        Root.ScrollingDirection = Enum.ScrollingDirection.Y
+        Root.ScrollBarThickness = 0
+        Root.ScrollingEnabled = false
+        Root.ScrollBarImageColor3 = Palette.Muted
+        Root.ClipsDescendants = true
+    end
 	self.Root = Root
 	UI.Corner(Root, 10)
 	local Stroke = UI.Stroke(Root, Palette.Border)
 	UI.Padding(Root, 16, 16, 16, 16)
-	UI.List(Root, { Padding = UDim.new(0, 12) })
+	local RootLayout = UI.List(Root, { Padding = UDim.new(0, 12) })
 	Bind(function(P)
 		Root.BackgroundColor3 = P.Surface
 		Stroke.Color = P.Border
+        if Root:IsA("ScrollingFrame") then Root.ScrollBarImageColor3 = P.Muted end
 	end)
 
 	local Header = UI.Create("Frame", {
@@ -1129,10 +1143,11 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 
 	-- Lots of custom actions stack rather than shrinking to unusable widths.
 	local Horizontal = #Buttons <= 3
-	UI.List(Actions, {
+	local ActionLayout = UI.List(Actions, {
 		FillDirection = if Horizontal then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical,
 		Padding = UDim.new(0, 8),
 	})
+    local ActionButtons: {TextButton} = {}
 	for Index, Button in ipairs(Buttons) do
 		local Count = #Buttons
 		local Action = UI.Create("TextButton", {
@@ -1146,6 +1161,7 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 			Active = not Button.Disabled,
 			LayoutOrder = Index,
 		}, Actions) :: TextButton
+        table.insert(ActionButtons, Action)
 		if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then InputAction = Action end
 		table.insert(self._connections, Action.Activated:Connect(function()
 			self:_activateAction(Index)
@@ -1190,14 +1206,66 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 		ThemeBindings = Bindings,
 		Backdrop = Backdrop, Offset = Offset,
 		Input = InputField, InputAction = InputAction, OptionRows = OptionRows,
+        Refit = nil,
 	}
 
 	local function Recenter()
 		if self._destroyed then return end
 		local Center = Owner.AbsolutePosition + Owner.AbsoluteSize / 2
 		- Layer.AbsolutePosition
+        if Responsive then
+            local Bounds = Layer.AbsoluteSize
+            local Half = Root.AbsoluteSize / 2
+            if Bounds.X > 0 and Bounds.Y > 0 then
+                Center = Vector2.new(
+                    math.clamp(Center.X, math.min(Half.X, Bounds.X/2), math.max(Bounds.X-Half.X, Bounds.X/2)),
+                    math.clamp(Center.Y + Offset.Value, math.min(Half.Y, Bounds.Y/2), math.max(Bounds.Y-Half.Y, Bounds.Y/2))
+                )
+                Root.Position = UDim2.fromOffset(Center.X, Center.Y)
+                return
+            end
+        end
 		Root.Position = UDim2.fromOffset(Center.X, Center.Y + Offset.Value)
 	end
+    local function Refit()
+        if self._destroyed or not Root:IsA("ScrollingFrame") then return end
+        local Bounds = Layer.AbsoluteSize
+        if Bounds.X <= 0 or Bounds.Y <= 0 then return end
+        local Compact = Owner:GetAttribute("AstralFlowCompact") == true or Bounds.X < 560
+        local Width = math.min(self.Width, math.max(1, Bounds.X - 16))
+        if Compact and Owner.AbsoluteSize.X > 0 then
+            Width = math.min(Width, math.max(1, Owner.AbsoluteSize.X - 16))
+        end
+        local HeaderHeight = if Compact then 44 else 28
+        Header.Size = UDim2.new(1, 0, 0, HeaderHeight)
+        Close.Size = UDim2.fromOffset(HeaderHeight, HeaderHeight)
+        local Left = if Icon.Visible then 34 else 0
+        local Right = if Config.ShowCloseButton then HeaderHeight + 4 else 0
+        Title.Position = UDim2.fromOffset(Left, if Compact then 8 else 0)
+        Title.Size = UDim2.new(1, -Left - Right, 0, 28)
+        Icon.Position = UDim2.fromOffset(0, if Compact then 10 else 2)
+        if InputField then InputField.Size = UDim2.new(1, 0, 0, if Compact then 44 else 36) end
+        for _, Row in OptionRows do
+            Row.Size = UDim2.new(1, 0, 0, if Compact then 44 else 32)
+        end
+        local Across = #Buttons <= 3 and (not Compact or Width >= 300 or #Buttons <= 2)
+        ActionLayout.FillDirection = if Across then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+        for _, Action in ActionButtons do
+            local Height = if Compact then 44 else 34
+            local Count = #Buttons
+            Action.Size = if Across then UDim2.new(1 / Count, -8 * (Count - 1) / Count, 0, Height)
+                else UDim2.new(1, 0, 0, Height)
+        end
+        local FullHeight = RootLayout.AbsoluteContentSize.Y + 32
+        local Height = math.min(FullHeight, math.max(1, Bounds.Y - 16))
+        Root.Size = UDim2.fromOffset(Width, Height)
+        Root.CanvasSize = UDim2.fromOffset(0, FullHeight)
+        Root.ScrollingEnabled = FullHeight > Height
+        Root.ScrollBarThickness = if Root.ScrollingEnabled then 3 else 0
+        if not Root.ScrollingEnabled then Root.CanvasPosition = Vector2.zero end
+        Recenter()
+    end
+    if Responsive and self._visuals then self._visuals.Refit = Refit end
 	local function Track(Connection: RBXScriptConnection)
 		table.insert(self._connections, Connection)
 	end
@@ -1236,8 +1304,14 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 		end
 	end))
 	Track(Owner:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
-	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(if Responsive then Refit else Recenter))
 	Track(Layer:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
+    if Responsive then
+        Track(Owner:GetAttributeChangedSignal("AstralFlowCompact"):Connect(Refit))
+        Track(Layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(Refit))
+        Track(RootLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(Refit))
+        Track(Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+    end
 	Track(Owner.Destroying:Connect(function()
 		self:Destroy()
 	end))
@@ -1303,7 +1377,7 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 	local Focused = UserInputService:GetFocusedTextBox()
 	if Focused then Focused:ReleaseFocus() end
 	if not self._destroyed then
-		Recenter()
+        if Responsive then Refit() else Recenter() end
 		self:_animate(false)
 	end
 end

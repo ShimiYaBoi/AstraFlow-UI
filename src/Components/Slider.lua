@@ -493,7 +493,9 @@ function Slider.new(
 
     -- Layout
 
+    local CompactHost = UI.CompactHost(Parent)
     local function UpdateLayout()
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
         local HasDescription =
@@ -506,7 +508,7 @@ function Slider.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            if HasDescription then 86 else 70
+            (if HasDescription then 86 else 70) + (if Compact then 38 else 0)
         )
 
         TextContainer.Position =
@@ -517,6 +519,10 @@ function Slider.new(
             0, 36
         )
 
+        Hitbox.Size = UDim2.new(1, -24, 0, if Compact then 44 else 24)
+        ValueLabel.Size = UDim2.fromOffset(70, if Compact then 34 else 22)
+        Track.Size = UDim2.new(1, -14, 0, if Compact then 8 else 6)
+        Knob.Size = UDim2.fromOffset(if Compact then 20 else 14, if Compact then 20 else 14)
         Description.Visible = HasDescription
     end
 
@@ -1043,6 +1049,11 @@ Object:_trackConnection(
 
     -- Initial appearance
 
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then UpdateLayout() end
+        end))
+    end
     Object:SetIcon(Config.Icon)
     Object:SetDescription(Config.Description)
 

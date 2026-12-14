@@ -158,9 +158,21 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         InteractionManager.Release(Object)
         return true
     end
+    local CompactHost = UI.CompactHost(Parent)
     local function Layout(Animated: boolean)
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         local HasDescription=Object.Description~=nil and Object.Description~=""
-        HeaderHeight=if HasDescription then 58 else 42
+        HeaderHeight=if HasDescription then 58 else (if Compact then 48 else 42)
+        local PanelHeight=if Compact then 254 else PANEL_HEIGHT
+        Panel.Size=UDim2.new(1,0,0,PanelHeight)
+        SV.Size=UDim2.new(1,if Compact then -76 else -52,0,132)
+        Hue.Position=UDim2.new(1,if Compact then -56 else -32,0,10)
+        Hue.Size=UDim2.fromOffset(if Compact then 44 else 20,132)
+        for _,F in Fields do F.Size=UDim2.new(1/3,-10,0,if Compact then 44 else 26) end
+        Hex.Position=UDim2.fromOffset(12,if Compact then 200 else 182)
+        Hex.Size=UDim2.new(1,-92,0,if Compact then 44 else 26)
+        Reset.Position=UDim2.new(1,-74,0,if Compact then 200 else 182)
+        Reset.Size=UDim2.fromOffset(62,if Compact then 44 else 26)
         Header.Size=UDim2.new(1,0,0,HeaderHeight)
         Panel.Position=UDim2.fromOffset(0,HeaderHeight)
         local Left=if Icon.Visible then 38 else 12
@@ -169,7 +181,7 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         Description.Position=UDim2.fromOffset(Left,29)
         Description.Size=UDim2.new(1,-Left-82,0,18)
         Description.Visible=HasDescription
-        local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PANEL_HEIGHT else 0))
+        local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PanelHeight else 0))
         Animation.Cancel(Root)
         if Animated then Animation.Play(Root,{Size=Size},"Normal") else Root.Size=Size end
         Arrow.Rotation=if Opened then 180 else 0
@@ -451,6 +463,11 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
             Object:_trackConnection(A:GetPropertyChangedSignal("Enabled"):Connect(VisibilityChanged))
         end
         A=A.Parent
+    end
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then CancelDrag(); Layout(false) end
+        end))
     end
     Object:SetIcon(Config.Icon)
     Refresh()
