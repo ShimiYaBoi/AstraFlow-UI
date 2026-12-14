@@ -100,6 +100,11 @@ for _, Entry in {
     {"AdvancedLifecycle", 30},
     {"DialogOptionIcons", 10},
 
+    -- Stage 11.1 window size constraints regression
+    {"WindowSizeConfiguration", 30},
+    {"WindowResizeConstraints", 30},
+    {"WindowStateConstraints", 25},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

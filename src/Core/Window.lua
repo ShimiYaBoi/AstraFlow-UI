@@ -28,6 +28,7 @@ export type Config = {
     Parent: Instance?,
     Size: Vector2?,
     MinSize: Vector2?,
+    MaxSize: Vector2?,
     Accent: Color3?,
     Theme: string?,
     MaxVisibleNotifications: number?,
@@ -66,8 +67,9 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_connections: { RBXScriptConnection },
 	_normalPosition: UDim2,
 	_normalSize: UDim2,
+    _geometryTarget: {Position: UDim2, Size: UDim2}?,
 	_minimumSize: Vector2,
-	_maximumSize: Vector2,
+	_maximumSize: Vector2?,
 	_collapsedHeight: number,
 	_resizeHandle: TextButton,
 	_minimizeButton: TextButton,
@@ -100,6 +102,34 @@ export type WindowObject = typeof(setmetatable({} :: {
 local HEADER_HEIGHT = 54
 local DEFAULT_SIZE = Vector2.new(680, 440)
 local DEFAULT_MIN = Vector2.new(430, 300)
+
+-- Validate before creating GUI instances or registering keybinds.
+local function ValidateSize(Value: any, Name: string): Vector2
+    assert(typeof(Value) == "Vector2", "[AstralFlow] Window " .. Name .. " must be a Vector2")
+    assert(
+        Value.X > 0 and Value.X < math.huge and Value.Y > 0 and Value.Y < math.huge,
+        "[AstralFlow] Window " .. Name .. " dimensions must be finite and positive"
+    )
+    return Value
+end
+
+local function ResolveSizeConfig(Config: Config): (Vector2, Vector2, Vector2?)
+    local Minimum = if Config.MinSize == nil then DEFAULT_MIN else ValidateSize(Config.MinSize, "MinSize")
+    local Maximum = if Config.MaxSize == nil then nil else ValidateSize(Config.MaxSize, "MaxSize")
+    local Requested = if Config.Size == nil then DEFAULT_SIZE else ValidateSize(Config.Size, "Size")
+
+    if Maximum then
+        assert(Maximum.X >= Minimum.X and Maximum.Y >= Minimum.Y,
+            "[AstralFlow] Window MaxSize must be at least MinSize on both axes")
+    end
+
+    local Size = Vector2.new(
+        math.clamp(Requested.X, Minimum.X, if Maximum then Maximum.X else math.huge),
+        math.clamp(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else math.huge)
+    )
+    return Size, Minimum, Maximum
+end
+
 
 local make = UI.Create
 local corner = UI.Corner
@@ -139,6 +169,15 @@ local function clampToViewport(position: Vector2, size: Vector2, viewport: Vecto
 		math.clamp(position.X, 0, math.max(0, viewport.X - math.min(size.X, viewport.X))),
 		math.clamp(position.Y, 0, math.max(0, viewport.Y - math.min(size.Y, viewport.Y)))
 	)
+end
+
+-- The viewport is the hard upper bound for an interactive resize.
+-- When the available area is smaller than the configured minimum,
+-- temporarily lower the effective minimum without changing configuration.
+local function ClampResizeAxis(Requested: number, Minimum: number, Maximum: number?, Available: number): number
+    local Upper = math.min(math.max(1, Available), Maximum or math.huge)
+    local Lower = math.min(Minimum, Upper)
+    return math.clamp(Requested, Lower, Upper)
 end
 
 function Window:_connect(signal: RBXScriptSignal, fn: (...any) -> ())
@@ -587,54 +626,90 @@ function Window:_dispatchToggleKey(Key: Enum.KeyCode, Processed: boolean?, Focus
     return self:Toggle()
 end
 
+-- Canonical normal geometry is updated by normal gestures, never by
+-- sampling an intermediate minimize/maximize/restore tween.
+function Window:_normalGeometry(): (UDim2, UDim2)
+    local viewport = self:_viewport()
+    local maximum = self._maximumSize
+    local minimum = self._minimumSize
+    local size = Vector2.new(
+        ClampResizeAxis(self._normalSize.X.Offset, minimum.X, if maximum then maximum.X else nil, viewport.X),
+        ClampResizeAxis(self._normalSize.Y.Offset, minimum.Y, if maximum then maximum.Y else nil, viewport.Y)
+    )
+    local position = clampToViewport(
+        Vector2.new(self._normalPosition.X.Offset, self._normalPosition.Y.Offset), size, viewport
+    )
+    return UDim2.fromOffset(position.X, position.Y), UDim2.fromOffset(size.X, size.Y)
+end
+
+function Window:_animateGeometry(Position: UDim2, Size: UDim2)
+    self._geometryTarget = {Position = Position, Size = Size}
+    -- Both properties are always supplied, so a new state replaces the
+    -- previous geometry tween without interrupting unrelated theme tweens.
+    self:_tween(self.Root, {Position = Position, Size = Size})
+end
+
+function Window:_finishGeometry()
+    local Target = self._geometryTarget
+    self._geometryTarget = nil
+    if Target and (
+        Animation.IsAnimating(self.Root)
+        or self.Root.Position ~= Target.Position
+        or self.Root.Size ~= Target.Size
+    ) then
+        Animation.Cancel(self.Root)
+        self.Root.Position = Target.Position
+        self.Root.Size = Target.Size
+        self.Root.BackgroundColor3 = self._palette.Background
+    end
+end
+
 function Window:Minimize()
-	if self.IsClosed or self.IsMinimized then
-		return
-	end
-	if self.IsMaximized then
-		self:Restore()
-	end
-	self:_rememberNormal()
-	self.IsMinimized = true
+    if self.IsClosed or self.IsMinimized then return end
     InteractionManager.CancelWithin(self.Root)
-	self._cancelGesture()
-	self._body.Visible = false
-	self._resizeHandle.Visible = false
-	self._minimizeButton.Text = "+"
-	self:_tween(self.Root, { Size = UDim2.fromOffset(self.Root.AbsoluteSize.X, self._collapsedHeight) })
-	self:_disposeActiveDialog("Minimized")
+    self._cancelGesture()
+    local Position, Size = self:_normalGeometry()
+    self.IsMaximized = false
+    self.IsMinimized = true
+    self._body.Visible = false
+    self._resizeHandle.Visible = false
+    self._minimizeButton.Text = "+"
+    self._maximizeButton.Text = "□"
+    self:_animateGeometry(Position, UDim2.fromOffset(Size.X.Offset, self._collapsedHeight))
+    self:_disposeActiveDialog("Minimized")
 end
 
 function Window:Maximize()
-	if self.IsClosed or self.IsMaximized then
-		return
-	end
-	if self.IsMinimized then
-		self:Restore()
-	end
-	self:_rememberNormal()
-	self.IsMaximized = true
-    self:_cancelGesture()
-	self._maximizeButton.Text = "❐"
-	self._resizeHandle.Visible = false
-	local viewport = self:_viewport()
-	self:_tween(self.Root, {
-		Position = UDim2.fromOffset(12, 12),
-		Size = UDim2.fromOffset(math.max(200, viewport.X - 24), math.max(HEADER_HEIGHT + 40, viewport.Y - 24)),
-	})
+    if self.IsClosed or self.IsMaximized then return end
+    InteractionManager.CancelWithin(self.Root)
+    self._cancelGesture()
+    self.IsMinimized = false
+    self.IsMaximized = true
+    self._body.Visible = true
+    self._resizeHandle.Visible = false
+    self._minimizeButton.Text = "−"
+    self._maximizeButton.Text = "❐"
+    local viewport = self:_viewport()
+    local marginX = math.min(12, math.max(0, (viewport.X - 1) / 2))
+    local marginY = math.min(12, math.max(0, (viewport.Y - 1) / 2))
+    self:_animateGeometry(UDim2.fromOffset(marginX, marginY),
+        UDim2.fromOffset(math.max(1, viewport.X - marginX * 2), math.max(1, viewport.Y - marginY * 2)))
 end
 
 function Window:Restore()
-	if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then
-		return
-	end
-	self.IsMinimized = false
-	self.IsMaximized = false
-	self._body.Visible = true
-	self._resizeHandle.Visible = true
-	self._minimizeButton.Text = "−"
-	self._maximizeButton.Text = "□"
-	self:_tween(self.Root, { Position = self._normalPosition, Size = self._normalSize })
+    if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then return end
+    InteractionManager.CancelWithin(self.Root)
+    self._cancelGesture()
+    local Position, Size = self:_normalGeometry()
+    self.IsMinimized = false
+    self.IsMaximized = false
+    self._normalPosition = Position
+    self._normalSize = Size
+    self._body.Visible = true
+    self._resizeHandle.Visible = true
+    self._minimizeButton.Text = "−"
+    self._maximizeButton.Text = "□"
+    self:_animateGeometry(Position, Size)
 end
 
 function Window:Close()
@@ -643,6 +718,7 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    self._geometryTarget = nil
     InteractionManager.CancelWithin(self.Root)
     local OnClosed = self._onClosed
     self._onClosed = nil
@@ -683,6 +759,7 @@ Window.Destroy = Window.Close
 
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
+    local size, minimum, maximum = ResolveSizeConfig(config)
     assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
 
     local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
@@ -694,9 +771,6 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 	end
 	assert(requestedParent:IsA("PlayerGui") or requestedParent:IsA("CoreGui"), "Window Parent must be PlayerGui or CoreGui")
-	local minimum = config.MinSize or DEFAULT_MIN
-	local size = config.Size or DEFAULT_SIZE
-	size = Vector2.new(math.max(minimum.X, size.X), math.max(minimum.Y, size.Y))
 	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
 	local centered = clampToViewport((viewport - size) / 2, size, viewport)
     local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
@@ -851,8 +925,9 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_connections = {} :: { RBXScriptConnection },
 		_normalPosition = root.Position,
 		_normalSize = root.Size,
+        _geometryTarget = nil :: {Position: UDim2, Size: UDim2}?,
 		_minimumSize = minimum,
-		_maximumSize = size,
+		_maximumSize = maximum,
 		_collapsedHeight = HEADER_HEIGHT,
 		_resizeHandle = grip,
 		_minimizeButton = minimize,
@@ -909,6 +984,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
         if Kind~="Drag" and Kind~="Resize" then return false end
         if not CanGesture() or (Kind=="Resize" and self.IsMinimized) then return false end
         if not InteractionManager.Claim(self,Pointer,Touch,self._cancelGesture,CanGesture) then return false end
+        self:_finishGeometry()
         if Kind=="Drag" then
             dragging=true
             dragStart=Point
@@ -916,7 +992,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
         else
             resizing=true
             resizeStart=Point
-            resizeSize=root.AbsoluteSize
+            resizeSize=Vector2.new(root.Size.X.Offset,root.Size.Y.Offset)
         end
         return true
     end
@@ -929,9 +1005,18 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
             self:_rememberNormal()
         elseif resizing and resizeStart and resizeSize then
             local delta=current-resizeStart
-            local maxSize=self:_viewport()-Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
-            local nextWidth=math.clamp(resizeSize.X+delta.X,math.min(minimum.X,maxSize.X),math.max(minimum.X,maxSize.X))
-            local nextHeight=math.clamp(resizeSize.Y+delta.Y,math.min(minimum.Y,maxSize.Y),math.max(minimum.Y,maxSize.Y))
+            local viewport=self:_viewport()
+            -- Preserve the upper-left anchor unless it is outside the viewport.
+            local position=Vector2.new(
+                math.clamp(root.Position.X.Offset,0,math.max(0,viewport.X-1)),
+                math.clamp(root.Position.Y.Offset,0,math.max(0,viewport.Y-1))
+            )
+            local available=viewport-position
+            local maximum=self._maximumSize
+            local minimum=self._minimumSize
+            local nextWidth=ClampResizeAxis(resizeSize.X+delta.X,minimum.X,if maximum then maximum.X else nil,available.X)
+            local nextHeight=ClampResizeAxis(resizeSize.Y+delta.Y,minimum.Y,if maximum then maximum.Y else nil,available.Y)
+            root.Position=UDim2.fromOffset(position.X,position.Y)
             root.Size=UDim2.fromOffset(nextWidth,nextHeight)
             self:_rememberNormal()
         end
