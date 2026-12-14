@@ -110,6 +110,12 @@ for _, Entry in {
     {"WindowSizeConstraintsPublicAPI", 30},
     {"WindowSizeStateIntegration", 30},
 
+    -- Stage 11.3 touch and native text entry regression
+    {"TouchInputLifecycle", 30, true},
+    {"WindowPopupTouchIntegration", 30},
+    {"ComponentTouchScroll", 30},
+    {"TouchTextEntry", 30, true},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

@@ -16,6 +16,9 @@ local Theme = require(
     script.Parent.Parent.Core.Theme
 )
 
+local TextEntry = require(script.Parent.Parent.Utilities.TextEntry)
+local Dialog = require(script.Parent.Parent.Overlays.Dialog)
+
 local Input = {}
 
 export type CallbackMode =
@@ -624,15 +627,15 @@ function Input.new(
         return Success
     end
 
+    local function CanEdit(): boolean
+        return not Object:IsDestroyed() and Object:IsEnabled()
+            and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+    end
+
     -- Focus management
 
     function Object:Focus(): boolean
-        if not self:IsEnabled()
-            or not IsEffectivelyVisible()
-        then
-            return false
-        end
-
+        if not CanEdit() then return false end
         TextBox:CaptureFocus()
 
         return true
@@ -844,9 +847,8 @@ function Input.new(
 
     Object:_trackConnection(
         TextBox.Focused:Connect(function()
-            if not Object:IsEnabled()
-                or not IsEffectivelyVisible()
-            then
+            if not TextBox:IsFocused() then return end
+            if not CanEdit() then
                 CancelFocus()
 
                 return
@@ -912,10 +914,7 @@ function Input.new(
                 return
             end
 
-            if not WasFocused
-                or not Object:IsEnabled()
-                or not IsEffectivelyVisible()
-            then
+            if not WasFocused or not CanEdit() then
                 WriteText(Value)
 
                 UpdateColors()
@@ -954,6 +953,10 @@ function Input.new(
             UpdateColors()
         end)
     )
+
+    TextEntry.Watch(TextBox,CanEdit,CancelFocus,function(Connection)
+        Object:_trackConnection(Connection)
+    end)
 
     -- Lifecycle cleanup
 

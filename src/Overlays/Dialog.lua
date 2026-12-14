@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
 local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
+local TextEntry=require(script.Parent.Parent.Utilities.TextEntry)
 local Theme = require(script.Parent.Parent.Core.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 
@@ -1213,6 +1214,11 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 				Field:ReleaseFocus()
 			end
 		end))
+		TextEntry.Watch(Field,function()
+			return TopDialog()==self and self._state=="Visible" and Field.TextEditable
+		end,function()
+			if Field:IsFocused() then Field:ReleaseFocus(false) end
+		end,Track)
 		Track(Field.Destroying:Connect(function()
 			task.defer(function() self:Destroy() end)
 		end))

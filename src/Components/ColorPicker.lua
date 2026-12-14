@@ -9,6 +9,7 @@ local Theme = require(script.Parent.Parent.Core.Theme)
 local UI = require(script.Parent.Parent.Utilities.Instance)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
+local TextEntry = require(script.Parent.Parent.Utilities.TextEntry)
 
 local ColorPicker = {}
 local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
@@ -151,26 +152,11 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
     local HeaderHeight=42
     type DragKind = "SV" | "Hue"
     local Drag: {Kind: DragKind, Owner: any, Touch: boolean}? = nil
-    local ScrollStates: {[ScrollingFrame]: boolean} = {}
     local function CancelDrag(): boolean
         if not Drag then return false end
         Drag=nil
         InteractionManager.Release(Object)
-        for Scroller, Enabled in ScrollStates do
-            if Scroller.Parent then Scroller.ScrollingEnabled=Enabled end
-        end
-        table.clear(ScrollStates)
         return true
-    end
-    local function LockScroll()
-        local A: Instance?=Root.Parent
-        while A do
-            if A:IsA("ScrollingFrame") then
-                ScrollStates[A]=A.ScrollingEnabled
-                A.ScrollingEnabled=false
-            end
-            A=A.Parent
-        end
     end
     local function Layout(Animated: boolean)
         local HasDescription=Object.Description~=nil and Object.Description~=""
@@ -325,7 +311,12 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         end
         if not InteractionManager.Claim(Object,Owner,Touch,function() CancelDrag() end,CanDrag) then return false end
         Drag={Kind=Kind,Owner=Owner,Touch=Touch}
-        LockScroll()
+        -- Preserve mouse behavior: both mouse and touch color gestures
+        -- lock the containing scroll frames until their lease ends.
+        if not InteractionManager.LockScrolling(Object,Root) then
+            CancelDrag()
+            return false
+        end
         ApplyPointer(Kind,Position)
         return true
     end
@@ -416,6 +407,9 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
             if CanEdit() then Object:_commitColorField(F.Name,Draft) end
             if not Object:IsDestroyed() then RestoreField(F) end
         end))
+        TextEntry.Watch(F,CanEdit,CancelEdit,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
     end
     local function Point(Input: InputObject): Vector2
         return Vector2.new(Input.Position.X,Input.Position.Y)

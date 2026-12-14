@@ -7,6 +7,7 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Dialog = require(script.Parent.Dialog)
+local InteractionManager = require(script.Parent.Parent.Core.InteractionManager)
 
 local InputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -84,7 +85,6 @@ type Gesture = {
     Point: Vector2,
     Position: Vector2,
     Size: Vector2,
-    Pointer: InputObject?,
 }
 type PopupView = {
     Gui: ScreenGui,
@@ -603,8 +603,13 @@ local function AnimateOpen(Self: PopupObject, View: PopupView)
     end
 end
 
-local function ReleaseView(View: PopupView)
+local function CancelGesture(Self: PopupObject, View: PopupView)
     View.Gesture = nil
+    InteractionManager.Release(Self)
+end
+
+local function ReleaseView(Self: PopupObject, View: PopupView)
+    CancelGesture(Self, View)
     Untrack(View)
     Animation.Cancel(View.Scale)
     for _, Connection in ipairs(View.Connections) do Connection:Disconnect() end
@@ -628,7 +633,8 @@ function Popup.BringToFront(self: PopupObject): boolean
     return true
 end
 
-function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: InputObject?): boolean
+-- nil is the legacy mouse gesture seam; a non-nil pointer identifies a touch.
+function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: any?): boolean
     local View = self._view
     if not View or View.Gesture or not CanInteract(self, View) then return false end
     local Settings = self._settings
@@ -642,6 +648,11 @@ function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector
 
     local Bounds = Viewport(View)
     if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
+    if not InteractionManager.Claim(self, Pointer or self, Pointer ~= nil,
+        function() CancelGesture(self, View) end,
+        function() return CanInteract(self, View) end) then
+        return false
+    end
     Animation.Cancel(View.Scale)
     View.Scale.Scale = 1
     Raise(View)
@@ -652,7 +663,6 @@ function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector
         Point = Point,
         Position = BasePosition,
         Size = Size,
-        Pointer = Pointer,
     }
     return true
 end
@@ -661,8 +671,8 @@ function Popup._updateGesture(self: PopupObject, Point: Vector2): boolean
     local View = self._view
     local Gesture = if View then View.Gesture else nil
     if not View or not Gesture then return false end
-    if not CanInteract(self, View) then
-        View.Gesture = nil
+    if not CanInteract(self, View) or not InteractionManager.IsOwner(self) then
+        CancelGesture(self, View)
         return false
     end
     local Bounds = Viewport(View)
@@ -690,7 +700,23 @@ end
 
 function Popup._endGesture(self: PopupObject)
     local View = self._view
-    if View then View.Gesture = nil end
+    if View then CancelGesture(self, View) end
+end
+
+-- Real input and deterministic tests share the same ownership routing.
+function Popup._movePointerGesture(self: PopupObject, Pointer: any, MouseMovement: boolean, Point: Vector2): boolean
+    if not InteractionManager.MatchesMove(self, Pointer, MouseMovement) then return false end
+    return self:_updateGesture(Point)
+end
+
+function Popup._endPointerGesture(self: PopupObject, Pointer: any, MouseRelease: boolean): boolean
+    if not InteractionManager.MatchesEnd(self, Pointer, MouseRelease) then return false end
+    self:_endGesture()
+    return true
+end
+
+function Popup._isGesturing(self: PopupObject): boolean
+    return InteractionManager.IsOwner(self)
 end
 
 local function InputPoint(Input: InputObject): Vector2
@@ -708,7 +734,9 @@ local function WirePointer(Self: PopupObject, View: PopupView)
         table.insert(Wired, Signal:Connect(Callback))
     end
     local function FocusOnPress(Input: InputObject)
-        if IsPress(Input) then Self:BringToFront() end
+        if IsPress(Input) and (not InteractionManager.IsBusy() or InteractionManager.IsOwner(Self)) then
+            Self:BringToFront()
+        end
     end
     Connect(View.Panel.InputBegan, FocusOnPress)
     Connect(View.Header.InputBegan, FocusOnPress)
@@ -716,7 +744,6 @@ local function WirePointer(Self: PopupObject, View: PopupView)
     Connect(View.Footer.InputBegan, FocusOnPress)
     Connect(View.DragRegion.InputBegan, function(Input: InputObject)
         if not IsPress(Input) then return end
-        Self:BringToFront()
         local Point = InputPoint(Input)
         local Pointer = if Input.UserInputType == Enum.UserInputType.Touch then Input else nil
         Self:_beginGesture("Drag", Point, Pointer)
@@ -730,25 +757,13 @@ local function WirePointer(Self: PopupObject, View: PopupView)
         end)
     end
     Connect(InputService.InputChanged, function(Input: InputObject)
-        local Gesture = View.Gesture
-        if not Gesture then return end
-        if Gesture.Pointer then
-            if Input ~= Gesture.Pointer then return end
-        elseif Input.UserInputType ~= Enum.UserInputType.MouseMovement then
-            return
+        local Kind = Input.UserInputType
+        if Kind == Enum.UserInputType.Touch or Kind == Enum.UserInputType.MouseMovement then
+            Self:_movePointerGesture(Input, Kind == Enum.UserInputType.MouseMovement, InputPoint(Input))
         end
-        Self:_updateGesture(InputPoint(Input))
     end)
     Connect(InputService.InputEnded, function(Input: InputObject)
-        local Gesture = View.Gesture
-        if not Gesture then return end
-        if (Gesture.Pointer and Input == Gesture.Pointer)
-            or (not Gesture.Pointer and Input.UserInputType == Enum.UserInputType.MouseButton1) then
-            Self:_endGesture()
-        end
-    end)
-    Connect(InputService.WindowFocusReleased, function()
-        Self:_endGesture()
+        Self:_endPointerGesture(Input, Input.UserInputType == Enum.UserInputType.MouseButton1)
     end)
     Connect(View.Gui:GetPropertyChangedSignal("AbsoluteSize"), function()
         Self:_endGesture()
@@ -762,7 +777,7 @@ function Popup._requestUiClose(self: PopupObject): boolean
     if not View or not CanInteract(self, View) then return false end
     if not self._settings.Animations then return self:Close() end
 
-    View.Gesture = nil
+    CancelGesture(self, View)
     View.Closing = true
     Animation.Cancel(View.Scale)
     local Tween = TweenService:Create(View.Scale, Animation.Presets.Fast, {Scale = 0.96})
@@ -845,7 +860,7 @@ function Popup._mount(self: PopupObject, Parent: Instance): ScreenGui
             if self._view == View then
                 -- The engine is already destroying this GUI.
                 self._view = nil
-                ReleaseView(View)
+                ReleaseView(self, View)
                 self:Destroy()
             end
         end))
@@ -861,7 +876,7 @@ function Popup._mount(self: PopupObject, Parent: Instance): ScreenGui
     if not Ok then
         local View = self._view
         self._view = nil
-        if View then ReleaseView(View) end
+        if View then ReleaseView(self, View) end
         Gui:Destroy()
         error(Error, 2)
     end
@@ -1011,7 +1026,7 @@ function Popup.Hide(self: PopupObject): boolean
     end
     self._state = "Hidden"
     if View then
-        View.Gesture = nil
+        CancelGesture(self, View)
         Untrack(View)
         Animation.Cancel(View.Scale)
         View.Scale.Scale = 1
@@ -1048,7 +1063,7 @@ local function Finish(Self: PopupObject, Reason: CloseReason): boolean
     local View = Self._view
     Self._view = nil
     if View then
-        ReleaseView(View)
+        ReleaseView(Self, View)
         View.Gui:Destroy()
     end
 

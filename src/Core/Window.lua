@@ -1126,7 +1126,13 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
             Internal:_beginWindowGesture(Kind,Input,T==Enum.UserInputType.Touch,Point(Input))
         end
     end
-    self:_connect(header.InputBegan,function(Input) Begin("Drag",Input) end)
+    self:_connect(header.InputBegan,function(Input)
+        -- Header control presses must not become title-bar drags.
+        local P=Point(Input)
+        local C,S=controls.AbsolutePosition,controls.AbsoluteSize
+        if P.X>=C.X and P.X<C.X+S.X and P.Y>=C.Y and P.Y<C.Y+S.Y then return end
+        Begin("Drag",Input)
+    end)
     self:_connect(grip.InputBegan,function(Input) Begin("Resize",Input) end)
     self:_connect(UserInputService.InputChanged,function(Input)
         if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
@@ -1136,11 +1142,11 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
     self:_connect(UserInputService.InputEnded,function(Input)
         Internal:_endWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
     end)
-	self:_connect(minimize.MouseButton1Click, function()
+	self:_connect(minimize.Activated, function()
 		if self:_isModalLocked() then return end
 		if self.IsMinimized then self:Restore() else self:Minimize() end
 	end)
-	self:_connect(maximize.MouseButton1Click, function()
+	self:_connect(maximize.Activated, function()
 		if self:_isModalLocked() then return end
 		if self.IsMaximized then self:Restore() else self:Maximize() end
 	end)

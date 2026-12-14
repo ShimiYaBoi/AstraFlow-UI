@@ -5,6 +5,7 @@
 local UserInputService = game:GetService("UserInputService")
 local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
 local Dialog=require(script.Parent.Parent.Overlays.Dialog)
+local TextEntry=require(script.Parent.Parent.Utilities.TextEntry)
 
 local BaseComponent = require(script.Parent.BaseComponent)
 
@@ -237,8 +238,6 @@ function Slider.new(
     local DragInput: any = nil
     local EditingValue = false
 
-    local LockedPage: ScrollingFrame? = nil
-    local PreviousScrollingEnabled = true
 
     -- Root
 
@@ -789,33 +788,10 @@ function Slider.new(
         Callback = NewCallback
     end
 
-    -- Prevent the tab from scrolling during touch dragging.
-
-    local function LockScrolling()
-        local Page = Root:FindFirstAncestorWhichIsA(
-            "ScrollingFrame"
-        )
-
-        if Page then
-            LockedPage = Page
-            PreviousScrollingEnabled = Page.ScrollingEnabled
-
-            Page.ScrollingEnabled = false
-        end
-    end
-
+    -- The active interaction lease restores all scroll ancestors.
     local function StopDragging()
         DragInput = nil
         InteractionManager.Release(Object)
-
-        local Page = LockedPage
-        LockedPage = nil
-
-        if Page and Page.Parent then
-            Page.ScrollingEnabled =
-                PreviousScrollingEnabled
-        end
-
         UpdateColors()
     end
 
@@ -841,6 +817,17 @@ function Slider.new(
         end
 
         return Root:IsDescendantOf(game)
+    end
+
+    local function CanEdit(): boolean
+        return not Object:IsDestroyed() and Object:IsEnabled()
+            and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+    end
+
+    local function CancelValueFocus()
+        EditingValue=false
+        if ValueLabel:IsFocused() then ValueLabel:ReleaseFocus(false) end
+        UpdateValueVisual()
     end
 
     -- Convert pointer position to numerical value.
@@ -943,10 +930,9 @@ function Slider.new(
 
 Object:_trackConnection(
     ValueLabel.Focused:Connect(function()
-        if not Object:IsEnabled()
-            or Object:IsDestroyed()
-        then
-            ValueLabel:ReleaseFocus()
+        if not ValueLabel:IsFocused() then return end
+        if not CanEdit() then
+            CancelValueFocus()
             return
         end
 
@@ -973,7 +959,7 @@ Object:_trackConnection(
                 return
             end
 
-            if WasEditing and Object:IsEnabled() then
+            if WasEditing and CanEdit() then
                 local EnteredValue = tonumber(ValueLabel.Text)
 
                 if EnteredValue ~= nil
@@ -991,6 +977,10 @@ Object:_trackConnection(
     )
 
 
+    TextEntry.Watch(ValueLabel,CanEdit,CancelValueFocus,function(Connection)
+        Object:_trackConnection(Connection)
+    end)
+
     local function CanDrag(): boolean
         return not Object:IsDestroyed() and Object:IsEnabled()
             and IsEffectivelyVisible() and not Dialog._hasMountedModal()
@@ -1000,7 +990,10 @@ Object:_trackConnection(
         if DragInput~=nil or not CanDrag() then return false end
         if not InteractionManager.Claim(Object,Pointer,Touch,StopDragging,CanDrag) then return false end
         DragInput=Pointer
-        if Touch then LockScrolling() end
+        if Touch and not InteractionManager.LockScrolling(Object,Root) then
+            StopDragging()
+            return false
+        end
         UpdateColors()
         UpdateFromPosition(X)
         return true

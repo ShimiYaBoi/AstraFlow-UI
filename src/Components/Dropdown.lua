@@ -16,6 +16,9 @@ local Theme = require(
     script.Parent.Parent.Core.Theme
 )
 
+local TextEntry = require(script.Parent.Parent.Utilities.TextEntry)
+local Dialog = require(script.Parent.Parent.Overlays.Dialog)
+
 local Dropdown = {}
 
 local OPTION_HEIGHT = 30
@@ -1535,6 +1538,15 @@ function Dropdown.new(
             end
         end)
     )
+
+    TextEntry.Watch(SearchBox,function()
+        return Searchable and Opened and not Object:IsDestroyed()
+            and Object:IsEnabled() and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+    end,function()
+        if SearchBox:IsFocused() then SearchBox:ReleaseFocus(false) end
+    end,function(Connection)
+        Object:_trackConnection(Connection)
+    end)
 
     -- Lifecycle cleanup
 
