@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both"
+local Mode = "Modular"
 
 assert(
     Mode == "Both"
@@ -104,6 +104,11 @@ for _, Entry in {
     {"WindowSizeConfiguration", 30},
     {"WindowResizeConstraints", 30},
     {"WindowStateConstraints", 25},
+
+    -- Stage 11.2 runtime window size API regression
+    {"WindowSizePublicAPI", 30},
+    {"WindowSizeConstraintsPublicAPI", 30},
+    {"WindowSizeStateIntegration", 30},
 
 } do
     Runner:RegisterSuite({

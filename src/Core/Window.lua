@@ -113,15 +113,20 @@ local function ValidateSize(Value: any, Name: string): Vector2
     return Value
 end
 
-local function ResolveSizeConfig(Config: Config): (Vector2, Vector2, Vector2?)
-    local Minimum = if Config.MinSize == nil then DEFAULT_MIN else ValidateSize(Config.MinSize, "MinSize")
-    local Maximum = if Config.MaxSize == nil then nil else ValidateSize(Config.MaxSize, "MaxSize")
-    local Requested = if Config.Size == nil then DEFAULT_SIZE else ValidateSize(Config.Size, "Size")
-
+local function ValidateConstraints(MinSize: any, MaxSize: any): (Vector2, Vector2?)
+    local Minimum = ValidateSize(MinSize, "MinSize")
+    local Maximum = if MaxSize == nil then nil else ValidateSize(MaxSize, "MaxSize")
     if Maximum then
         assert(Maximum.X >= Minimum.X and Maximum.Y >= Minimum.Y,
             "[AstralFlow] Window MaxSize must be at least MinSize on both axes")
     end
+    return Minimum, Maximum
+end
+
+local function ResolveSizeConfig(Config: Config): (Vector2, Vector2, Vector2?)
+    local Minimum, Maximum = ValidateConstraints(
+        if Config.MinSize == nil then DEFAULT_MIN else Config.MinSize, Config.MaxSize)
+    local Requested = if Config.Size == nil then DEFAULT_SIZE else ValidateSize(Config.Size, "Size")
 
     local Size = Vector2.new(
         math.clamp(Requested.X, Minimum.X, if Maximum then Maximum.X else math.huge),
@@ -628,18 +633,22 @@ end
 
 -- Canonical normal geometry is updated by normal gestures, never by
 -- sampling an intermediate minimize/maximize/restore tween.
-function Window:_normalGeometry(): (UDim2, UDim2)
+-- Resolve against explicit candidate bounds before mutating configuration.
+function Window:_resolveNormalGeometry(Requested: Vector2?, minimum: Vector2, maximum: Vector2?): (UDim2, UDim2)
     local viewport = self:_viewport()
-    local maximum = self._maximumSize
-    local minimum = self._minimumSize
+    local requested = Requested or Vector2.new(self._normalSize.X.Offset, self._normalSize.Y.Offset)
     local size = Vector2.new(
-        ClampResizeAxis(self._normalSize.X.Offset, minimum.X, if maximum then maximum.X else nil, viewport.X),
-        ClampResizeAxis(self._normalSize.Y.Offset, minimum.Y, if maximum then maximum.Y else nil, viewport.Y)
+        ClampResizeAxis(requested.X, minimum.X, if maximum then maximum.X else nil, viewport.X),
+        ClampResizeAxis(requested.Y, minimum.Y, if maximum then maximum.Y else nil, viewport.Y)
     )
     local position = clampToViewport(
         Vector2.new(self._normalPosition.X.Offset, self._normalPosition.Y.Offset), size, viewport
     )
     return UDim2.fromOffset(position.X, position.Y), UDim2.fromOffset(size.X, size.Y)
+end
+
+function Window:_normalGeometry(Requested: Vector2?): (UDim2, UDim2)
+    return self:_resolveNormalGeometry(Requested, self._minimumSize, self._maximumSize)
 end
 
 function Window:_animateGeometry(Position: UDim2, Size: UDim2)
@@ -662,6 +671,85 @@ function Window:_finishGeometry()
         self.Root.Size = Target.Size
         self.Root.BackgroundColor3 = self._palette.Background
     end
+end
+
+-- Actual offset dimensions (including an in-progress geometry animation).
+function Window:GetSize(): Vector2
+    return Vector2.new(self.Root.Size.X.Offset, self.Root.Size.Y.Offset)
+end
+
+-- Saved normal-state dimensions, independent of minimized/maximized display.
+function Window:GetNormalSize(): Vector2
+    return Vector2.new(self._normalSize.X.Offset, self._normalSize.Y.Offset)
+end
+
+-- Apply resolved normal geometry without changing visibility or window state.
+function Window:_setNormalGeometry(Position: UDim2, Size: UDim2): boolean
+    if self._normalPosition == Position and self._normalSize == Size then return false end
+
+    InteractionManager.CancelWithin(self.Root)
+    self._cancelGesture()
+    self._normalPosition = Position
+    self._normalSize = Size
+
+    -- A maximized window retains its full viewport geometry and active tween.
+    if self.IsMaximized then return true end
+
+    -- Cancel any pending state transition before writing new geometry.
+    self:_finishGeometry()
+    self.Root.Position = Position
+    self.Root.Size = if self.IsMinimized
+        then UDim2.fromOffset(Size.X.Offset, self._collapsedHeight)
+        else Size
+    return true
+end
+
+function Window:SetSize(Size: Vector2): boolean
+    if self.IsClosed then return false end
+    local Requested = ValidateSize(Size, "Size")
+    local Position, Resolved = self:_normalGeometry(Requested)
+    return self:_setNormalGeometry(Position, Resolved)
+end
+
+-- Configured bounds, not the temporarily reduced viewport-effective bounds.
+function Window:GetMinSize(): Vector2
+    return self._minimumSize
+end
+
+function Window:GetMaxSize(): Vector2?
+    return self._maximumSize
+end
+
+function Window:GetSizeConstraints(): (Vector2, Vector2?)
+    return self._minimumSize, self._maximumSize
+end
+
+-- Atomically validate and resolve both bounds before updating either one.
+-- nil MaxSize removes the configured upper limit; the viewport still applies.
+function Window:SetSizeConstraints(MinSize: Vector2, MaxSize: Vector2?): boolean
+    if self.IsClosed then return false end
+    local Minimum, Maximum = ValidateConstraints(MinSize, MaxSize)
+    if self._minimumSize == Minimum and self._maximumSize == Maximum then return false end
+
+    local Position, Size = self:_resolveNormalGeometry(nil, Minimum, Maximum)
+    self._minimumSize = Minimum
+    self._maximumSize = Maximum
+
+    if not self:_setNormalGeometry(Position, Size) then
+        -- A changed constraint invalidates the active gesture even when
+        -- the window already happens to fit within the new bounds.
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+    end
+    return true
+end
+
+function Window:SetMinSize(Size: Vector2): boolean
+    return self:SetSizeConstraints(Size, self._maximumSize)
+end
+
+function Window:SetMaxSize(Size: Vector2?): boolean
+    return self:SetSizeConstraints(self._minimumSize, Size)
 end
 
 function Window:Minimize()
