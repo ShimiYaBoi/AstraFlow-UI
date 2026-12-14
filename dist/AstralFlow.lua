@@ -602,7 +602,9 @@ __modules["Components/Button"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -617,7 +619,7 @@ __modules["Components/Button"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else 42
+                if HasDescription then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -903,6 +905,11 @@ __modules["Components/Button"] = function()
     
         -- Initial layout and appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -1076,9 +1083,21 @@ __modules["Components/ColorPicker"] = function()
             InteractionManager.Release(Object)
             return true
         end
+        local CompactHost = UI.CompactHost(Parent)
         local function Layout(Animated: boolean)
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             local HasDescription=Object.Description~=nil and Object.Description~=""
-            HeaderHeight=if HasDescription then 58 else 42
+            HeaderHeight=if HasDescription then 58 else (if Compact then 48 else 42)
+            local PanelHeight=if Compact then 254 else PANEL_HEIGHT
+            Panel.Size=UDim2.new(1,0,0,PanelHeight)
+            SV.Size=UDim2.new(1,if Compact then -76 else -52,0,132)
+            Hue.Position=UDim2.new(1,if Compact then -56 else -32,0,10)
+            Hue.Size=UDim2.fromOffset(if Compact then 44 else 20,132)
+            for _,F in Fields do F.Size=UDim2.new(1/3,-10,0,if Compact then 44 else 26) end
+            Hex.Position=UDim2.fromOffset(12,if Compact then 200 else 182)
+            Hex.Size=UDim2.new(1,-92,0,if Compact then 44 else 26)
+            Reset.Position=UDim2.new(1,-74,0,if Compact then 200 else 182)
+            Reset.Size=UDim2.fromOffset(62,if Compact then 44 else 26)
             Header.Size=UDim2.new(1,0,0,HeaderHeight)
             Panel.Position=UDim2.fromOffset(0,HeaderHeight)
             local Left=if Icon.Visible then 38 else 12
@@ -1087,7 +1106,7 @@ __modules["Components/ColorPicker"] = function()
             Description.Position=UDim2.fromOffset(Left,29)
             Description.Size=UDim2.new(1,-Left-82,0,18)
             Description.Visible=HasDescription
-            local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PANEL_HEIGHT else 0))
+            local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PanelHeight else 0))
             Animation.Cancel(Root)
             if Animated then Animation.Play(Root,{Size=Size},"Normal") else Root.Size=Size end
             Arrow.Rotation=if Opened then 180 else 0
@@ -1369,6 +1388,11 @@ __modules["Components/ColorPicker"] = function()
                 Object:_trackConnection(A:GetPropertyChangedSignal("Enabled"):Connect(VisibilityChanged))
             end
             A=A.Parent
+        end
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then CancelDrag(); Layout(false) end
+            end))
         end
         Object:SetIcon(Config.Icon)
         Refresh()
@@ -2519,7 +2543,9 @@ __modules["Components/Dropdown"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -2527,7 +2553,7 @@ __modules["Components/Dropdown"] = function()
                 and Object.Description ~= ""
     
             local BaseHeight =
-                if HasDescription then 92 else 76
+                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
     
             local TextOffset =
                 if Icon.Visible then 38 else 12
@@ -2540,10 +2566,19 @@ __modules["Components/Dropdown"] = function()
     
             Description.Visible = HasDescription
     
-            Field.Position = UDim2.fromOffset(
-                12,
-                BaseHeight - 42
-            )
+            local FieldHeight = if Compact then 44 else 32
+            local OptionHeight = if Compact then 44 else OPTION_HEIGHT
+            local SearchHeight = if Compact then 52 else SEARCH_HEIGHT
+            local FooterHeight = if Compact then 44 else 26
+            Field.Size = UDim2.new(1, -24, 0, FieldHeight)
+            Field.Position = UDim2.fromOffset(12, BaseHeight - FieldHeight - 10)
+            SearchBox.Size = UDim2.new(1, -12, 0, if Compact then 44 else 28)
+            List.Position = UDim2.fromOffset(6, if Searchable then 6 + SearchHeight else 6)
+            Footer.Size = UDim2.new(1, -12, 0, FooterHeight)
+            EmptyLabel.Size = UDim2.new(1, 0, 0, OptionHeight)
+            for _, Row in Rows do
+                Row.Button.Size = UDim2.new(1, 0, 0, OptionHeight)
+            end
     
             Panel.Position = UDim2.fromOffset(
                 12,
@@ -2572,7 +2607,7 @@ __modules["Components/Dropdown"] = function()
             )
     
             local ListHeight =
-                DisplayCount * OPTION_HEIGHT
+                DisplayCount * OptionHeight
                 + (DisplayCount - 1) * OPTION_GAP
     
             List.Size = UDim2.new(
@@ -2585,8 +2620,8 @@ __modules["Components/Dropdown"] = function()
     
             local PanelHeight =
                 12 + ListHeight
-                + (if Searchable then SEARCH_HEIGHT else 0)
-                + (if Multi then 32 else 0)
+                + (if Searchable then SearchHeight else 0)
+                + (if Multi then FooterHeight + 6 else 0)
     
             Panel.Size = UDim2.new(
                 1, -24,
@@ -3324,6 +3359,11 @@ __modules["Components/Dropdown"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -3739,7 +3779,9 @@ __modules["Components/Input"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -3752,7 +3794,7 @@ __modules["Components/Input"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 92 else 76
+                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
             )
     
             TextContainer.Position =
@@ -3763,6 +3805,7 @@ __modules["Components/Input"] = function()
                 0, 36
             )
     
+            Field.Size = UDim2.new(1, -24, 0, if Compact then 44 else 32)
             Description.Visible = HasDescription
         end
     
@@ -4313,6 +4356,11 @@ __modules["Components/Input"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -4457,11 +4505,14 @@ __modules["Components/Keybind"] = function()
                 end
             end
         end
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
             local HasDescription = Object.Description ~= nil and Object.Description ~= ""
             local Left = if Icon.Visible then 38 else 12
-            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else 42)
+            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else (if Compact then 48 else 42))
+            Display.Size = UDim2.fromOffset(124, if Compact then 36 else 28)
             TextContainer.Position = UDim2.fromOffset(Left, 0)
             TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
             Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
@@ -4657,6 +4708,11 @@ __modules["Components/Keybind"] = function()
             Ancestor = Ancestor.Parent
         end
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         UpdateLayout()
         Update(false)
@@ -6200,7 +6256,9 @@ __modules["Components/Slider"] = function()
     
         -- Layout
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -6213,7 +6271,7 @@ __modules["Components/Slider"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 86 else 70
+                (if HasDescription then 86 else 70) + (if Compact then 38 else 0)
             )
     
             TextContainer.Position =
@@ -6224,6 +6282,10 @@ __modules["Components/Slider"] = function()
                 0, 36
             )
     
+            Hitbox.Size = UDim2.new(1, -24, 0, if Compact then 44 else 24)
+            ValueLabel.Size = UDim2.fromOffset(70, if Compact then 34 else 22)
+            Track.Size = UDim2.new(1, -14, 0, if Compact then 8 else 6)
+            Knob.Size = UDim2.fromOffset(if Compact then 20 else 14, if Compact then 20 else 14)
             Description.Visible = HasDescription
         end
     
@@ -6750,6 +6812,11 @@ __modules["Components/Slider"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -7003,7 +7070,9 @@ __modules["Components/Toggle"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -7016,7 +7085,7 @@ __modules["Components/Toggle"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else 42
+                if HasDescription then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -7341,6 +7410,11 @@ __modules["Components/Toggle"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -8469,6 +8543,10 @@ __modules["Core/Navigation"] = function()
         Container: ScrollingFrame,
     
         _content: Frame,
+        _layout: UIListLayout,
+        _padding: UIPadding,
+        _compact: boolean,
+        _sizeConnection: RBXScriptConnection?,
         _palette: Theme.Palette,
     
         _tabs: { TabObject },
@@ -8481,6 +8559,10 @@ __modules["Core/Navigation"] = function()
     
         _destroyed: boolean,
     }, Navigation))
+    
+    local COMPACT_TAB_WIDTH = 144
+    local TAB_GAP = 5
+    local COMPACT_PADDING = 2
     
     function Navigation.new(
         Sidebar: Frame,
@@ -8508,9 +8590,9 @@ __modules["Core/Navigation"] = function()
             ClipsDescendants = true,
         }, Sidebar) :: ScrollingFrame
     
-        UI.Padding(Container, 2, 4, 2, 2)
+        local Padding = UI.Padding(Container, 2, 4, 2, 2)
     
-        UI.List(Container, {
+        local Layout = UI.List(Container, {
             Padding = UDim.new(0, 5),
             SortOrder = Enum.SortOrder.LayoutOrder,
         })
@@ -8519,6 +8601,10 @@ __modules["Core/Navigation"] = function()
             Container = Container,
     
             _content = Content,
+            _layout = Layout,
+            _padding = Padding,
+            _compact = false,
+            _sizeConnection = nil :: RBXScriptConnection?,
             _palette = Palette,
     
             _tabs = {} :: { TabObject },
@@ -8532,7 +8618,60 @@ __modules["Core/Navigation"] = function()
             _destroyed = false,
         }, Navigation)
     
+        Self._sizeConnection = Container:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if Self._compact then Self:_revealActive() end
+        end)
         return Self
+    end
+    
+    -- Fixed widths allow predictable horizontal overflow for any tab count.
+    function Navigation:_updateCompactCanvas()
+        if not self._compact then return end
+        local Count = #self._tabs
+        local Width = if Count == 0 then 0
+            else Count * COMPACT_TAB_WIDTH + (Count - 1) * TAB_GAP + COMPACT_PADDING * 2
+        self.Container.CanvasSize = UDim2.fromOffset(Width, 0)
+    end
+    
+    function Navigation:_revealActive()
+        if self._destroyed or not self._compact then return end
+        local Object = self._activeTab
+        if not Object then return end
+        local Index = table.find(self._tabs, Object)
+        local Width = self.Container.AbsoluteWindowSize.X
+        if not Index or Width <= 0 then return end
+        local Left = COMPACT_PADDING + (Index - 1) * (COMPACT_TAB_WIDTH + TAB_GAP)
+        local Right = Left + COMPACT_TAB_WIDTH
+        local X = self.Container.CanvasPosition.X
+        if Left < X or Width < COMPACT_TAB_WIDTH then
+            X = Left
+        elseif Right > X + Width then
+            X = Right - Width
+        end
+        local Limit = math.max(0, self.Container.CanvasSize.X.Offset - Width)
+        self.Container.CanvasPosition = Vector2.new(math.clamp(X, 0, Limit), 0)
+    end
+    
+    function Navigation:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        local Container = self.Container
+        Container.CanvasPosition = Vector2.zero
+        Container.CanvasSize = UDim2.fromOffset(0, 0)
+        Container.Position = if Compact then UDim2.fromOffset(8, 4) else UDim2.fromOffset(8, 12)
+        Container.Size = if Compact then UDim2.new(1, -16, 1, -8) else UDim2.new(1, -16, 1, -24)
+        Container.AutomaticCanvasSize = if Compact then Enum.AutomaticSize.None else Enum.AutomaticSize.Y
+        Container.ScrollingDirection = if Compact then Enum.ScrollingDirection.X else Enum.ScrollingDirection.Y
+        Container.ScrollBarThickness = if Compact then 3 else 2
+        self._padding.PaddingRight = UDim.new(0, if Compact then COMPACT_PADDING else 4)
+        self._layout.FillDirection = if Compact then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+        for _, Object in self._tabs do
+            Object:_setCompact(Compact, COMPACT_TAB_WIDTH)
+        end
+        self:_updateCompactCanvas()
+        if Compact then
+            task.defer(function() self:_revealActive() end)
+        end
     end
     
     function Navigation:CreateTab(
@@ -8567,6 +8706,8 @@ __modules["Core/Navigation"] = function()
         )
     
         table.insert(self._tabs, Object)
+        Object:_setCompact(self._compact, COMPACT_TAB_WIDTH)
+        self:_updateCompactCanvas()
     
         self._connections[Object] =
             Object.Button.Activated:Connect(function()
@@ -8601,6 +8742,7 @@ __modules["Core/Navigation"] = function()
         end
     
         table.remove(self._tabs, Index)
+        self:_updateCompactCanvas()
     
         Object._onDestroyed = nil
     
@@ -8673,6 +8815,12 @@ __modules["Core/Navigation"] = function()
         end
     
         self._activeTab = Object
+        self:_revealActive()
+        if self._compact then
+            task.defer(function()
+                if self._activeTab == Object then self:_revealActive() end
+            end)
+        end
     end
     
     function Navigation:RemoveTab(
@@ -8720,6 +8868,8 @@ __modules["Core/Navigation"] = function()
         end
     
         self._nextTabOrder = 0
+        self:_updateCompactCanvas()
+        self.Container.CanvasPosition = Vector2.zero
     end
     
     function Navigation:SetPalette(
@@ -8742,6 +8892,10 @@ __modules["Core/Navigation"] = function()
         if self._destroyed then return end
     
         self._destroyed = true
+        if self._sizeConnection then
+            self._sizeConnection:Disconnect()
+            self._sizeConnection = nil
+        end
     
         self:ClearTabs()
     
@@ -10238,6 +10392,7 @@ __modules["Core/Tab"] = function()
         _label: TextLabel,
         _icon: ImageLabel,
         _indicator: Frame,
+        _compact: boolean,
         _hovered: boolean,
         _destroyed: boolean,
         _palette: Theme.Palette,
@@ -10362,6 +10517,7 @@ __modules["Core/Tab"] = function()
             Visible = false,
         }, Content) :: ScrollingFrame
     
+        Page:SetAttribute("AstralFlowCompact", false)
         UI.Padding(Page, 14, 14, 14, 14)
     
         UI.List(Page, {
@@ -10380,6 +10536,7 @@ __modules["Core/Tab"] = function()
             _label = Label,
             _icon = Icon,
             _indicator = Indicator,
+            _compact = false,
             _hovered = false,
             _destroyed = false,
             _palette = Palette,
@@ -10412,6 +10569,24 @@ __modules["Core/Tab"] = function()
         Self:_updateVisual(false)
     
         return Self
+    end
+    
+    -- Reuse the existing button/page; changing navigation direction never
+    -- recreates content or changes selection.
+    function Tab:_setCompact(Compact: boolean, Width: number)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self.Page:SetAttribute("AstralFlowCompact", Compact)
+        local Padding = self.Page:FindFirstChildOfClass("UIPadding")
+        if Padding then
+            local Inset = UDim.new(0, if Compact then 10 else 14)
+            Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
+            Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
+        end
+        self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
+        self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
+        self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+        self:_updateVisual(false)
     end
     
     function Tab:_updateVisual(Animated: boolean)
@@ -10470,10 +10645,9 @@ __modules["Core/Tab"] = function()
         Apply(self._indicator, {
             BackgroundColor3 = Palette.Accent,
             BackgroundTransparency = if Selected then 0 else 1,
-            Size = UDim2.fromOffset(
-                3,
-                if Selected then 20 else 0
-            ),
+            Size = if self._compact
+                then UDim2.fromOffset(if Selected then 24 else 0, 3)
+                else UDim2.fromOffset(3, if Selected then 20 else 0),
         })
     end
     
@@ -10807,6 +10981,7 @@ __modules["Core/Window"] = function()
         Size: Vector2?,
         MinSize: Vector2?,
         MaxSize: Vector2?,
+        Responsive: boolean?,
         Accent: Color3?,
         Theme: string?,
         MaxVisibleNotifications: number?,
@@ -10845,6 +11020,12 @@ __modules["Core/Window"] = function()
     	_connections: { RBXScriptConnection },
     	_normalPosition: UDim2,
     	_normalSize: UDim2,
+        _responsive: boolean,
+        _compact: boolean,
+        _preferredNormalPosition: UDim2,
+        _preferredNormalSize: UDim2,
+        _lastViewport: Vector2,
+        _viewportConnection: RBXScriptConnection?,
         _geometryTarget: {Position: UDim2, Size: UDim2}?,
     	_minimumSize: Vector2,
     	_maximumSize: Vector2?,
@@ -10853,6 +11034,7 @@ __modules["Core/Window"] = function()
     	_minimizeButton: TextButton,
     	_maximizeButton: TextButton,
     	_titleBar: Frame,
+        _controlsFrame: Frame,
         _titleIcon: ImageLabel,
         _iconName: string?,
         _toggleKey: Enum.KeyCode?,
@@ -10878,6 +11060,9 @@ __modules["Core/Window"] = function()
     }, Window))
     
     local HEADER_HEIGHT = 54
+    local COMPACT_BREAKPOINT = 560
+    local COMPACT_NAV_HEIGHT = 60
+    local SIDEBAR_WIDTH = 180
     local DEFAULT_SIZE = Vector2.new(680, 440)
     local DEFAULT_MIN = Vector2.new(430, 300)
     
@@ -10963,6 +11148,34 @@ __modules["Core/Window"] = function()
         return math.clamp(Requested, Lower, Upper)
     end
     
+    -- A camera may temporarily have no valid viewport during initialization.
+    local function CurrentViewport(): Vector2
+        local Camera = workspace.CurrentCamera
+        if Camera then
+            local Size = Camera.ViewportSize
+            if Size.X > 0 and Size.Y > 0 then return Size end
+        end
+        return Vector2.new(1280, 720)
+    end
+    
+    local function ConstrainSize(Requested: Vector2, Minimum: Vector2, Maximum: Vector2?): Vector2
+        return Vector2.new(
+            math.clamp(Requested.X, Minimum.X, if Maximum then Maximum.X else math.huge),
+            math.clamp(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else math.huge)
+        )
+    end
+    
+    local function FitSize(Requested: Vector2, Minimum: Vector2, Maximum: Vector2?, Viewport: Vector2): Vector2
+        return Vector2.new(
+            ClampResizeAxis(Requested.X, Minimum.X, if Maximum then Maximum.X else nil, Viewport.X),
+            ClampResizeAxis(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else nil, Viewport.Y)
+        )
+    end
+    
+    local function OffsetVector(Value: UDim2): Vector2
+        return Vector2.new(Value.X.Offset, Value.Y.Offset)
+    end
+    
     function Window:_connect(signal: RBXScriptSignal, fn: (...any) -> ())
     	table.insert(self._connections, signal:Connect(fn))
     end
@@ -10972,11 +11185,34 @@ __modules["Core/Window"] = function()
     end
     
     function Window:_viewport(): Vector2
-    	local camera = workspace.CurrentCamera
-    	if camera then
-    		return camera.ViewportSize
-    	end
-    	return Vector2.new(1280, 720)
+        return CurrentViewport()
+    end
+    
+    -- Layout follows the displayed width, not the input device or orientation.
+    -- Pages, components, and selected tabs retain their original identity.
+    function Window:_updateResponsiveLayout(): boolean
+        if self.IsClosed then return false end
+        local Compact = self._responsive and self.Root.Size.X.Offset < COMPACT_BREAKPOINT
+        if self._compact == Compact then return false end
+        self._compact = Compact
+        self.Root:SetAttribute("AstralFlowCompact", Compact)
+        self._controlsFrame.Size = UDim2.fromOffset(if Compact then 144 else 102, if Compact then 44 else 30)
+        self._controlsFrame.Position = UDim2.new(1, if Compact then -10 else -15, 0, HEADER_HEIGHT / 2)
+        for _, Button in self._controls do
+            Button.Size = if Compact then UDim2.fromOffset(44, 44) else UDim2.fromOffset(30, 30)
+        end
+        self._resizeHandle.Size = if Compact then UDim2.fromOffset(40, 40) else UDim2.fromOffset(22, 22)
+        self:SetIcon(self._iconName)
+        self.Sidebar.Size = if Compact then UDim2.new(1, 0, 0, COMPACT_NAV_HEIGHT)
+            else UDim2.new(0, SIDEBAR_WIDTH, 1, 0)
+        self._separator.Position = if Compact then UDim2.new(0, 0, 1, -1) else UDim2.new(1, -1, 0, 0)
+        self._separator.Size = if Compact then UDim2.new(1, 0, 0, 1) else UDim2.new(0, 1, 1, 0)
+        self.Content.Position = if Compact then UDim2.fromOffset(0, COMPACT_NAV_HEIGHT)
+            else UDim2.fromOffset(SIDEBAR_WIDTH, 0)
+        self.Content.Size = if Compact then UDim2.new(1, 0, 1, -COMPACT_NAV_HEIGHT)
+            else UDim2.new(1, -SIDEBAR_WIDTH, 1, 0)
+        self._navigation:_setCompact(Compact)
+        return true
     end
     
     function Window:_applyBounds()
@@ -10997,6 +11233,8 @@ __modules["Core/Window"] = function()
     	if not self.IsMaximized and not self.IsMinimized then
     		self._normalPosition = self.Root.Position
     		self._normalSize = self.Root.Size
+            self._preferredNormalPosition = self._normalPosition
+            self._preferredNormalSize = self._normalSize
     	end
     end
     
@@ -11203,8 +11441,11 @@ __modules["Core/Window"] = function()
         local Left = if Data then 54 else 20
         self._title.Position = UDim2.fromOffset(Left, 8)
         self._subtitle.Position = UDim2.fromOffset(Left, 29)
-        self._title.Size = UDim2.new(1, -166 - (Left - 20), 0, 22)
-        self._subtitle.Size = UDim2.new(1, -166 - (Left - 20), 0, 14)
+        local Reserved = if self._compact then 184 else 166
+        self._title.Size = UDim2.new(1, -Reserved - (Left - 20), 0, 22)
+        self._subtitle.Size = UDim2.new(1, -Reserved - (Left - 20), 0, 14)
+        self._title.TextTruncate = if self._compact then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None
+        self._subtitle.TextTruncate = self._title.TextTruncate
     end
     
     function Window:_updateControl(
@@ -11414,19 +11655,33 @@ __modules["Core/Window"] = function()
     -- Resolve against explicit candidate bounds before mutating configuration.
     function Window:_resolveNormalGeometry(Requested: Vector2?, minimum: Vector2, maximum: Vector2?): (UDim2, UDim2)
         local viewport = self:_viewport()
-        local requested = Requested or Vector2.new(self._normalSize.X.Offset, self._normalSize.Y.Offset)
-        local size = Vector2.new(
-            ClampResizeAxis(requested.X, minimum.X, if maximum then maximum.X else nil, viewport.X),
-            ClampResizeAxis(requested.Y, minimum.Y, if maximum then maximum.Y else nil, viewport.Y)
-        )
-        local position = clampToViewport(
-            Vector2.new(self._normalPosition.X.Offset, self._normalPosition.Y.Offset), size, viewport
-        )
+        local sourceSize = if self._responsive then self._preferredNormalSize else self._normalSize
+        local sourcePosition = if self._responsive and Requested == nil
+            then self._preferredNormalPosition else self._normalPosition
+        local size = FitSize(Requested or OffsetVector(sourceSize), minimum, maximum, viewport)
+        local position = clampToViewport(OffsetVector(sourcePosition), size, viewport)
         return UDim2.fromOffset(position.X, position.Y), UDim2.fromOffset(size.X, size.Y)
     end
     
     function Window:_normalGeometry(Requested: Vector2?): (UDim2, UDim2)
         return self:_resolveNormalGeometry(Requested, self._minimumSize, self._maximumSize)
+    end
+    
+    -- Shared state targets used by explicit state changes and viewport refits.
+    function Window:_collapsedGeometry(Position: UDim2, Size: UDim2): (UDim2, UDim2)
+        local Height = self._collapsedHeight
+        if self._responsive then
+            Height = math.min(Height, math.max(1, self:_viewport().Y))
+        end
+        return Position, UDim2.fromOffset(Size.X.Offset, Height)
+    end
+    
+    function Window:_maximizedGeometry(): (UDim2, UDim2)
+        local viewport = self:_viewport()
+        local marginX = math.min(12, math.max(0, (viewport.X - 1) / 2))
+        local marginY = math.min(12, math.max(0, (viewport.Y - 1) / 2))
+        return UDim2.fromOffset(marginX, marginY),
+            UDim2.fromOffset(math.max(1, viewport.X - marginX * 2), math.max(1, viewport.Y - marginY * 2))
     end
     
     function Window:_animateGeometry(Position: UDim2, Size: UDim2)
@@ -11475,10 +11730,11 @@ __modules["Core/Window"] = function()
     
         -- Cancel any pending state transition before writing new geometry.
         self:_finishGeometry()
+        if self.IsMinimized then
+            Position, Size = self:_collapsedGeometry(Position, Size)
+        end
         self.Root.Position = Position
-        self.Root.Size = if self.IsMinimized
-            then UDim2.fromOffset(Size.X.Offset, self._collapsedHeight)
-            else Size
+        self.Root.Size = Size
         return true
     end
     
@@ -11486,7 +11742,70 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return false end
         local Requested = ValidateSize(Size, "Size")
         local Position, Resolved = self:_normalGeometry(Requested)
-        return self:_setNormalGeometry(Position, Resolved)
+        local Changed = self:_setNormalGeometry(Position, Resolved)
+        if Changed then
+            -- Explicit sizing replaces the saved preference with the achieved size.
+            self._preferredNormalPosition = Position
+            self._preferredNormalSize = Resolved
+        end
+        return Changed
+    end
+    
+    -- Refit the canonical normal geometry and the currently displayed state.
+    -- The preferred geometry, visibility, and state flags are never overwritten.
+    function Window:_refitViewport(): boolean
+        if self.IsClosed or not self._responsive then return false end
+        local Position, Size = self:_normalGeometry()
+        local NormalChanged = self._normalPosition ~= Position or self._normalSize ~= Size
+        local DisplayPosition, DisplaySize = Position, Size
+        if self.IsMaximized then
+            DisplayPosition, DisplaySize = self:_maximizedGeometry()
+        elseif self.IsMinimized then
+            DisplayPosition, DisplaySize = self:_collapsedGeometry(Position, Size)
+        end
+        local Target = self._geometryTarget
+        local DisplayChanged = self.Root.Position ~= DisplayPosition or self.Root.Size ~= DisplaySize
+            or (Target ~= nil and (Target.Position ~= DisplayPosition or Target.Size ~= DisplaySize))
+        if not NormalChanged and not DisplayChanged then return false end
+    
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        self._normalPosition, self._normalSize = Position, Size
+        -- A viewport change supersedes any old state-animation target immediately.
+        self:_finishGeometry()
+        self.Root.Position = DisplayPosition
+        self.Root.Size = DisplaySize
+        return true
+    end
+    
+    -- Deduplicate viewport events (including camera replacements of equal size).
+    function Window:_onViewportChanged(): boolean
+        if self.IsClosed or not self._responsive then return false end
+        local Viewport = self:_viewport()
+        if Viewport.X <= 0 or Viewport.Y <= 0 or Viewport == self._lastViewport then return false end
+        self._lastViewport = Viewport
+        -- Even if geometry still fits, an active pointer's coordinate space changed.
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        self:_refitViewport()
+        return true
+    end
+    
+    function Window:_bindViewportCamera()
+        local Previous = self._viewportConnection
+        if Previous then Previous:Disconnect() end
+        self._viewportConnection = nil
+        if self.IsClosed or not self._responsive then return end
+        local Camera = workspace.CurrentCamera
+        if not Camera then return end
+        local function Refresh()
+            if self.IsClosed or workspace.CurrentCamera ~= Camera then return end
+            local Viewport = Camera.ViewportSize
+            if Viewport.X <= 0 or Viewport.Y <= 0 then return end
+            self:_onViewportChanged()
+        end
+        self._viewportConnection = Camera:GetPropertyChangedSignal("ViewportSize"):Connect(Refresh)
+        Refresh()
     end
     
     -- Configured bounds, not the temporarily reduced viewport-effective bounds.
@@ -11512,6 +11831,8 @@ __modules["Core/Window"] = function()
         local Position, Size = self:_resolveNormalGeometry(nil, Minimum, Maximum)
         self._minimumSize = Minimum
         self._maximumSize = Maximum
+        local Preferred = ConstrainSize(OffsetVector(self._preferredNormalSize), Minimum, Maximum)
+        self._preferredNormalSize = UDim2.fromOffset(Preferred.X, Preferred.Y)
     
         if not self:_setNormalGeometry(Position, Size) then
             -- A changed constraint invalidates the active gesture even when
@@ -11541,7 +11862,11 @@ __modules["Core/Window"] = function()
         self._resizeHandle.Visible = false
         self._minimizeButton.Text = "+"
         self._maximizeButton.Text = "□"
-        self:_animateGeometry(Position, UDim2.fromOffset(Size.X.Offset, self._collapsedHeight))
+        if self._responsive then
+            self._normalPosition, self._normalSize = Position, Size
+        end
+        local DisplayPosition, DisplaySize = self:_collapsedGeometry(Position, Size)
+        self:_animateGeometry(DisplayPosition, DisplaySize)
         self:_disposeActiveDialog("Minimized")
     end
     
@@ -11555,11 +11880,8 @@ __modules["Core/Window"] = function()
         self._resizeHandle.Visible = false
         self._minimizeButton.Text = "−"
         self._maximizeButton.Text = "❐"
-        local viewport = self:_viewport()
-        local marginX = math.min(12, math.max(0, (viewport.X - 1) / 2))
-        local marginY = math.min(12, math.max(0, (viewport.Y - 1) / 2))
-        self:_animateGeometry(UDim2.fromOffset(marginX, marginY),
-            UDim2.fromOffset(math.max(1, viewport.X - marginX * 2), math.max(1, viewport.Y - marginY * 2)))
+        local Position, Size = self:_maximizedGeometry()
+        self:_animateGeometry(Position, Size)
     end
     
     function Window:Restore()
@@ -11584,6 +11906,9 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        local ViewportConnection = self._viewportConnection
+        if ViewportConnection then ViewportConnection:Disconnect() end
+        self._viewportConnection = nil
         self._geometryTarget = nil
         InteractionManager.CancelWithin(self.Root)
         local OnClosed = self._onClosed
@@ -11626,6 +11951,9 @@ __modules["Core/Window"] = function()
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
         local size, minimum, maximum = ResolveSizeConfig(config)
+        assert(config.Responsive == nil or type(config.Responsive) == "boolean",
+            "[AstralFlow] Window Responsive must be a boolean")
+        local responsive = config.Responsive ~= false
         assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
     
         local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
@@ -11637,8 +11965,13 @@ __modules["Core/Window"] = function()
     		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
     	end
     	assert(requestedParent:IsA("PlayerGui") or requestedParent:IsA("CoreGui"), "Window Parent must be PlayerGui or CoreGui")
-    	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
-    	local centered = clampToViewport((viewport - size) / 2, size, viewport)
+        local viewport = CurrentViewport()
+        local preferredSize = size
+        local preferredPosition = clampToViewport((viewport - size) / 2, size, viewport)
+        if responsive then
+            size = FitSize(preferredSize, minimum, maximum, viewport)
+        end
+        local centered = clampToViewport((viewport - size) / 2, size, viewport)
         local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
         assert(Accepted, "[AstralFlow] Window toggle key conflicts with an existing binding")
     	local gui = make("ScreenGui", {
@@ -11657,6 +11990,8 @@ __modules["Core/Window"] = function()
     		BorderSizePixel = 0,
     		ClipsDescendants = true,
     	}, gui) :: Frame
+        root:SetAttribute("AstralFlowResponsive", responsive)
+        root:SetAttribute("AstralFlowCompact", false)
     	corner(root, 12)
     	local rootStroke = UI.Stroke(
     		root,
@@ -11791,6 +12126,12 @@ __modules["Core/Window"] = function()
     		_connections = {} :: { RBXScriptConnection },
     		_normalPosition = root.Position,
     		_normalSize = root.Size,
+            _responsive = responsive,
+            _compact = false,
+            _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
+            _preferredNormalSize = UDim2.fromOffset(preferredSize.X, preferredSize.Y),
+            _lastViewport = viewport,
+            _viewportConnection = nil :: RBXScriptConnection?,
             _geometryTarget = nil :: {Position: UDim2, Size: UDim2}?,
     		_minimumSize = minimum,
     		_maximumSize = maximum,
@@ -11799,6 +12140,7 @@ __modules["Core/Window"] = function()
     		_minimizeButton = minimize,
     		_maximizeButton = maximize,
     		_titleBar = header,
+            _controlsFrame = controls,
             _titleIcon = titleIcon,
             _iconName = nil :: string?,
             _toggleKey = ToggleKey,
@@ -11868,7 +12210,12 @@ __modules["Core/Window"] = function()
                 local delta=current-dragStart
                 local nextPos=clampToViewport(dragPosition+delta,root.AbsoluteSize,self:_viewport())
                 root.Position=UDim2.fromOffset(nextPos.X,nextPos.Y)
-                self:_rememberNormal()
+                if not self.IsMinimized then
+                    -- Moving an automatically fitted window changes its position,
+                    -- not the preferred size it will recover on a larger viewport.
+                    self._normalPosition=root.Position
+                    self._preferredNormalPosition=root.Position
+                end
             elseif resizing and resizeStart and resizeSize then
                 local delta=current-resizeStart
                 local viewport=self:_viewport()
@@ -11953,6 +12300,17 @@ __modules["Core/Window"] = function()
     		end)
     	end
     
+    
+        if self._responsive then
+            self:_connect(root:GetPropertyChangedSignal("Size"), function()
+                self:_updateResponsiveLayout()
+            end)
+            self:_updateResponsiveLayout()
+            self:_connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+                self:_bindViewportCamera()
+            end)
+            self:_bindViewportCamera()
+        end
     
         local Cleared = KeybindManager._applyReplacements(InitialConflicts)
         KeybindManager._registerWindow(self)
@@ -12134,6 +12492,7 @@ __modules["Overlays/Dialog"] = function()
     	Input: TextBox?,
     	InputAction: TextButton?,
     	OptionRows: { TextButton },
+        Refit: (() -> ())?,
     }
     
     -- Object type
@@ -12148,7 +12507,7 @@ __modules["Overlays/Dialog"] = function()
     			IconColor: Color3?,
     			Width: number,
     
-    			Root: Frame?,
+    			Root: (Frame | ScrollingFrame)?,
     			_layer: Frame?,
     			_overlayScreen: ScreenGui?,
     			_ownerScreen: ScreenGui?,
@@ -12758,7 +13117,7 @@ __modules["Overlays/Dialog"] = function()
     		return
     	end
     
-    	Root.Size = UDim2.fromOffset(self.Width, 0)
+    	if not Visuals.Refit then Root.Size = UDim2.fromOffset(self.Width, 0) end
     	Visuals.Title.Text = self.Title
     	Visuals.Description.Text = self.Description
     	Visuals.Description.Visible = self.Description ~= ""
@@ -12774,6 +13133,7 @@ __modules["Overlays/Dialog"] = function()
     	for _, Apply in ipairs(Visuals.ThemeBindings) do
     		Apply(self._palette)
     	end
+        if Visuals.Refit then Visuals.Refit() end
     end
     
     function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
@@ -12832,23 +13192,35 @@ __modules["Overlays/Dialog"] = function()
     	Offset.Value = 12
     	Offset.Parent = Layer
     
-    	local Root = UI.Create("Frame", {
+        local Responsive = Owner:GetAttribute("AstralFlowResponsive") == true
+        -- Responsive roots keep the same child paths and support vertical overflow.
+        -- Legacy/opt-out owners retain their original Frame and auto-height mode.
+    	local Root = UI.Create(if Responsive then "ScrollingFrame" else "Frame", {
     		Name = "Dialog",
     		AnchorPoint = Vector2.new(0.5, 0.5),
     		Size = UDim2.fromOffset(self.Width, 0),
-    		AutomaticSize = Enum.AutomaticSize.Y,
+    		AutomaticSize = if Responsive then Enum.AutomaticSize.None else Enum.AutomaticSize.Y,
     		BorderSizePixel = 0,
     		Active = true,
     		ZIndex = 2,
-    	}, Layer) :: Frame
+    	}, Layer) :: (Frame | ScrollingFrame)
+        if Root:IsA("ScrollingFrame") then
+            Root.CanvasSize = UDim2.fromOffset(0, 0)
+            Root.ScrollingDirection = Enum.ScrollingDirection.Y
+            Root.ScrollBarThickness = 0
+            Root.ScrollingEnabled = false
+            Root.ScrollBarImageColor3 = Palette.Muted
+            Root.ClipsDescendants = true
+        end
     	self.Root = Root
     	UI.Corner(Root, 10)
     	local Stroke = UI.Stroke(Root, Palette.Border)
     	UI.Padding(Root, 16, 16, 16, 16)
-    	UI.List(Root, { Padding = UDim.new(0, 12) })
+    	local RootLayout = UI.List(Root, { Padding = UDim.new(0, 12) })
     	Bind(function(P)
     		Root.BackgroundColor3 = P.Surface
     		Stroke.Color = P.Border
+            if Root:IsA("ScrollingFrame") then Root.ScrollBarImageColor3 = P.Muted end
     	end)
     
     	local Header = UI.Create("Frame", {
@@ -13096,10 +13468,11 @@ __modules["Overlays/Dialog"] = function()
     
     	-- Lots of custom actions stack rather than shrinking to unusable widths.
     	local Horizontal = #Buttons <= 3
-    	UI.List(Actions, {
+    	local ActionLayout = UI.List(Actions, {
     		FillDirection = if Horizontal then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical,
     		Padding = UDim.new(0, 8),
     	})
+        local ActionButtons: {TextButton} = {}
     	for Index, Button in ipairs(Buttons) do
     		local Count = #Buttons
     		local Action = UI.Create("TextButton", {
@@ -13113,6 +13486,7 @@ __modules["Overlays/Dialog"] = function()
     			Active = not Button.Disabled,
     			LayoutOrder = Index,
     		}, Actions) :: TextButton
+            table.insert(ActionButtons, Action)
     		if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then InputAction = Action end
     		table.insert(self._connections, Action.Activated:Connect(function()
     			self:_activateAction(Index)
@@ -13157,14 +13531,66 @@ __modules["Overlays/Dialog"] = function()
     		ThemeBindings = Bindings,
     		Backdrop = Backdrop, Offset = Offset,
     		Input = InputField, InputAction = InputAction, OptionRows = OptionRows,
+            Refit = nil,
     	}
     
     	local function Recenter()
     		if self._destroyed then return end
     		local Center = Owner.AbsolutePosition + Owner.AbsoluteSize / 2
     		- Layer.AbsolutePosition
+            if Responsive then
+                local Bounds = Layer.AbsoluteSize
+                local Half = Root.AbsoluteSize / 2
+                if Bounds.X > 0 and Bounds.Y > 0 then
+                    Center = Vector2.new(
+                        math.clamp(Center.X, math.min(Half.X, Bounds.X/2), math.max(Bounds.X-Half.X, Bounds.X/2)),
+                        math.clamp(Center.Y + Offset.Value, math.min(Half.Y, Bounds.Y/2), math.max(Bounds.Y-Half.Y, Bounds.Y/2))
+                    )
+                    Root.Position = UDim2.fromOffset(Center.X, Center.Y)
+                    return
+                end
+            end
     		Root.Position = UDim2.fromOffset(Center.X, Center.Y + Offset.Value)
     	end
+        local function Refit()
+            if self._destroyed or not Root:IsA("ScrollingFrame") then return end
+            local Bounds = Layer.AbsoluteSize
+            if Bounds.X <= 0 or Bounds.Y <= 0 then return end
+            local Compact = Owner:GetAttribute("AstralFlowCompact") == true or Bounds.X < 560
+            local Width = math.min(self.Width, math.max(1, Bounds.X - 16))
+            if Compact and Owner.AbsoluteSize.X > 0 then
+                Width = math.min(Width, math.max(1, Owner.AbsoluteSize.X - 16))
+            end
+            local HeaderHeight = if Compact then 44 else 28
+            Header.Size = UDim2.new(1, 0, 0, HeaderHeight)
+            Close.Size = UDim2.fromOffset(HeaderHeight, HeaderHeight)
+            local Left = if Icon.Visible then 34 else 0
+            local Right = if Config.ShowCloseButton then HeaderHeight + 4 else 0
+            Title.Position = UDim2.fromOffset(Left, if Compact then 8 else 0)
+            Title.Size = UDim2.new(1, -Left - Right, 0, 28)
+            Icon.Position = UDim2.fromOffset(0, if Compact then 10 else 2)
+            if InputField then InputField.Size = UDim2.new(1, 0, 0, if Compact then 44 else 36) end
+            for _, Row in OptionRows do
+                Row.Size = UDim2.new(1, 0, 0, if Compact then 44 else 32)
+            end
+            local Across = #Buttons <= 3 and (not Compact or Width >= 300 or #Buttons <= 2)
+            ActionLayout.FillDirection = if Across then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+            for _, Action in ActionButtons do
+                local Height = if Compact then 44 else 34
+                local Count = #Buttons
+                Action.Size = if Across then UDim2.new(1 / Count, -8 * (Count - 1) / Count, 0, Height)
+                    else UDim2.new(1, 0, 0, Height)
+            end
+            local FullHeight = RootLayout.AbsoluteContentSize.Y + 32
+            local Height = math.min(FullHeight, math.max(1, Bounds.Y - 16))
+            Root.Size = UDim2.fromOffset(Width, Height)
+            Root.CanvasSize = UDim2.fromOffset(0, FullHeight)
+            Root.ScrollingEnabled = FullHeight > Height
+            Root.ScrollBarThickness = if Root.ScrollingEnabled then 3 else 0
+            if not Root.ScrollingEnabled then Root.CanvasPosition = Vector2.zero end
+            Recenter()
+        end
+        if Responsive and self._visuals then self._visuals.Refit = Refit end
     	local function Track(Connection: RBXScriptConnection)
     		table.insert(self._connections, Connection)
     	end
@@ -13203,8 +13629,14 @@ __modules["Overlays/Dialog"] = function()
     		end
     	end))
     	Track(Owner:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
-    	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+    	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(if Responsive then Refit else Recenter))
     	Track(Layer:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
+        if Responsive then
+            Track(Owner:GetAttributeChangedSignal("AstralFlowCompact"):Connect(Refit))
+            Track(Layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(Refit))
+            Track(RootLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(Refit))
+            Track(Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+        end
     	Track(Owner.Destroying:Connect(function()
     		self:Destroy()
     	end))
@@ -13270,7 +13702,7 @@ __modules["Overlays/Dialog"] = function()
     	local Focused = UserInputService:GetFocusedTextBox()
     	if Focused then Focused:ReleaseFocus() end
     	if not self._destroyed then
-    		Recenter()
+            if Responsive then Refit() else Recenter() end
     		self:_animate(false)
     	end
     end
@@ -16078,12 +16510,35 @@ __modules["Overlays/Popup"] = function()
     end
     
     local function Refit(Self: PopupObject, View: PopupView)
-        local Position = Self._settings.Position
-        if not Position then return end -- A not-yet-moved, centered popup stays centered.
         local Bounds = Viewport(View)
         if Bounds.X <= 0 or Bounds.Y <= 0 then return end
-        local Size = Self._settings.Size
-        Place(Self, View, ClampPosition(Position, Size, Bounds), Size)
+        local Settings = Self._settings
+        local Size = Vector2.new(math.min(Settings.Size.X, Bounds.X), math.min(Settings.Size.Y, Bounds.Y))
+        View.Panel.Size = UDim2.fromOffset(Size.X, Size.Y)
+        if Settings.Position then
+            local Position = ClampPosition(Settings.Position, Size, Bounds)
+            Settings.Position = Position
+            View.Panel.AnchorPoint = Vector2.zero
+            View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
+        else
+            View.Panel.AnchorPoint = Vector2.new(.5,.5)
+            View.Panel.Position = UDim2.fromScale(.5,.5)
+        end
+        local Compact = Bounds.X < 560
+        View.Close.Position = UDim2.new(1, if Compact then -44 else -40, 0, if Compact then 2 else 6)
+        View.Close.Size = if Compact then UDim2.fromOffset(40,40) else UDim2.fromOffset(32,32)
+        View.DragRegion.Size = UDim2.new(1, if Compact then -46 else -42, 1, 0)
+        View.Footer.Position = UDim2.new(0,14,1,if Compact then -58 else -46)
+        View.Footer.Size = UDim2.new(1,if Settings.Resizable then (if Compact then -56 else -42) else -28,0,if Compact then 52 else 40)
+        View.Body.Size = UDim2.new(1,-28,1,if #Settings.Buttons>0 then (if Compact then -115 else -103) else -61)
+        for _, Action in View.Actions do
+            Action.Button.Size = UDim2.fromOffset(132,if Compact then 44 else 32)
+            if Action.Icon then Action.Icon.Position = UDim2.fromOffset(9,if Compact then 15 else 9) end
+        end
+        if View.Grip then
+            View.Grip.Position = UDim2.new(1,if Compact then -34 else -22,1,if Compact then -34 else -20)
+            View.Grip.Size = if Compact then UDim2.fromOffset(32,32) else UDim2.fromOffset(19,17)
+        end
     end
     
     local function AnimateOpen(Self: PopupObject, View: PopupView)
@@ -16148,7 +16603,7 @@ __modules["Overlays/Popup"] = function()
         Animation.Cancel(View.Scale)
         View.Scale.Scale = 1
         Raise(View)
-        local Size = Settings.Size
+        local Size = Vector2.new(View.Panel.Size.X.Offset, View.Panel.Size.Y.Offset)
         local BasePosition = Settings.Position or (Bounds - Size) / 2
         View.Gesture = {
             Kind = Kind,
@@ -16171,19 +16626,22 @@ __modules["Overlays/Popup"] = function()
         if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
         local Delta = Point - Gesture.Point
         if Gesture.Kind == "Drag" then
-            Place(self, View, ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds), Gesture.Size)
+            local Position = ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds)
+            self._settings.Position = Position
+            View.Panel.AnchorPoint = Vector2.zero
+            View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
         else
             local Minimum = self._settings.MinSize
             local Maximum = self._settings.MaxSize
             local Position = ClampPosition(Gesture.Position, Minimum, Bounds)
             local Available = Bounds - Position
             local Limit = Vector2.new(
-                math.max(Minimum.X, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
-                math.max(Minimum.Y, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
+                math.max(1, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
+                math.max(1, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
             )
             local Size = Vector2.new(
-                math.clamp(Gesture.Size.X + Delta.X, Minimum.X, Limit.X),
-                math.clamp(Gesture.Size.Y + Delta.Y, Minimum.Y, Limit.Y)
+                math.clamp(Gesture.Size.X + Delta.X, math.min(Minimum.X, Limit.X), Limit.X),
+                math.clamp(Gesture.Size.Y + Delta.Y, math.min(Minimum.Y, Limit.Y), Limit.Y)
             )
             Place(self, View, Position, Size)
         end
@@ -16835,6 +17293,16 @@ __modules["Utilities/Instance"] = function()
     		Props,
     		Parent
     	) :: UIListLayout
+    end
+    -- Component layout follows the owning tab's compact attribute.
+    -- Standalone components without a tab retain legacy dimensions.
+    function UI.CompactHost(Parent: Instance): Instance?
+        local Current: Instance? = Parent
+        while Current do
+            if Current:GetAttribute("AstralFlowCompact") ~= nil then return Current end
+            Current = Current.Parent
+        end
+        return nil
     end
     
     return UI
