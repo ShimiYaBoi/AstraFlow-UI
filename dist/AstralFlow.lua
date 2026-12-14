@@ -927,6 +927,7 @@ __modules["Components/ColorPicker"] = function()
     local UI = __require("Utilities/Instance")
     local Icons = __require("Utilities/Icons")
     local Animation = __require("Utilities/Tween")
+    local TextEntry = __require("Utilities/TextEntry")
     
     local ColorPicker = {}
     local InteractionManager=__require("Core/InteractionManager")
@@ -1069,26 +1070,11 @@ __modules["Components/ColorPicker"] = function()
         local HeaderHeight=42
         type DragKind = "SV" | "Hue"
         local Drag: {Kind: DragKind, Owner: any, Touch: boolean}? = nil
-        local ScrollStates: {[ScrollingFrame]: boolean} = {}
         local function CancelDrag(): boolean
             if not Drag then return false end
             Drag=nil
             InteractionManager.Release(Object)
-            for Scroller, Enabled in ScrollStates do
-                if Scroller.Parent then Scroller.ScrollingEnabled=Enabled end
-            end
-            table.clear(ScrollStates)
             return true
-        end
-        local function LockScroll()
-            local A: Instance?=Root.Parent
-            while A do
-                if A:IsA("ScrollingFrame") then
-                    ScrollStates[A]=A.ScrollingEnabled
-                    A.ScrollingEnabled=false
-                end
-                A=A.Parent
-            end
         end
         local function Layout(Animated: boolean)
             local HasDescription=Object.Description~=nil and Object.Description~=""
@@ -1243,7 +1229,12 @@ __modules["Components/ColorPicker"] = function()
             end
             if not InteractionManager.Claim(Object,Owner,Touch,function() CancelDrag() end,CanDrag) then return false end
             Drag={Kind=Kind,Owner=Owner,Touch=Touch}
-            LockScroll()
+            -- Preserve mouse behavior: both mouse and touch color gestures
+            -- lock the containing scroll frames until their lease ends.
+            if not InteractionManager.LockScrolling(Object,Root) then
+                CancelDrag()
+                return false
+            end
             ApplyPointer(Kind,Position)
             return true
         end
@@ -1334,6 +1325,9 @@ __modules["Components/ColorPicker"] = function()
                 if CanEdit() then Object:_commitColorField(F.Name,Draft) end
                 if not Object:IsDestroyed() then RestoreField(F) end
             end))
+            TextEntry.Watch(F,CanEdit,CancelEdit,function(Connection)
+                Object:_trackConnection(Connection)
+            end)
         end
         local function Point(Input: InputObject): Vector2
             return Vector2.new(Input.Position.X,Input.Position.Y)
@@ -1772,6 +1766,9 @@ __modules["Components/Dropdown"] = function()
     local Icons = __require("Utilities/Icons")
     
     local Theme = __require("Core/Theme")
+    
+    local TextEntry = __require("Utilities/TextEntry")
+    local Dialog = __require("Overlays/Dialog")
     
     local Dropdown = {}
     
@@ -3293,6 +3290,15 @@ __modules["Components/Dropdown"] = function()
             end)
         )
     
+        TextEntry.Watch(SearchBox,function()
+            return Searchable and Opened and not Object:IsDestroyed()
+                and Object:IsEnabled() and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end,function()
+            if SearchBox:IsFocused() then SearchBox:ReleaseFocus(false) end
+        end,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
+    
         -- Lifecycle cleanup
     
         local BaseDestroy = Object._dispose
@@ -3345,6 +3351,9 @@ __modules["Components/Input"] = function()
     local Icons = __require("Utilities/Icons")
     
     local Theme = __require("Core/Theme")
+    
+    local TextEntry = __require("Utilities/TextEntry")
+    local Dialog = __require("Overlays/Dialog")
     
     local Input = {}
     
@@ -3954,15 +3963,15 @@ __modules["Components/Input"] = function()
             return Success
         end
     
+        local function CanEdit(): boolean
+            return not Object:IsDestroyed() and Object:IsEnabled()
+                and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end
+    
         -- Focus management
     
         function Object:Focus(): boolean
-            if not self:IsEnabled()
-                or not IsEffectivelyVisible()
-            then
-                return false
-            end
-    
+            if not CanEdit() then return false end
             TextBox:CaptureFocus()
     
             return true
@@ -4174,9 +4183,8 @@ __modules["Components/Input"] = function()
     
         Object:_trackConnection(
             TextBox.Focused:Connect(function()
-                if not Object:IsEnabled()
-                    or not IsEffectivelyVisible()
-                then
+                if not TextBox:IsFocused() then return end
+                if not CanEdit() then
                     CancelFocus()
     
                     return
@@ -4242,10 +4250,7 @@ __modules["Components/Input"] = function()
                     return
                 end
     
-                if not WasFocused
-                    or not Object:IsEnabled()
-                    or not IsEffectivelyVisible()
-                then
+                if not WasFocused or not CanEdit() then
                     WriteText(Value)
     
                     UpdateColors()
@@ -4284,6 +4289,10 @@ __modules["Components/Input"] = function()
                 UpdateColors()
             end)
         )
+    
+        TextEntry.Watch(TextBox,CanEdit,CancelFocus,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
     
         -- Lifecycle cleanup
     
@@ -5709,6 +5718,7 @@ __modules["Components/Slider"] = function()
     local UserInputService = game:GetService("UserInputService")
     local InteractionManager=__require("Core/InteractionManager")
     local Dialog=__require("Overlays/Dialog")
+    local TextEntry=__require("Utilities/TextEntry")
     
     local BaseComponent = __require("Components/BaseComponent")
     
@@ -5935,8 +5945,6 @@ __modules["Components/Slider"] = function()
         local DragInput: any = nil
         local EditingValue = false
     
-        local LockedPage: ScrollingFrame? = nil
-        local PreviousScrollingEnabled = true
     
         -- Root
     
@@ -6487,33 +6495,10 @@ __modules["Components/Slider"] = function()
             Callback = NewCallback
         end
     
-        -- Prevent the tab from scrolling during touch dragging.
-    
-        local function LockScrolling()
-            local Page = Root:FindFirstAncestorWhichIsA(
-                "ScrollingFrame"
-            )
-    
-            if Page then
-                LockedPage = Page
-                PreviousScrollingEnabled = Page.ScrollingEnabled
-    
-                Page.ScrollingEnabled = false
-            end
-        end
-    
+        -- The active interaction lease restores all scroll ancestors.
         local function StopDragging()
             DragInput = nil
             InteractionManager.Release(Object)
-    
-            local Page = LockedPage
-            LockedPage = nil
-    
-            if Page and Page.Parent then
-                Page.ScrollingEnabled =
-                    PreviousScrollingEnabled
-            end
-    
             UpdateColors()
         end
     
@@ -6539,6 +6524,17 @@ __modules["Components/Slider"] = function()
             end
     
             return Root:IsDescendantOf(game)
+        end
+    
+        local function CanEdit(): boolean
+            return not Object:IsDestroyed() and Object:IsEnabled()
+                and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end
+    
+        local function CancelValueFocus()
+            EditingValue=false
+            if ValueLabel:IsFocused() then ValueLabel:ReleaseFocus(false) end
+            UpdateValueVisual()
         end
     
         -- Convert pointer position to numerical value.
@@ -6641,10 +6637,9 @@ __modules["Components/Slider"] = function()
     
     Object:_trackConnection(
         ValueLabel.Focused:Connect(function()
-            if not Object:IsEnabled()
-                or Object:IsDestroyed()
-            then
-                ValueLabel:ReleaseFocus()
+            if not ValueLabel:IsFocused() then return end
+            if not CanEdit() then
+                CancelValueFocus()
                 return
             end
     
@@ -6671,7 +6666,7 @@ __modules["Components/Slider"] = function()
                     return
                 end
     
-                if WasEditing and Object:IsEnabled() then
+                if WasEditing and CanEdit() then
                     local EnteredValue = tonumber(ValueLabel.Text)
     
                     if EnteredValue ~= nil
@@ -6689,6 +6684,10 @@ __modules["Components/Slider"] = function()
         )
     
     
+        TextEntry.Watch(ValueLabel,CanEdit,CancelValueFocus,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
+    
         local function CanDrag(): boolean
             return not Object:IsDestroyed() and Object:IsEnabled()
                 and IsEffectivelyVisible() and not Dialog._hasMountedModal()
@@ -6698,7 +6697,10 @@ __modules["Components/Slider"] = function()
             if DragInput~=nil or not CanDrag() then return false end
             if not InteractionManager.Claim(Object,Pointer,Touch,StopDragging,CanDrag) then return false end
             DragInput=Pointer
-            if Touch then LockScrolling() end
+            if Touch and not InteractionManager.LockScrolling(Object,Root) then
+                StopDragging()
+                return false
+            end
             UpdateColors()
             UpdateFromPosition(X)
             return true
@@ -7768,73 +7770,209 @@ end
 __modules["Core/InteractionManager"] = function()
     
     -- AstralFlow UI | exclusive pointer gesture ownership (internal)
-    local RunService=game:GetService("RunService")
-    local UserInputService=game:GetService("UserInputService")
-    local Manager={}
-    type Lease={Owner: any, Pointer: any, Touch: boolean, Cancel: ()->(), Eligible: ()->boolean}
-    local Active: Lease?=nil
-    local Heartbeat: RBXScriptConnection?=nil
-    local Focus: RBXScriptConnection?=nil
+    local RunService = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local Manager = {}
+    
+    type Lease = {
+        Owner: any,
+        Pointer: any,
+        Touch: boolean,
+        Cancel: () -> (),
+        Eligible: () -> boolean,
+        Input: InputObject?,
+        ScrollRoot: Instance?,
+        ScrollStates: {[ScrollingFrame]: boolean},
+        ScrollConnection: RBXScriptConnection?,
+    }
+    local Active: Lease? = nil
+    local Heartbeat: RBXScriptConnection? = nil
+    local Focus: RBXScriptConnection? = nil
+    local PointerState: RBXScriptConnection? = nil
+    local RestoringScroll = false
+    
     local function Detach(): Lease?
-        local Old=Active
-        Active=nil
-        if Heartbeat then Heartbeat:Disconnect(); Heartbeat=nil end
-        if Focus then Focus:Disconnect(); Focus=nil end
+        local Old = Active
+        Active = nil
+        if Heartbeat then Heartbeat:Disconnect(); Heartbeat = nil end
+        if Focus then Focus:Disconnect(); Focus = nil end
+        if PointerState then PointerState:Disconnect(); PointerState = nil end
+        if Old then
+            if Old.ScrollConnection then Old.ScrollConnection:Disconnect(); Old.ScrollConnection = nil end
+            -- Restore every original value (including false). A destroyed or
+            -- detached scroller must not prevent the rest from being restored.
+            RestoringScroll = true
+            for Scroller, Enabled in Old.ScrollStates do
+                pcall(function() Scroller.ScrollingEnabled = Enabled end)
+            end
+            table.clear(Old.ScrollStates)
+            Old.ScrollRoot = nil
+            RestoringScroll = false
+        end
         return Old
     end
+    
+    local function Terminal(State: Enum.UserInputState): boolean
+        return State == Enum.UserInputState.End or State == Enum.UserInputState.Cancel
+    end
+    
+    local function EligibleNow(Check: () -> boolean): boolean
+        local Ok, Result = pcall(Check)
+        return Ok and Result == true
+    end
+    
     function Manager.CancelAll(): boolean
-        local Old=Detach()
+        local Old = Detach()
         if not Old then return false end
-        local Ok,Problem=pcall(Old.Cancel)
-        if not Ok then warn("[AstralFlow] Interaction cancellation failed: "..tostring(Problem)) end
+        local Ok, Problem = pcall(Old.Cancel)
+        if not Ok then warn("[AstralFlow] Interaction cancellation failed: " .. tostring(Problem)) end
         return true
     end
+    
+    -- Shared terminal-state handler (also a deterministic test seam).
+    -- A different finger or stale lease cannot end the active touch.
+    function Manager._processPointerState(Pointer: any, State: Enum.UserInputState): boolean
+        local Current = Active
+        if not Current or not Current.Touch or Current.Pointer ~= Pointer or not Terminal(State) then
+            return false
+        end
+        return Manager.CancelAll()
+    end
+    
+    local function CheckLease(Current: Lease): boolean
+        if Active ~= Current then return false end
+        local Input = Current.Input
+        if Input and Terminal(Input.UserInputState) then
+            Manager._processPointerState(Current.Pointer, Input.UserInputState)
+            return false
+        end
+        local Eligible = EligibleNow(Current.Eligible)
+        -- An eligibility callback must not let a stale lease cancel a new one.
+        if Active ~= Current then return false end
+        if not Eligible then
+            Manager.CancelAll()
+            return false
+        end
+        return true
+    end
+    
     function Manager.CancelWithin(Root: Instance): boolean
-        local Current=Active
+        local Current = Active
         if not Current then return false end
-        local OwnerRoot=Current.Owner.Root
-        if typeof(OwnerRoot)=="Instance" and (OwnerRoot==Root or OwnerRoot:IsDescendantOf(Root)) then
+        local OwnerRoot = Current.Owner.Root
+        if typeof(OwnerRoot) == "Instance" and (OwnerRoot == Root or OwnerRoot:IsDescendantOf(Root)) then
             return Manager.CancelAll()
         end
         return false
     end
-    function Manager.IsOwner(Owner: any): boolean return Active~=nil and Active.Owner==Owner end
-    function Manager.IsBusy(): boolean return Active~=nil end
+    
+    function Manager.IsOwner(Owner: any): boolean
+        return Active ~= nil and Active.Owner == Owner
+    end
+    
+    function Manager.IsBusy(): boolean
+        return Active ~= nil
+    end
+    
     function Manager.Release(Owner: any): boolean
         if not Manager.IsOwner(Owner) then return false end
         Detach()
         return true
     end
-    function Manager.Claim(Owner: any,Pointer: any,Touch: boolean,Cancel: ()->(),Eligible: ()->boolean): boolean
-        if Active or Owner==nil or Pointer==nil or type(Touch)~="boolean" or not Eligible() then return false end
-        Active={Owner=Owner,Pointer=Pointer,Touch=Touch,Cancel=Cancel,Eligible=Eligible}
-        Heartbeat=RunService.Heartbeat:Connect(function()
-            local Current=Active
-            if Current then
-                local Ok,Result=pcall(Current.Eligible)
-                if not Ok or not Result then Manager.CancelAll() end
+    
+    function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (), Eligible: () -> boolean): boolean
+        if RestoringScroll or Active or Owner == nil or Pointer == nil or type(Touch) ~= "boolean"
+            or type(Cancel) ~= "function" or type(Eligible) ~= "function" then
+            return false
+        end
+    
+        -- Test seams can use opaque pointer tokens. Real touch InputObjects
+        -- additionally supply a terminal-state signal and heartbeat fallback.
+        local Input: InputObject? = nil
+        if Touch and typeof(Pointer) == "Instance" and Pointer:IsA("InputObject") then
+            Input = Pointer :: InputObject
+            if Input.UserInputType ~= Enum.UserInputType.Touch or Terminal(Input.UserInputState) then
+                return false
             end
+        end
+        if not EligibleNow(Eligible) or Active then return false end
+        if Input and Terminal(Input.UserInputState) then return false end
+    
+        local Current: Lease = {
+            Owner = Owner, Pointer = Pointer, Touch = Touch,
+            Cancel = Cancel, Eligible = Eligible, Input = Input,
+            ScrollRoot = nil, ScrollStates = {}, ScrollConnection = nil,
+        }
+        Active = Current
+        Heartbeat = RunService.Heartbeat:Connect(function()
+            CheckLease(Current)
         end)
-        Focus=UserInputService.WindowFocusReleased:Connect(function() Manager.CancelAll() end)
+        Focus = UserInputService.WindowFocusReleased:Connect(function()
+            if Active == Current then Manager.CancelAll() end
+        end)
+        if Input then
+            local TouchInput = Input
+            PointerState = TouchInput:GetPropertyChangedSignal("UserInputState"):Connect(function()
+                if Active == Current then
+                    Manager._processPointerState(TouchInput, TouchInput.UserInputState)
+                end
+            end)
+        end
         return true
     end
-    function Manager.MatchesMove(Owner: any,Pointer: any,MouseMovement: boolean): boolean
-        local Current=Active
-        if not Current or Current.Owner~=Owner then return false end
-        if not Current.Eligible() then Manager.CancelAll(); return false end
-        if Current.Touch then return Pointer==Current.Pointer end
+    
+    -- Lock all containing ScrollingFrames for this lease, not just the closest.
+    -- The lease owns restoration on both normal release and cancellation.
+    function Manager.LockScrolling(Owner: any, Root: Instance): boolean
+        local Current = Active
+        if not Current or Current.Owner ~= Owner then return false end
+        if Current.ScrollRoot then return Current.ScrollRoot == Root end
+    
+        Current.ScrollRoot = Root
+        local Ancestor = Root.Parent
+        while Ancestor do
+            if Ancestor:IsA("ScrollingFrame") then
+                Current.ScrollStates[Ancestor] = Ancestor.ScrollingEnabled
+            end
+            Ancestor = Ancestor.Parent
+        end
+    
+        Current.ScrollConnection = Root.AncestryChanged:Connect(function()
+            -- The previous scroll ancestors no longer describe this gesture.
+            if Active == Current then Manager.CancelAll() end
+        end)
+        for Scroller in Current.ScrollStates do
+            if Active ~= Current then return false end
+            Scroller.ScrollingEnabled = false
+        end
+        return Active == Current
+    end
+    
+    function Manager.MatchesMove(Owner: any, Pointer: any, MouseMovement: boolean): boolean
+        local Current = Active
+        if not Current or Current.Owner ~= Owner or not CheckLease(Current) then return false end
+        if Current.Touch then return not MouseMovement and Pointer == Current.Pointer end
         return MouseMovement
     end
-    function Manager.MatchesEnd(Owner: any,Pointer: any,MouseRelease: boolean): boolean
-        local Current=Active
-        if not Current or Current.Owner~=Owner then return false end
-        if Current.Touch then return Pointer==Current.Pointer end
+    
+    function Manager.MatchesEnd(Owner: any, Pointer: any, MouseRelease: boolean): boolean
+        local Current = Active
+        if not Current or Current.Owner ~= Owner then return false end
+        if Current.Touch then return not MouseRelease and Pointer == Current.Pointer end
         return MouseRelease
     end
+    
     function Manager._getState()
-        return {Owner=if Active then Active.Owner else nil, Touch=if Active then Active.Touch else false,
-            HeartbeatConnected=Heartbeat~=nil,FocusConnected=Focus~=nil}
+        return {
+            Owner = if Active then Active.Owner else nil,
+            Touch = if Active then Active.Touch else false,
+            HeartbeatConnected = Heartbeat ~= nil,
+            FocusConnected = Focus ~= nil,
+            PointerStateConnected = PointerState ~= nil,
+            ScrollConnected = Active ~= nil and Active.ScrollConnection ~= nil,
+        }
     end
+    
     return Manager
 end
 
@@ -11766,7 +11904,13 @@ __modules["Core/Window"] = function()
                 Internal:_beginWindowGesture(Kind,Input,T==Enum.UserInputType.Touch,Point(Input))
             end
         end
-        self:_connect(header.InputBegan,function(Input) Begin("Drag",Input) end)
+        self:_connect(header.InputBegan,function(Input)
+            -- Header control presses must not become title-bar drags.
+            local P=Point(Input)
+            local C,S=controls.AbsolutePosition,controls.AbsoluteSize
+            if P.X>=C.X and P.X<C.X+S.X and P.Y>=C.Y and P.Y<C.Y+S.Y then return end
+            Begin("Drag",Input)
+        end)
         self:_connect(grip.InputBegan,function(Input) Begin("Resize",Input) end)
         self:_connect(UserInputService.InputChanged,function(Input)
             if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
@@ -11776,11 +11920,11 @@ __modules["Core/Window"] = function()
         self:_connect(UserInputService.InputEnded,function(Input)
             Internal:_endWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
         end)
-    	self:_connect(minimize.MouseButton1Click, function()
+    	self:_connect(minimize.Activated, function()
     		if self:_isModalLocked() then return end
     		if self.IsMinimized then self:Restore() else self:Minimize() end
     	end)
-    	self:_connect(maximize.MouseButton1Click, function()
+    	self:_connect(maximize.Activated, function()
     		if self:_isModalLocked() then return end
     		if self.IsMaximized then self:Restore() else self:Maximize() end
     	end)
@@ -11830,6 +11974,7 @@ __modules["Overlays/Dialog"] = function()
     local GuiService = game:GetService("GuiService")
     
     local InteractionManager=__require("Core/InteractionManager")
+    local TextEntry=__require("Utilities/TextEntry")
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     
@@ -13036,6 +13181,11 @@ __modules["Overlays/Dialog"] = function()
     				Field:ReleaseFocus()
     			end
     		end))
+    		TextEntry.Watch(Field,function()
+    			return TopDialog()==self and self._state=="Visible" and Field.TextEditable
+    		end,function()
+    			if Field:IsFocused() then Field:ReleaseFocus(false) end
+    		end,Track)
     		Track(Field.Destroying:Connect(function()
     			task.defer(function() self:Destroy() end)
     		end))
@@ -15349,6 +15499,7 @@ __modules["Overlays/Popup"] = function()
     local Icons = __require("Utilities/Icons")
     local Animation = __require("Utilities/Tween")
     local Dialog = __require("Overlays/Dialog")
+    local InteractionManager = __require("Core/InteractionManager")
     
     local InputService = game:GetService("UserInputService")
     local TweenService = game:GetService("TweenService")
@@ -15426,7 +15577,6 @@ __modules["Overlays/Popup"] = function()
         Point: Vector2,
         Position: Vector2,
         Size: Vector2,
-        Pointer: InputObject?,
     }
     type PopupView = {
         Gui: ScreenGui,
@@ -15945,8 +16095,13 @@ __modules["Overlays/Popup"] = function()
         end
     end
     
-    local function ReleaseView(View: PopupView)
+    local function CancelGesture(Self: PopupObject, View: PopupView)
         View.Gesture = nil
+        InteractionManager.Release(Self)
+    end
+    
+    local function ReleaseView(Self: PopupObject, View: PopupView)
+        CancelGesture(Self, View)
         Untrack(View)
         Animation.Cancel(View.Scale)
         for _, Connection in ipairs(View.Connections) do Connection:Disconnect() end
@@ -15970,7 +16125,8 @@ __modules["Overlays/Popup"] = function()
         return true
     end
     
-    function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: InputObject?): boolean
+    -- nil is the legacy mouse gesture seam; a non-nil pointer identifies a touch.
+    function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: any?): boolean
         local View = self._view
         if not View or View.Gesture or not CanInteract(self, View) then return false end
         local Settings = self._settings
@@ -15984,6 +16140,11 @@ __modules["Overlays/Popup"] = function()
     
         local Bounds = Viewport(View)
         if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
+        if not InteractionManager.Claim(self, Pointer or self, Pointer ~= nil,
+            function() CancelGesture(self, View) end,
+            function() return CanInteract(self, View) end) then
+            return false
+        end
         Animation.Cancel(View.Scale)
         View.Scale.Scale = 1
         Raise(View)
@@ -15994,7 +16155,6 @@ __modules["Overlays/Popup"] = function()
             Point = Point,
             Position = BasePosition,
             Size = Size,
-            Pointer = Pointer,
         }
         return true
     end
@@ -16003,8 +16163,8 @@ __modules["Overlays/Popup"] = function()
         local View = self._view
         local Gesture = if View then View.Gesture else nil
         if not View or not Gesture then return false end
-        if not CanInteract(self, View) then
-            View.Gesture = nil
+        if not CanInteract(self, View) or not InteractionManager.IsOwner(self) then
+            CancelGesture(self, View)
             return false
         end
         local Bounds = Viewport(View)
@@ -16032,7 +16192,23 @@ __modules["Overlays/Popup"] = function()
     
     function Popup._endGesture(self: PopupObject)
         local View = self._view
-        if View then View.Gesture = nil end
+        if View then CancelGesture(self, View) end
+    end
+    
+    -- Real input and deterministic tests share the same ownership routing.
+    function Popup._movePointerGesture(self: PopupObject, Pointer: any, MouseMovement: boolean, Point: Vector2): boolean
+        if not InteractionManager.MatchesMove(self, Pointer, MouseMovement) then return false end
+        return self:_updateGesture(Point)
+    end
+    
+    function Popup._endPointerGesture(self: PopupObject, Pointer: any, MouseRelease: boolean): boolean
+        if not InteractionManager.MatchesEnd(self, Pointer, MouseRelease) then return false end
+        self:_endGesture()
+        return true
+    end
+    
+    function Popup._isGesturing(self: PopupObject): boolean
+        return InteractionManager.IsOwner(self)
     end
     
     local function InputPoint(Input: InputObject): Vector2
@@ -16050,7 +16226,9 @@ __modules["Overlays/Popup"] = function()
             table.insert(Wired, Signal:Connect(Callback))
         end
         local function FocusOnPress(Input: InputObject)
-            if IsPress(Input) then Self:BringToFront() end
+            if IsPress(Input) and (not InteractionManager.IsBusy() or InteractionManager.IsOwner(Self)) then
+                Self:BringToFront()
+            end
         end
         Connect(View.Panel.InputBegan, FocusOnPress)
         Connect(View.Header.InputBegan, FocusOnPress)
@@ -16058,7 +16236,6 @@ __modules["Overlays/Popup"] = function()
         Connect(View.Footer.InputBegan, FocusOnPress)
         Connect(View.DragRegion.InputBegan, function(Input: InputObject)
             if not IsPress(Input) then return end
-            Self:BringToFront()
             local Point = InputPoint(Input)
             local Pointer = if Input.UserInputType == Enum.UserInputType.Touch then Input else nil
             Self:_beginGesture("Drag", Point, Pointer)
@@ -16072,25 +16249,13 @@ __modules["Overlays/Popup"] = function()
             end)
         end
         Connect(InputService.InputChanged, function(Input: InputObject)
-            local Gesture = View.Gesture
-            if not Gesture then return end
-            if Gesture.Pointer then
-                if Input ~= Gesture.Pointer then return end
-            elseif Input.UserInputType ~= Enum.UserInputType.MouseMovement then
-                return
+            local Kind = Input.UserInputType
+            if Kind == Enum.UserInputType.Touch or Kind == Enum.UserInputType.MouseMovement then
+                Self:_movePointerGesture(Input, Kind == Enum.UserInputType.MouseMovement, InputPoint(Input))
             end
-            Self:_updateGesture(InputPoint(Input))
         end)
         Connect(InputService.InputEnded, function(Input: InputObject)
-            local Gesture = View.Gesture
-            if not Gesture then return end
-            if (Gesture.Pointer and Input == Gesture.Pointer)
-                or (not Gesture.Pointer and Input.UserInputType == Enum.UserInputType.MouseButton1) then
-                Self:_endGesture()
-            end
-        end)
-        Connect(InputService.WindowFocusReleased, function()
-            Self:_endGesture()
+            Self:_endPointerGesture(Input, Input.UserInputType == Enum.UserInputType.MouseButton1)
         end)
         Connect(View.Gui:GetPropertyChangedSignal("AbsoluteSize"), function()
             Self:_endGesture()
@@ -16104,7 +16269,7 @@ __modules["Overlays/Popup"] = function()
         if not View or not CanInteract(self, View) then return false end
         if not self._settings.Animations then return self:Close() end
     
-        View.Gesture = nil
+        CancelGesture(self, View)
         View.Closing = true
         Animation.Cancel(View.Scale)
         local Tween = TweenService:Create(View.Scale, Animation.Presets.Fast, {Scale = 0.96})
@@ -16187,7 +16352,7 @@ __modules["Overlays/Popup"] = function()
                 if self._view == View then
                     -- The engine is already destroying this GUI.
                     self._view = nil
-                    ReleaseView(View)
+                    ReleaseView(self, View)
                     self:Destroy()
                 end
             end))
@@ -16203,7 +16368,7 @@ __modules["Overlays/Popup"] = function()
         if not Ok then
             local View = self._view
             self._view = nil
-            if View then ReleaseView(View) end
+            if View then ReleaseView(self, View) end
             Gui:Destroy()
             error(Error, 2)
         end
@@ -16353,7 +16518,7 @@ __modules["Overlays/Popup"] = function()
         end
         self._state = "Hidden"
         if View then
-            View.Gesture = nil
+            CancelGesture(self, View)
             Untrack(View)
             Animation.Cancel(View.Scale)
             View.Scale.Scale = 1
@@ -16390,7 +16555,7 @@ __modules["Overlays/Popup"] = function()
         local View = Self._view
         Self._view = nil
         if View then
-            ReleaseView(View)
+            ReleaseView(Self, View)
             View.Gui:Destroy()
         end
     
@@ -16673,6 +16838,54 @@ __modules["Utilities/Instance"] = function()
     end
     
     return UI
+end
+
+-- Module: Utilities/TextEntry
+__modules["Utilities/TextEntry"] = function()
+    
+    -- Native keyboard completion and focus lifecycle shared by editable fields.
+    local UserInputService=game:GetService("UserInputService")
+    local InteractionManager=__require("Core/InteractionManager")
+    local TextEntry={}
+    
+    -- Route native keyboard Return through FocusLost's normal submission path.
+    -- The focus guard prevents a second submission if focus has already ended.
+    function TextEntry.ReturnPressed(Field: TextBox, Eligible: () -> boolean, Cancel: () -> ()): boolean
+        if not Field:IsFocused() then return false end
+        if not Eligible() then Cancel(); return false end
+        Field:ReleaseFocus(true)
+        return true
+    end
+    
+    function TextEntry.Watch(Field: TextBox, Eligible: () -> boolean, Cancel: () -> (), Track: (RBXScriptConnection) -> ())
+        local function Check()
+            if Field:IsFocused() and not Eligible() then Cancel() end
+        end
+        Track(Field.ReturnPressedFromOnScreenKeyboard:Connect(function()
+            TextEntry.ReturnPressed(Field,Eligible,Cancel)
+        end))
+        Track(Field.Focused:Connect(function()
+            if not Field:IsFocused() then return end
+            if not Eligible() then Cancel(); return end
+            -- Editing text must not leave a concurrent pointer gesture or scroll lock.
+            InteractionManager.CancelAll()
+        end))
+        Track(UserInputService.WindowFocusReleased:Connect(function()
+            if Field:IsFocused() then Cancel() end
+        end))
+        Track(Field.AncestryChanged:Connect(Check))
+        local Ancestor: Instance?=Field
+        while Ancestor do
+            if Ancestor:IsA("GuiObject") then
+                Track(Ancestor:GetPropertyChangedSignal("Visible"):Connect(Check))
+            elseif Ancestor:IsA("ScreenGui") then
+                Track(Ancestor:GetPropertyChangedSignal("Enabled"):Connect(Check))
+            end
+            Ancestor=Ancestor.Parent
+        end
+    end
+    
+    return TextEntry
 end
 
 -- Module: Utilities/Tween
