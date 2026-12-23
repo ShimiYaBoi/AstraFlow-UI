@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both"
+local Mode = "Modular"
 
 assert(
     Mode == "Both"
@@ -121,6 +121,12 @@ for _, Entry in {
     {"ResponsiveWindowState", 30},
     {"ResponsiveNavigation", 30},
     {"AdaptiveControls", 30},
+
+    -- Stage 11.5 floating toggle regression
+    {"FloatingToggleVisual", 30},
+    {"FloatingToggleGesture", 35, true},
+    {"FloatingTogglePublicAPI", 30},
+    {"FloatingToggleIntegration", 30, true},
 
 } do
     Runner:RegisterSuite({

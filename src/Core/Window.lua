@@ -10,6 +10,7 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
+local FloatingToggle = require(script.Parent.FloatingToggle)
 local KeybindValue = require(script.Parent.KeybindValue)
 local KeybindManager = require(script.Parent.KeybindManager)
 local InteractionManager=require(script.Parent.InteractionManager)
@@ -30,11 +31,15 @@ export type Config = {
     MinSize: Vector2?,
     MaxSize: Vector2?,
     Responsive: boolean?,
+    FloatingToggle: FloatingToggle.Config?,
     Accent: Color3?,
     Theme: string?,
     MaxVisibleNotifications: number?,
 }
 
+export type FloatingToggleConfig = FloatingToggle.Config
+export type FloatingToggleOptions = FloatingToggle.Options
+export type FloatingToggleSettings = FloatingToggle.Settings
 export type TabConfig = Navigation.TabConfig
 export type NotificationConfig = NotificationManager.NotificationConfig
 
@@ -70,6 +75,9 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_normalSize: UDim2,
     _responsive: boolean,
     _compact: boolean,
+    _floatingToggle: FloatingToggle.FloatingToggleObject?,
+    _floatingToggleSettings: FloatingToggle.Settings,
+    _savedFloatingTogglePosition: Vector2?,
     _preferredNormalPosition: UDim2,
     _preferredNormalSize: UDim2,
     _lastViewport: Vector2,
@@ -528,6 +536,7 @@ function Window:_applyTheme()
 	end
 
 	local palette = self._palette
+    if self._floatingToggle then self._floatingToggle:SetPalette(palette) end
 
     Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
 	Animation.Play(self.Root, {
@@ -627,6 +636,124 @@ function Window:ResetAccent()
 end
 
 
+-- Floating-toggle settings are retained even when no pill is mounted.
+function Window:_mountFloatingToggle()
+    local Settings = table.clone(self._floatingToggleSettings)
+    Settings.Enabled = true
+    local Pill = FloatingToggle.new(self.Gui, Settings, self._palette,
+        function() self:Toggle() end,
+        function()
+            return not self.IsClosed and not self:_isModalLocked()
+                and not DialogOverlay._hasMountedModal() and not KeybindManager._isRecording()
+        end, self._savedFloatingTogglePosition)
+    self._floatingToggle = Pill
+    Pill._onDestroyed = function()
+        if self._floatingToggle == Pill then
+            self._savedFloatingTogglePosition = Pill._preferredPosition
+            self._floatingToggle = nil
+            self._floatingToggleSettings.Enabled = false
+        end
+    end
+end
+
+function Window:IsFloatingToggleEnabled(): boolean
+    local Pill = self._floatingToggle
+    return not self.IsClosed and Pill ~= nil and not Pill:IsDestroyed()
+end
+
+function Window:GetFloatingToggleConfig(): FloatingToggle.Settings
+    local Settings = table.clone(self._floatingToggleSettings)
+    Settings.Enabled = self:IsFloatingToggleEnabled()
+    return Settings
+end
+
+function Window:SetFloatingToggleEnabled(Enabled: boolean): boolean
+    if self.IsClosed then return false end
+    assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Enabled must be a boolean")
+    if self:IsFloatingToggleEnabled() == Enabled then return false end
+    if Enabled then
+        local Old = self._floatingToggle
+        if Old then self._savedFloatingTogglePosition = Old._preferredPosition end
+        self:_mountFloatingToggle()
+    else
+        local Pill = self._floatingToggle
+        if Pill then
+            self._savedFloatingTogglePosition = Pill._preferredPosition
+            self._floatingToggle = nil
+            Pill:Destroy()
+        end
+    end
+    self._floatingToggleSettings.Enabled = Enabled
+    return true
+end
+
+function Window:GetFloatingToggleText(): string
+    return self._floatingToggleSettings.Text
+end
+
+function Window:SetFloatingToggleText(Text: string?): boolean
+    if self.IsClosed then return false end
+    -- Reuse creation validation, including non-blank text and nil fallback.
+    local Resolved = FloatingToggle.ResolveConfig({Text = Text}, false, self._title.Text, self._iconName).Text
+    if Resolved == self._floatingToggleSettings.Text then return false end
+    self._floatingToggleSettings.Text = Resolved
+    if self._floatingToggle then self._floatingToggle:_setText(Resolved) end
+    return true
+end
+
+function Window:GetFloatingToggleIcon(): string
+    return self._floatingToggleSettings.Icon
+end
+
+function Window:SetFloatingToggleIcon(Name: string?): boolean
+    if self.IsClosed then return false end
+    local Resolved = FloatingToggle.ResolveConfig({Icon = Name}, false, self._title.Text, self._iconName).Icon
+    if Resolved == self._floatingToggleSettings.Icon then return false end
+    self._floatingToggleSettings.Icon = Resolved
+    if self._floatingToggle then self._floatingToggle:_setIcon(Resolved) end
+    return true
+end
+
+function Window:IsFloatingToggleDraggable(): boolean
+    return self._floatingToggleSettings.Draggable
+end
+
+function Window:SetFloatingToggleDraggable(Enabled: boolean): boolean
+    if self.IsClosed then return false end
+    assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Draggable must be a boolean")
+    if self._floatingToggleSettings.Draggable == Enabled then return false end
+    self._floatingToggleSettings.Draggable = Enabled
+    if self._floatingToggle then self._floatingToggle:_setDraggable(Enabled) end
+    return true
+end
+
+-- Effective top-left position in ScreenGui-local pixels; nil when unmounted.
+function Window:GetFloatingTogglePosition(): Vector2?
+    local Pill = self._floatingToggle
+    return if Pill and not Pill:IsDestroyed() then Pill:_position() else nil
+end
+
+function Window:SetFloatingTogglePosition(Position: Vector2): boolean
+    if self.IsClosed then return false end
+    assert(typeof(Position) == "Vector2", "[AstralFlow] FloatingToggle Position must be a Vector2")
+    assert(math.abs(Position.X) < math.huge and math.abs(Position.Y) < math.huge,
+        "[AstralFlow] FloatingToggle Position must be finite")
+    local Pill = self._floatingToggle
+    if Pill and not Pill:IsDestroyed() then return Pill:_setPreferredPosition(Position) end
+    if self._savedFloatingTogglePosition == Position then return false end
+    self._savedFloatingTogglePosition = Position
+    return true
+end
+
+function Window:ResetFloatingTogglePosition(): boolean
+    if self.IsClosed then return false end
+    local Pill = self._floatingToggle
+    if Pill and not Pill:IsDestroyed() then return Pill:_setPreferredPosition(nil) end
+    if self._savedFloatingTogglePosition == nil then return false end
+    self._savedFloatingTogglePosition = nil
+    return true
+end
+
 -- Visibility is independent of minimization, maximization and destruction.
 function Window:IsVisible(): boolean
     return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
@@ -634,6 +761,7 @@ end
 
 function Window:Show(): boolean
     if self.IsClosed or self:IsVisible() then return false end
+    if self._floatingToggle then self._floatingToggle:_cancelGesture() end
     self.Gui.Enabled = true
     self.Root.Visible = true
     return true
@@ -643,6 +771,7 @@ function Window:Hide(): boolean
     if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
     InteractionManager.CancelWithin(self.Root)
     self:_cancelGesture()
+    if self._floatingToggle then self._floatingToggle:_cancelGesture() end
     self.Root.Visible = false
 
     -- Release only input focus belonging to this window.
@@ -954,6 +1083,11 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    local Pill = self._floatingToggle
+    self._floatingToggle = nil
+    self._floatingToggleSettings.Enabled = false
+    self._savedFloatingTogglePosition = nil
+    if Pill then Pill:Destroy() end
     local ViewportConnection = self._viewportConnection
     if ViewportConnection then ViewportConnection:Disconnect() end
     self._viewportConnection = nil
@@ -1004,6 +1138,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
     local responsive = config.Responsive ~= false
     assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
 
+    local FloatingSettings = FloatingToggle.ResolveConfig(config.FloatingToggle, UserInputService.TouchEnabled, config.Title, config.Icon)
     local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
 
     local themeName = config.Theme or "Dark"
@@ -1176,6 +1311,9 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_normalSize = root.Size,
         _responsive = responsive,
         _compact = false,
+        _floatingToggle = nil :: FloatingToggle.FloatingToggleObject?,
+        _floatingToggleSettings = FloatingSettings,
+        _savedFloatingTogglePosition = nil :: Vector2?,
         _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
         _preferredNormalSize = UDim2.fromOffset(preferredSize.X, preferredSize.Y),
         _lastViewport = viewport,
@@ -1214,6 +1352,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	}, Window)
 
     self:SetIcon(config.Icon)
+    if FloatingSettings.Enabled then self:_mountFloatingToggle() end
 
     local dragStart: Vector2? = nil
     local dragPosition: Vector2? = nil

@@ -11,6 +11,7 @@ type Lease = {
     Cancel: () -> (),
     Eligible: () -> boolean,
     Input: InputObject?,
+    TouchEnded: ((any) -> ())?,
     ScrollRoot: Instance?,
     ScrollStates: {[ScrollingFrame]: boolean},
     ScrollConnection: RBXScriptConnection?,
@@ -66,6 +67,14 @@ function Manager._processPointerState(Pointer: any, State: Enum.UserInputState):
     if not Current or not Current.Touch or Current.Pointer ~= Pointer or not Terminal(State) then
         return false
     end
+    -- Optional normal-release handler for tap-capable owners. A touch's
+    -- state may become End before UserInputService.InputEnded is delivered.
+    -- Cancellation still never activates the owner.
+    if State == Enum.UserInputState.End and Current.TouchEnded then
+        local Ok, Problem = pcall(Current.TouchEnded, Pointer)
+        if not Ok then warn("[AstralFlow] Interaction release failed: " .. tostring(Problem)) end
+        if Active ~= Current then return true end
+    end
     return Manager.CancelAll()
 end
 
@@ -110,7 +119,7 @@ function Manager.Release(Owner: any): boolean
     return true
 end
 
-function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (), Eligible: () -> boolean): boolean
+function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (), Eligible: () -> boolean, TouchEnded: ((any) -> ())?): boolean
     if RestoringScroll or Active or Owner == nil or Pointer == nil or type(Touch) ~= "boolean"
         or type(Cancel) ~= "function" or type(Eligible) ~= "function" then
         return false
@@ -130,7 +139,7 @@ function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (
 
     local Current: Lease = {
         Owner = Owner, Pointer = Pointer, Touch = Touch,
-        Cancel = Cancel, Eligible = Eligible, Input = Input,
+        Cancel = Cancel, Eligible = Eligible, Input = Input, TouchEnded = TouchEnded,
         ScrollRoot = nil, ScrollStates = {}, ScrollConnection = nil,
     }
     Active = Current

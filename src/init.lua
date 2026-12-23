@@ -24,6 +24,9 @@ export type KeybindConflict = KeybindManager.Conflict
 
 export type WindowConfig = Window.Config
 export type WindowObject = Window.WindowObject
+export type FloatingToggleConfig = Window.FloatingToggleConfig
+export type FloatingToggleOptions = Window.FloatingToggleOptions
+export type FloatingToggleSettings = Window.FloatingToggleSettings
 export type Palette = Theme.Palette
 export type DialogConfig = Window.DialogConfig
 export type DialogObject = Window.DialogObject
