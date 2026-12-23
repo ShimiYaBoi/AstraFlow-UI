@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Modular"
+local Mode = "Both"
 
 assert(
     Mode == "Both"
@@ -127,6 +127,14 @@ for _, Entry in {
     {"FloatingToggleGesture", 35, true},
     {"FloatingTogglePublicAPI", 30},
     {"FloatingToggleIntegration", 30, true},
+
+    -- Stage 11.6 desktop/mobile cross-platform regression
+    {"DesktopIntegration", 30, true},
+    {"PhoneTabletIntegration", 30, true},
+    {"HybridInputIntegration", 30, true},
+    {"OverlayIntegration", 30, true},
+    {"CrossPlatformLifecycle", 30, true},
+    {"CrossDistributionIntegration", 10},
 
 } do
     Runner:RegisterSuite({

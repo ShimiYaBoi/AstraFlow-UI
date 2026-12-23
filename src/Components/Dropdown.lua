@@ -1284,6 +1284,7 @@ function Dropdown.new(
         if not self:IsEnabled()
             or not IsEffectivelyVisible()
             or Opened
+            or Dialog._hasMountedModal()
         then
             return false
         end
