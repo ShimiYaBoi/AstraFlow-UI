@@ -7587,6 +7587,661 @@ __modules["Core/ColorPickerValue"] = function()
     return ColorPickerValue
 end
 
+-- Module: Core/FloatingToggle
+__modules["Core/FloatingToggle"] = function()
+    
+    -- AstralFlow UI | Core/FloatingToggle.lua
+    -- Per-window floating toggle, exclusive pointer ownership and safe geometry.
+    
+    local UserInputService = game:GetService("UserInputService")
+    
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Theme = __require("Core/Theme")
+    local InteractionManager = __require("Core/InteractionManager")
+    local LayoutManager = __require("Core/FloatingToggleManager")
+    
+    local FloatingToggle = {}
+    FloatingToggle.__index = FloatingToggle
+    
+    export type Options = {
+        Enabled: boolean?,
+        Text: string?,
+        Icon: string?,
+        Draggable: boolean?,
+    }
+    
+    export type Config = boolean | Options
+    export type Settings = {
+        Enabled: boolean,
+        Text: string,
+        Icon: string,
+        Draggable: boolean,
+    }
+    
+    export type FloatingToggleObject = typeof(setmetatable({} :: {
+        Root: TextButton,
+        _label: TextLabel,
+        _hitbox: TextButton,
+        _icon: ImageLabel,
+        _badge: Frame,
+        _stroke: UIStroke,
+        _settings: Settings,
+        _palette: Theme.Palette,
+        _destroyed: boolean,
+        _onDestroyed: (() -> ())?,
+        _host: ScreenGui,
+        _connections: {RBXScriptConnection},
+        _onToggle: () -> (),
+        _canToggle: () -> boolean,
+        _preferredPosition: Vector2?,
+        _autoPosition: Vector2?,
+        _lastViewport: Vector2?,
+        _gestureStart: Vector2?,
+        _gestureOrigin: Vector2?,
+        _dragged: boolean,
+        _inputOffset: Vector2?,
+    }, FloatingToggle))
+    
+    local DEFAULT_ICON = "layout-grid"
+    local DEFAULT_TEXT = "AstralFlow UI"
+    local WIDTH, HEIGHT, MARGIN, THRESHOLD = 132, 44, 12, 8
+    
+    -- InputObject.Position and GuiBase2d.AbsolutePosition share the GUI inset
+    -- coordinate space. Do not mix them with GetMouseLocation's raw screen space.
+    local function Point(Input: InputObject): Vector2
+        return Vector2.new(Input.Position.X, Input.Position.Y)
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    -- Resolve before creating any GUI or mutating window/keybind registries.
+    -- nil inherits the current touch capability; an explicit options table opts in.
+    function FloatingToggle.ResolveConfig(
+        Config: Config?,
+        TouchEnabled: boolean,
+        WindowTitle: string?,
+        WindowIcon: string?
+    ): Settings
+        assert(Config == nil or type(Config) == "boolean" or type(Config) == "table",
+            "[AstralFlow] FloatingToggle requires a boolean or options table")
+        local Options: Options = if type(Config) == "table" then Config else {}
+        assert(Options.Enabled == nil or type(Options.Enabled) == "boolean",
+            "[AstralFlow] FloatingToggle Enabled must be a boolean")
+        assert(Options.Draggable == nil or type(Options.Draggable) == "boolean",
+            "[AstralFlow] FloatingToggle Draggable must be a boolean")
+        assert(Options.Text == nil or NonBlank(Options.Text),
+            "[AstralFlow] FloatingToggle Text must be a non-blank string")
+        assert(Options.Icon == nil or type(Options.Icon) == "string",
+            "[AstralFlow] FloatingToggle Icon must be a string")
+    
+        local Enabled = if Config == nil then TouchEnabled
+            elseif type(Config) == "boolean" then Config
+            else Options.Enabled ~= false
+        local Text = Options.Text or (if NonBlank(WindowTitle) then WindowTitle :: string else DEFAULT_TEXT)
+        local Icon = Options.Icon or WindowIcon or DEFAULT_ICON
+        if not Icons.Get(Icon) then Icon = DEFAULT_ICON end
+        return {
+            Enabled = Enabled,
+            Text = Text,
+            Icon = Icon,
+            Draggable = Options.Draggable ~= false,
+        }
+    end
+    
+    function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Theme.Palette,
+        OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?): FloatingToggleObject
+        local Root = UI.Create("TextButton", {
+            Name = "FloatingToggle",
+            AnchorPoint = Vector2.new(1, .5),
+            Position = UDim2.new(1, -12, .5, 0),
+            Size = UDim2.fromOffset(132, 44),
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = "",
+            Active = true,
+            Interactable = true,
+            Selectable = false,
+            ZIndex = 30,
+            ClipsDescendants = true,
+        }, Parent) :: TextButton
+        UI.Corner(Root, 22)
+        local Stroke = UI.Stroke(Root, Palette.Accent, 1, .2)
+    
+        local Badge = UI.Create("Frame", {
+            Name = "IconBadge",
+            AnchorPoint = Vector2.new(0, .5),
+            Position = UDim2.new(0, 8, .5, 0),
+            Size = UDim2.fromOffset(28, 28),
+            BorderSizePixel = 0,
+            Active = false,
+            ZIndex = 31,
+        }, Root) :: Frame
+        UI.Corner(Badge, 14)
+    
+        local Data = Icons.Get(Settings.Icon)
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+            AnchorPoint = Vector2.new(.5, .5),
+            Position = UDim2.fromScale(.5, .5),
+            Size = UDim2.fromOffset(17, 17),
+            BackgroundTransparency = 1,
+            Image = if Data then Data.Image else "",
+            ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero,
+            ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero,
+            Visible = Data ~= nil,
+            ScaleType = Enum.ScaleType.Fit,
+            Active = false,
+            ZIndex = 32,
+        }, Badge) :: ImageLabel
+    
+        local Label = UI.Create("TextLabel", {
+            Name = "Label",
+            Position = UDim2.fromOffset(44, 0),
+            Size = UDim2.new(1, -52, 1, 0),
+            BackgroundTransparency = 1,
+            Text = Settings.Text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Active = false,
+            ZIndex = 31,
+        }, Root) :: TextLabel
+    
+        -- Put a dedicated transparent target above every decorative child.
+        -- Input arrives on the same GuiButton regardless of which part was pressed.
+        local Hitbox = UI.Create("TextButton", {
+            Name = "Hitbox",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            Active = true,
+            Interactable = true,
+            Selectable = false,
+            ZIndex = 33,
+        }, Root) :: TextButton
+    
+        local Self = setmetatable({
+            Root = Root,
+            _label = Label,
+            _hitbox = Hitbox,
+            _icon = Icon,
+            _badge = Badge,
+            _stroke = Stroke,
+            _settings = table.clone(Settings),
+            _palette = Palette,
+            _destroyed = false,
+            _onDestroyed = nil :: (() -> ())?,
+            _host = Parent,
+            _connections = {} :: {RBXScriptConnection},
+            _onToggle = OnToggle,
+            _canToggle = CanToggle,
+            _preferredPosition = PreferredPosition,
+            _autoPosition = nil :: Vector2?,
+            _lastViewport = nil :: Vector2?,
+            _gestureStart = nil :: Vector2?,
+            _gestureOrigin = nil :: Vector2?,
+            _dragged = false,
+            _inputOffset = nil :: Vector2?,
+        }, FloatingToggle)
+        Self:SetPalette(Palette)
+        LayoutManager.Register(Self)
+        Self:_bindInput()
+        return Self
+    end
+    
+    -- Use the actual ScreenGui coordinate space when available.
+    function FloatingToggle:_viewport(): Vector2
+        local Size = self._host.AbsoluteSize
+        if Size.X > 0 and Size.Y > 0 then return Size end
+        local Camera = workspace.CurrentCamera
+        if Camera and Camera.ViewportSize.X > 0 and Camera.ViewportSize.Y > 0 then
+            return Camera.ViewportSize
+        end
+        return Vector2.new(1280, 720)
+    end
+    
+    local function Geometry(Viewport: Vector2): (Vector2, Vector2)
+        local Margin = Vector2.new(
+            math.min(MARGIN, math.max(0, (Viewport.X - 1) / 2)),
+            math.min(MARGIN, math.max(0, (Viewport.Y - 1) / 2)))
+        return Vector2.new(
+            math.min(WIDTH, math.max(1, Viewport.X - 2 * Margin.X)),
+            math.min(HEIGHT, math.max(1, Viewport.Y - 2 * Margin.Y))), Margin
+    end
+    
+    local function ClampPosition(P: Vector2, V: Vector2, Size: Vector2, Margin: Vector2): Vector2
+        return Vector2.new(
+            math.clamp(P.X, Margin.X, math.max(Margin.X, V.X - Size.X - Margin.X)),
+            math.clamp(P.Y, Margin.Y, math.max(Margin.Y, V.Y - Size.Y - Margin.Y)))
+    end
+    
+    function FloatingToggle:_position(): Vector2
+        local V = self:_viewport()
+        local Size, Margin = Geometry(V)
+        local P = self._preferredPosition or self._autoPosition
+        if not P then return Vector2.new(V.X - Size.X - Margin.X, (V.Y - Size.Y) / 2) end
+        return ClampPosition(P, V, Size, Margin)
+    end
+    
+    function FloatingToggle:_layoutInfo(): LayoutManager.LayoutInfo
+        local V = self:_viewport()
+        local Size, Margin = Geometry(V)
+        local Origin = self._host.AbsolutePosition
+        local Preferred = self._preferredPosition
+        return {
+            Visible = not self._destroyed and self.Root.Parent == self._host
+                and self._host.Parent ~= nil and self._host.Enabled and self.Root.Visible,
+            Origin = Origin,
+            Size = Size,
+            Min = Origin + Margin,
+            Max = Origin + Vector2.new(math.max(Margin.X, V.X - Size.X - Margin.X),
+                math.max(Margin.Y, V.Y - Size.Y - Margin.Y)),
+            Default = Origin + Vector2.new(V.X - Size.X - Margin.X, (V.Y - Size.Y) / 2),
+            Preferred = if Preferred then Origin + ClampPosition(Preferred, V, Size, Margin) else nil,
+        }
+    end
+    
+    function FloatingToggle:_applyLayout(Auto: Vector2?)
+        if self._destroyed then return end
+        local V = self:_viewport()
+        -- An automatic restack or viewport resize must not turn an ongoing press
+        -- into a stale tap. Manual drag updates themselves do not cancel the lease.
+        if (self._lastViewport and self._lastViewport ~= V)
+            or (not self._preferredPosition and self._autoPosition ~= Auto) then
+            self:_cancelGesture()
+        end
+        self._autoPosition = Auto
+        self._lastViewport = V
+        local Size, Margin = Geometry(V)
+        self.Root.Size = UDim2.fromOffset(Size.X, Size.Y)
+        if not self._preferredPosition and not self._autoPosition then
+            self.Root.AnchorPoint = Vector2.new(1, .5)
+            self.Root.Position = UDim2.new(1, -Margin.X, .5, 0)
+        else
+            local P = self:_position()
+            self.Root.AnchorPoint = Vector2.zero
+            self.Root.Position = UDim2.fromOffset(P.X, P.Y)
+        end
+    end
+    
+    function FloatingToggle:_refitViewport()
+        if not self._destroyed then LayoutManager.Reflow() end
+    end
+    
+    function FloatingToggle:_eligible(): boolean
+        return not self._destroyed and self.Root.Parent == self._host
+            and self._host.Parent ~= nil and self._host.Enabled and self.Root.Visible
+            and self.Root.Interactable and self._hitbox.Interactable and self._canToggle()
+    end
+    
+    function FloatingToggle:_contains(P: Vector2): boolean
+        local Origin = self:_position()
+        local Size = Geometry(self:_viewport())
+        return P.X >= Origin.X and P.Y >= Origin.Y
+            and P.X <= Origin.X + Size.X and P.Y <= Origin.Y + Size.Y
+    end
+    
+    function FloatingToggle:_cancelGesture()
+        InteractionManager.Release(self)
+        self._gestureStart = nil
+        self._gestureOrigin = nil
+        self._dragged = false
+        self._inputOffset = nil
+    end
+    
+    function FloatingToggle:_beginGesture(Pointer: any, Touch: boolean, Position: Vector2): boolean
+        if not self:_eligible() then return false end
+        self:_refitViewport()
+        if not self:_contains(Position) then return false end
+        if not InteractionManager.Claim(self, Pointer, Touch,
+            function() self:_cancelGesture() end,
+            function() return self:_eligible() end,
+            function(Input) self:_endGesture(Input, false, self:_inputPoint(Input)) end) then return false end
+        self._gestureStart = Position
+        self._gestureOrigin = self:_position()
+        self._dragged = false
+        return true
+    end
+    
+    function FloatingToggle:_updateGesture(Position: Vector2)
+        local Start, Origin = self._gestureStart, self._gestureOrigin
+        if not Start or not Origin then return end
+        local Delta = Position - Start
+        if Delta.Magnitude >= THRESHOLD then self._dragged = true end
+        if self._dragged and self._settings.Draggable then
+            self._preferredPosition = Origin + Delta
+            -- Store the clamped user-selected position, not off-screen overshoot.
+            self._preferredPosition = self:_position()
+            self:_refitViewport()
+        end
+    end
+    
+    function FloatingToggle:_moveGesture(Pointer: any, MouseMovement: boolean, Position: Vector2): boolean
+        if not InteractionManager.MatchesMove(self, Pointer, MouseMovement) then return false end
+        self:_updateGesture(Position)
+        return true
+    end
+    
+    function FloatingToggle:_endGesture(Pointer: any, MouseRelease: boolean, Position: Vector2): boolean
+        if not InteractionManager.MatchesEnd(self, Pointer, MouseRelease) then return false end
+        if not self:_eligible() then self:_cancelGesture(); return false end
+        self:_updateGesture(Position)
+        local Tap = self._gestureStart ~= nil and not self._dragged and self:_contains(Position)
+        self:_cancelGesture()
+        if Tap then self._onToggle() end
+        return true
+    end
+    
+    function FloatingToggle:_isGesturing(): boolean
+        return InteractionManager.IsOwner(self)
+    end
+    
+    -- Freeze the translation between the rendered hitbox and the model's local
+    -- geometry at press time. This keeps drag deltas stable even when a GUI layout
+    -- update lags a frame, and handles safe-area/inset changes between gestures.
+    function FloatingToggle:_inputPoint(Input: InputObject): Vector2
+        local Offset = self._inputOffset or (self:_position() - self.Root.AbsolutePosition)
+        return Point(Input) + Offset
+    end
+    
+    function FloatingToggle:_beginInput(Input: InputObject): boolean
+        local Kind = Input.UserInputType
+        if Kind ~= Enum.UserInputType.MouseButton1 and Kind ~= Enum.UserInputType.Touch then return false end
+        if not self:_eligible() or self:_isGesturing() then return false end
+        self:_refitViewport()
+        local Offset = self:_position() - self.Root.AbsolutePosition
+        if not self:_beginGesture(Input, Kind == Enum.UserInputType.Touch, Point(Input) + Offset) then
+            return false
+        end
+        self._inputOffset = Offset
+        return true
+    end
+    
+    function FloatingToggle:_moveInput(Input: InputObject): boolean
+        local Kind = Input.UserInputType
+        if not self:_isGesturing() or (Kind ~= Enum.UserInputType.MouseMovement and Kind ~= Enum.UserInputType.Touch) then
+            return false
+        end
+        return self:_moveGesture(Input, Kind == Enum.UserInputType.MouseMovement, self:_inputPoint(Input))
+    end
+    
+    function FloatingToggle:_endInput(Input: InputObject): boolean
+        local Kind = Input.UserInputType
+        if not self:_isGesturing() or (Kind ~= Enum.UserInputType.MouseButton1 and Kind ~= Enum.UserInputType.Touch) then
+            return false
+        end
+        local MouseRelease = Kind == Enum.UserInputType.MouseButton1
+        if Input.UserInputState == Enum.UserInputState.Cancel then
+            if InteractionManager.MatchesEnd(self, Input, MouseRelease) then
+                self:_cancelGesture()
+                return true
+            end
+            return false
+        end
+        return self:_endGesture(Input, MouseRelease, self:_inputPoint(Input))
+    end
+    
+    function FloatingToggle:_bindInput()
+        local function Connect(Signal: RBXScriptSignal, Callback: (...any) -> ())
+            table.insert(self._connections, Signal:Connect(Callback))
+        end
+        Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginInput(Input) end)
+        Connect(UserInputService.InputChanged, function(Input: InputObject) self:_moveInput(Input) end)
+        Connect(UserInputService.InputEnded, function(Input: InputObject) self:_endInput(Input) end)
+        Connect(self._host:GetPropertyChangedSignal("AbsoluteSize"), function() self:_refitViewport() end)
+        Connect(self._host:GetPropertyChangedSignal("AbsolutePosition"), function()
+            self:_cancelGesture()
+            self:_refitViewport()
+        end)
+        Connect(self._host:GetPropertyChangedSignal("Enabled"), function()
+            if not self:_eligible() then self:_cancelGesture() end
+            self:_refitViewport()
+        end)
+        Connect(self.Root:GetPropertyChangedSignal("Visible"), function()
+            if not self:_eligible() then self:_cancelGesture() end
+            self:_refitViewport()
+        end)
+        Connect(self.Root.AncestryChanged, function()
+            if not self:_eligible() then self:_cancelGesture() end
+            self:_refitViewport()
+        end)
+        Connect(self.Root.Destroying, function() self:_dispose(false) end)
+    end
+    
+    -- Window validates and resolves the public API before calling these methods.
+    function FloatingToggle:_setText(Text: string)
+        if self._destroyed then return end
+        self._settings.Text = Text
+        self._label.Text = Text
+    end
+    
+    function FloatingToggle:_setIcon(Name: string)
+        if self._destroyed then return end
+        local Data = Icons.Get(Name)
+        self._settings.Icon = Name
+        self._icon.Image = if Data then Data.Image else ""
+        self._icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+        self._icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+        self._icon.Visible = Data ~= nil
+    end
+    
+    function FloatingToggle:_setDraggable(Enabled: boolean)
+        if self._destroyed then return end
+        self:_cancelGesture()
+        self._settings.Draggable = Enabled
+    end
+    
+    function FloatingToggle:_setPreferredPosition(Position: Vector2?): boolean
+        if self._destroyed or self._preferredPosition == Position then return false end
+        self:_cancelGesture()
+        self._preferredPosition = Position
+        self:_refitViewport()
+        return true
+    end
+    
+    function FloatingToggle:SetPalette(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.BackgroundColor3 = Palette.Surface
+        self._badge.BackgroundColor3 = Palette.Surface:Lerp(Palette.Accent, .22)
+        self._stroke.Color = Palette.Accent
+        self._icon.ImageColor3 = Palette.Accent
+        self._label.TextColor3 = Palette.Text
+    end
+    
+    function FloatingToggle:IsDestroyed(): boolean
+        return self._destroyed
+    end
+    
+    function FloatingToggle:_dispose(DestroyRoot: boolean)
+        if self._destroyed then return end
+        self._destroyed = true
+        self:_cancelGesture()
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections)
+        LayoutManager.Unregister(self)
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+        if OnDestroyed then OnDestroyed() end
+        if DestroyRoot then self.Root:Destroy() end
+    end
+    
+    function FloatingToggle:Destroy()
+        self:_dispose(true)
+    end
+    
+    return FloatingToggle
+end
+
+-- Module: Core/FloatingToggleManager
+__modules["Core/FloatingToggleManager"] = function()
+    
+    -- AstralFlow UI | shared floating-toggle placement (internal only)
+    -- All rectangles use a common GUI screen coordinate space. Explicit positions
+    -- reserve their clamped rectangle first; automatic pills fill remaining space.
+    local Manager = {}
+    local GAP = 8
+    
+    type Rectangle = { Position: Vector2, Size: Vector2 }
+    export type LayoutInfo = {
+        Visible: boolean,
+        Origin: Vector2,
+        Size: Vector2,
+        Min: Vector2,
+        Max: Vector2,
+        Default: Vector2,
+        Preferred: Vector2?,
+    }
+    local Registered: {any} = {}
+    local Reflowing = false
+    local Pending = false
+    
+    local function Add(Values: {number}, Seen: {[number]: boolean}, Value: number, Min: number, Max: number)
+        local N = math.clamp(Value, Min, Max)
+        if not Seen[N] then
+            Seen[N] = true
+            table.insert(Values, N)
+        end
+    end
+    
+    local function Overlap(P: Vector2, Size: Vector2, Other: Rectangle): number
+        local Q, S = Other.Position, Other.Size
+        local X = math.max(0, math.min(P.X + Size.X + GAP, Q.X + S.X + GAP) - math.max(P.X, Q.X))
+        local Y = math.max(0, math.min(P.Y + Size.Y + GAP, Q.Y + S.Y + GAP) - math.max(P.Y, Q.Y))
+        return X * Y
+    end
+    
+    local function ScorePosition(P: Vector2, Size: Vector2, Occupied: {Rectangle}): number
+        local Score = 0
+        for _, R in Occupied do Score += Overlap(P, Size, R) end
+        return Score
+    end
+    
+    local function FindPosition(Info: LayoutInfo, Occupied: {Rectangle}, Pack: boolean): (Vector2, number)
+        local Min, Max, Size, Default = Info.Min, Info.Max, Info.Size, Info.Default
+        local First = if Pack then Vector2.new(Max.X, Min.Y) else Default
+        if ScorePosition(First, Size, Occupied) == 0 then return First, 0 end
+        local Xs: {number}, Ys: {number} = {}, {}
+        local SeenX: {[number]: boolean}, SeenY: {[number]: boolean} = {}, {}
+        local StepX, StepY = Size.X + GAP, Size.Y + GAP
+        Add(Xs, SeenX, Default.X, Min.X, Max.X)
+        Add(Ys, SeenY, Default.Y, Min.Y, Max.Y)
+        -- Center-out rows, with edge-aligned rows as additional candidates. This
+        -- preserves the original right-center position whenever it is available.
+        for X = Max.X, Min.X, -StepX do Add(Xs, SeenX, X, Min.X, Max.X) end
+        Add(Xs, SeenX, Min.X, Min.X, Max.X)
+        for Y = Default.Y, Max.Y, StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        for Y = Default.Y, Min.Y, -StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        for Y = Min.Y, Max.Y, StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        for Y = Max.Y, Min.Y, -StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        -- Candidates adjacent to arbitrary manually placed pills.
+        for _, R in Occupied do
+            Add(Xs, SeenX, R.Position.X - Size.X - GAP, Min.X, Max.X)
+            Add(Xs, SeenX, R.Position.X + R.Size.X + GAP, Min.X, Max.X)
+            Add(Ys, SeenY, R.Position.Y - Size.Y - GAP, Min.Y, Max.Y)
+            Add(Ys, SeenY, R.Position.Y + R.Size.Y + GAP, Min.Y, Max.Y)
+        end
+        table.sort(Xs, function(A, B) return A > B end)
+        table.sort(Ys, function(A, B)
+            if Pack then return A < B end
+            local DA, DB = math.abs(A - Default.Y), math.abs(B - Default.Y)
+            if DA == DB then return A > B end
+            return DA < DB
+        end)
+    
+        -- In an overcrowded viewport, keep every pill inside the bounds and
+        -- choose the least-overlapping candidate rather than hiding a window toggle.
+        local Best, BestScore = Default, math.huge
+        for _, X in Xs do
+            for _, Y in Ys do
+                local P = Vector2.new(X, Y)
+                local Score = ScorePosition(P, Size, Occupied)
+                if Score == 0 then return P, 0 end
+                if Score < BestScore then Best, BestScore = P, Score end
+            end
+        end
+        return Best, BestScore
+    end
+    
+    function Manager.Reflow()
+        if Reflowing then Pending = true; return end
+        Reflowing = true
+        local Ok, Problem = pcall(function()
+            repeat
+                Pending = false
+                local Snapshot = table.clone(Registered)
+                local Infos: {[any]: LayoutInfo} = {}
+                local Occupied: {Rectangle} = {}
+                -- Explicit positions take priority in automatic layout.
+                for _, Pill in Snapshot do
+                    local Info: LayoutInfo = Pill:_layoutInfo()
+                    Infos[Pill] = Info
+                    if Info.Visible and Info.Preferred then
+                        table.insert(Occupied, {Position = Info.Preferred, Size = Info.Size})
+                    end
+                end
+                local function Plan(Pack: boolean): ({[any]: Vector2}, number)
+                    local Used = table.clone(Occupied)
+                    local Positions: {[any]: Vector2} = {}
+                    local Total = 0
+                    for _, Pill in Snapshot do
+                        local Info = Infos[Pill]
+                        if Info.Visible and not Info.Preferred then
+                            local P, Score = FindPosition(Info, Used, Pack)
+                            Positions[Pill] = P
+                            Total += Score
+                            table.insert(Used, {Position = P, Size = Info.Size})
+                        end
+                    end
+                    return Positions, Total
+                end
+                local Positions, Score = Plan(false)
+                -- Center-out placement can strand free room near both ends of a
+                -- narrow viewport. Retry from the top edge before accepting overlap.
+                if Score > 0 then
+                    local Packed, PackedScore = Plan(true)
+                    if PackedScore < Score then Positions = Packed end
+                end
+                for _, Pill in Snapshot do
+                    local Info = Infos[Pill]
+                    local P = Positions[Pill]
+                    local Auto = if P and P ~= Info.Default then P - Info.Origin else nil
+                    if not Pill:IsDestroyed() then Pill:_applyLayout(Auto) end
+                end
+            until not Pending
+        end)
+        Reflowing = false
+        Pending = false
+        if not Ok then error(Problem, 2) end
+    end
+    
+    function Manager.Register(Pill: any)
+        if table.find(Registered, Pill) then return end
+        table.insert(Registered, Pill)
+        Manager.Reflow()
+    end
+    
+    function Manager.Unregister(Pill: any)
+        local Index = table.find(Registered, Pill)
+        if not Index then return end
+        table.remove(Registered, Index)
+        Manager.Reflow()
+    end
+    
+    function Manager._getCount(): number
+        return #Registered
+    end
+    
+    return Manager
+end
+
 -- Module: Core/GlobalNotificationManager
 __modules["Core/GlobalNotificationManager"] = function()
     
@@ -7855,6 +8510,7 @@ __modules["Core/InteractionManager"] = function()
         Cancel: () -> (),
         Eligible: () -> boolean,
         Input: InputObject?,
+        TouchEnded: ((any) -> ())?,
         ScrollRoot: Instance?,
         ScrollStates: {[ScrollingFrame]: boolean},
         ScrollConnection: RBXScriptConnection?,
@@ -7910,6 +8566,14 @@ __modules["Core/InteractionManager"] = function()
         if not Current or not Current.Touch or Current.Pointer ~= Pointer or not Terminal(State) then
             return false
         end
+        -- Optional normal-release handler for tap-capable owners. A touch's
+        -- state may become End before UserInputService.InputEnded is delivered.
+        -- Cancellation still never activates the owner.
+        if State == Enum.UserInputState.End and Current.TouchEnded then
+            local Ok, Problem = pcall(Current.TouchEnded, Pointer)
+            if not Ok then warn("[AstralFlow] Interaction release failed: " .. tostring(Problem)) end
+            if Active ~= Current then return true end
+        end
         return Manager.CancelAll()
     end
     
@@ -7954,7 +8618,7 @@ __modules["Core/InteractionManager"] = function()
         return true
     end
     
-    function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (), Eligible: () -> boolean): boolean
+    function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (), Eligible: () -> boolean, TouchEnded: ((any) -> ())?): boolean
         if RestoringScroll or Active or Owner == nil or Pointer == nil or type(Touch) ~= "boolean"
             or type(Cancel) ~= "function" or type(Eligible) ~= "function" then
             return false
@@ -7974,7 +8638,7 @@ __modules["Core/InteractionManager"] = function()
     
         local Current: Lease = {
             Owner = Owner, Pointer = Pointer, Touch = Touch,
-            Cancel = Cancel, Eligible = Eligible, Input = Input,
+            Cancel = Cancel, Eligible = Eligible, Input = Input, TouchEnded = TouchEnded,
             ScrollRoot = nil, ScrollStates = {}, ScrollConnection = nil,
         }
         Active = Current
@@ -10962,6 +11626,7 @@ __modules["Core/Window"] = function()
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
+    local FloatingToggle = __require("Core/FloatingToggle")
     local KeybindValue = __require("Core/KeybindValue")
     local KeybindManager = __require("Core/KeybindManager")
     local InteractionManager=__require("Core/InteractionManager")
@@ -10982,11 +11647,15 @@ __modules["Core/Window"] = function()
         MinSize: Vector2?,
         MaxSize: Vector2?,
         Responsive: boolean?,
+        FloatingToggle: FloatingToggle.Config?,
         Accent: Color3?,
         Theme: string?,
         MaxVisibleNotifications: number?,
     }
     
+    export type FloatingToggleConfig = FloatingToggle.Config
+    export type FloatingToggleOptions = FloatingToggle.Options
+    export type FloatingToggleSettings = FloatingToggle.Settings
     export type TabConfig = Navigation.TabConfig
     export type NotificationConfig = NotificationManager.NotificationConfig
     
@@ -11022,6 +11691,9 @@ __modules["Core/Window"] = function()
     	_normalSize: UDim2,
         _responsive: boolean,
         _compact: boolean,
+        _floatingToggle: FloatingToggle.FloatingToggleObject?,
+        _floatingToggleSettings: FloatingToggle.Settings,
+        _savedFloatingTogglePosition: Vector2?,
         _preferredNormalPosition: UDim2,
         _preferredNormalSize: UDim2,
         _lastViewport: Vector2,
@@ -11480,6 +12152,7 @@ __modules["Core/Window"] = function()
     	end
     
     	local palette = self._palette
+        if self._floatingToggle then self._floatingToggle:SetPalette(palette) end
     
         Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
     	Animation.Play(self.Root, {
@@ -11579,6 +12252,124 @@ __modules["Core/Window"] = function()
     end
     
     
+    -- Floating-toggle settings are retained even when no pill is mounted.
+    function Window:_mountFloatingToggle()
+        local Settings = table.clone(self._floatingToggleSettings)
+        Settings.Enabled = true
+        local Pill = FloatingToggle.new(self.Gui, Settings, self._palette,
+            function() self:Toggle() end,
+            function()
+                return not self.IsClosed and not self:_isModalLocked()
+                    and not DialogOverlay._hasMountedModal() and not KeybindManager._isRecording()
+            end, self._savedFloatingTogglePosition)
+        self._floatingToggle = Pill
+        Pill._onDestroyed = function()
+            if self._floatingToggle == Pill then
+                self._savedFloatingTogglePosition = Pill._preferredPosition
+                self._floatingToggle = nil
+                self._floatingToggleSettings.Enabled = false
+            end
+        end
+    end
+    
+    function Window:IsFloatingToggleEnabled(): boolean
+        local Pill = self._floatingToggle
+        return not self.IsClosed and Pill ~= nil and not Pill:IsDestroyed()
+    end
+    
+    function Window:GetFloatingToggleConfig(): FloatingToggle.Settings
+        local Settings = table.clone(self._floatingToggleSettings)
+        Settings.Enabled = self:IsFloatingToggleEnabled()
+        return Settings
+    end
+    
+    function Window:SetFloatingToggleEnabled(Enabled: boolean): boolean
+        if self.IsClosed then return false end
+        assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Enabled must be a boolean")
+        if self:IsFloatingToggleEnabled() == Enabled then return false end
+        if Enabled then
+            local Old = self._floatingToggle
+            if Old then self._savedFloatingTogglePosition = Old._preferredPosition end
+            self:_mountFloatingToggle()
+        else
+            local Pill = self._floatingToggle
+            if Pill then
+                self._savedFloatingTogglePosition = Pill._preferredPosition
+                self._floatingToggle = nil
+                Pill:Destroy()
+            end
+        end
+        self._floatingToggleSettings.Enabled = Enabled
+        return true
+    end
+    
+    function Window:GetFloatingToggleText(): string
+        return self._floatingToggleSettings.Text
+    end
+    
+    function Window:SetFloatingToggleText(Text: string?): boolean
+        if self.IsClosed then return false end
+        -- Reuse creation validation, including non-blank text and nil fallback.
+        local Resolved = FloatingToggle.ResolveConfig({Text = Text}, false, self._title.Text, self._iconName).Text
+        if Resolved == self._floatingToggleSettings.Text then return false end
+        self._floatingToggleSettings.Text = Resolved
+        if self._floatingToggle then self._floatingToggle:_setText(Resolved) end
+        return true
+    end
+    
+    function Window:GetFloatingToggleIcon(): string
+        return self._floatingToggleSettings.Icon
+    end
+    
+    function Window:SetFloatingToggleIcon(Name: string?): boolean
+        if self.IsClosed then return false end
+        local Resolved = FloatingToggle.ResolveConfig({Icon = Name}, false, self._title.Text, self._iconName).Icon
+        if Resolved == self._floatingToggleSettings.Icon then return false end
+        self._floatingToggleSettings.Icon = Resolved
+        if self._floatingToggle then self._floatingToggle:_setIcon(Resolved) end
+        return true
+    end
+    
+    function Window:IsFloatingToggleDraggable(): boolean
+        return self._floatingToggleSettings.Draggable
+    end
+    
+    function Window:SetFloatingToggleDraggable(Enabled: boolean): boolean
+        if self.IsClosed then return false end
+        assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Draggable must be a boolean")
+        if self._floatingToggleSettings.Draggable == Enabled then return false end
+        self._floatingToggleSettings.Draggable = Enabled
+        if self._floatingToggle then self._floatingToggle:_setDraggable(Enabled) end
+        return true
+    end
+    
+    -- Effective top-left position in ScreenGui-local pixels; nil when unmounted.
+    function Window:GetFloatingTogglePosition(): Vector2?
+        local Pill = self._floatingToggle
+        return if Pill and not Pill:IsDestroyed() then Pill:_position() else nil
+    end
+    
+    function Window:SetFloatingTogglePosition(Position: Vector2): boolean
+        if self.IsClosed then return false end
+        assert(typeof(Position) == "Vector2", "[AstralFlow] FloatingToggle Position must be a Vector2")
+        assert(math.abs(Position.X) < math.huge and math.abs(Position.Y) < math.huge,
+            "[AstralFlow] FloatingToggle Position must be finite")
+        local Pill = self._floatingToggle
+        if Pill and not Pill:IsDestroyed() then return Pill:_setPreferredPosition(Position) end
+        if self._savedFloatingTogglePosition == Position then return false end
+        self._savedFloatingTogglePosition = Position
+        return true
+    end
+    
+    function Window:ResetFloatingTogglePosition(): boolean
+        if self.IsClosed then return false end
+        local Pill = self._floatingToggle
+        if Pill and not Pill:IsDestroyed() then return Pill:_setPreferredPosition(nil) end
+        if self._savedFloatingTogglePosition == nil then return false end
+        self._savedFloatingTogglePosition = nil
+        return true
+    end
+    
     -- Visibility is independent of minimization, maximization and destruction.
     function Window:IsVisible(): boolean
         return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
@@ -11586,6 +12377,7 @@ __modules["Core/Window"] = function()
     
     function Window:Show(): boolean
         if self.IsClosed or self:IsVisible() then return false end
+        if self._floatingToggle then self._floatingToggle:_cancelGesture() end
         self.Gui.Enabled = true
         self.Root.Visible = true
         return true
@@ -11595,6 +12387,7 @@ __modules["Core/Window"] = function()
         if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
         InteractionManager.CancelWithin(self.Root)
         self:_cancelGesture()
+        if self._floatingToggle then self._floatingToggle:_cancelGesture() end
         self.Root.Visible = false
     
         -- Release only input focus belonging to this window.
@@ -11906,6 +12699,11 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        local Pill = self._floatingToggle
+        self._floatingToggle = nil
+        self._floatingToggleSettings.Enabled = false
+        self._savedFloatingTogglePosition = nil
+        if Pill then Pill:Destroy() end
         local ViewportConnection = self._viewportConnection
         if ViewportConnection then ViewportConnection:Disconnect() end
         self._viewportConnection = nil
@@ -11956,6 +12754,7 @@ __modules["Core/Window"] = function()
         local responsive = config.Responsive ~= false
         assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
     
+        local FloatingSettings = FloatingToggle.ResolveConfig(config.FloatingToggle, UserInputService.TouchEnabled, config.Title, config.Icon)
         local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
     
         local themeName = config.Theme or "Dark"
@@ -12128,6 +12927,9 @@ __modules["Core/Window"] = function()
     		_normalSize = root.Size,
             _responsive = responsive,
             _compact = false,
+            _floatingToggle = nil :: FloatingToggle.FloatingToggleObject?,
+            _floatingToggleSettings = FloatingSettings,
+            _savedFloatingTogglePosition = nil :: Vector2?,
             _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
             _preferredNormalSize = UDim2.fromOffset(preferredSize.X, preferredSize.Y),
             _lastViewport = viewport,
@@ -12166,6 +12968,7 @@ __modules["Core/Window"] = function()
     	}, Window)
     
         self:SetIcon(config.Icon)
+        if FloatingSettings.Enabled then self:_mountFloatingToggle() end
     
         local dragStart: Vector2? = nil
         local dragPosition: Vector2? = nil
@@ -18917,6 +19720,9 @@ __modules["init"] = function()
     
     export type WindowConfig = Window.Config
     export type WindowObject = Window.WindowObject
+    export type FloatingToggleConfig = Window.FloatingToggleConfig
+    export type FloatingToggleOptions = Window.FloatingToggleOptions
+    export type FloatingToggleSettings = Window.FloatingToggleSettings
     export type Palette = Theme.Palette
     export type DialogConfig = Window.DialogConfig
     export type DialogObject = Window.DialogObject
