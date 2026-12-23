@@ -29,6 +29,7 @@ export type TabObject = typeof(setmetatable({} :: {
     _label: TextLabel,
     _icon: ImageLabel,
     _indicator: Frame,
+    _compact: boolean,
     _hovered: boolean,
     _destroyed: boolean,
     _palette: Theme.Palette,
@@ -153,6 +154,7 @@ function Tab.new(
         Visible = false,
     }, Content) :: ScrollingFrame
 
+    Page:SetAttribute("AstralFlowCompact", false)
     UI.Padding(Page, 14, 14, 14, 14)
 
     UI.List(Page, {
@@ -171,6 +173,7 @@ function Tab.new(
         _label = Label,
         _icon = Icon,
         _indicator = Indicator,
+        _compact = false,
         _hovered = false,
         _destroyed = false,
         _palette = Palette,
@@ -203,6 +206,24 @@ function Tab.new(
     Self:_updateVisual(false)
 
     return Self
+end
+
+-- Reuse the existing button/page; changing navigation direction never
+-- recreates content or changes selection.
+function Tab:_setCompact(Compact: boolean, Width: number)
+    if self._destroyed or self._compact == Compact then return end
+    self._compact = Compact
+    self.Page:SetAttribute("AstralFlowCompact", Compact)
+    local Padding = self.Page:FindFirstChildOfClass("UIPadding")
+    if Padding then
+        local Inset = UDim.new(0, if Compact then 10 else 14)
+        Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
+        Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
+    end
+    self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
+    self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
+    self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+    self:_updateVisual(false)
 end
 
 function Tab:_updateVisual(Animated: boolean)
@@ -261,10 +282,9 @@ function Tab:_updateVisual(Animated: boolean)
     Apply(self._indicator, {
         BackgroundColor3 = Palette.Accent,
         BackgroundTransparency = if Selected then 0 else 1,
-        Size = UDim2.fromOffset(
-            3,
-            if Selected then 20 else 0
-        ),
+        Size = if self._compact
+            then UDim2.fromOffset(if Selected then 24 else 0, 3)
+            else UDim2.fromOffset(3, if Selected then 20 else 0),
     })
 end
 

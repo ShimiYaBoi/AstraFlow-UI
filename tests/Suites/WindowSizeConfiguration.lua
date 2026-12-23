@@ -1,0 +1,77 @@
+-- Permanent regression suite | Stage 11.1.5
+return function(Context)
+    local L=Context.Library
+    local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    local OriginalPolicy = L:GetKeybindConflictPolicy()
+    local OriginalCapacity = L:GetMaxVisibleNotifications()
+    local V = Vector2.new
+    local function Clear()
+        L:DestroyAll()
+        L:SetKeybindConflictPolicy("Allow")
+        L:SetMaxVisibleNotifications(OriginalCapacity)
+        task.wait()
+    end
+    -- This suite isolates configured size constraints from viewport fitting.
+    local function New(Config)
+        local Settings = table.clone(Config or {})
+        Settings.Responsive = false
+        return L:CreateWindow(Settings)
+    end
+    local function Size(W, X, Y)
+        assert(W.Root.Size == UDim2.fromOffset(X,Y), tostring(W.Root.Size))
+        assert(W._normalSize == W.Root.Size, "Initial normal size mismatch")
+    end
+    local function ExpectRejected(Config, Field)
+        local Windows, Keys = L:GetWindowCount(), L:GetKeybindCount()
+        local Children, Capacity = #PlayerGui:GetChildren(), L:GetMaxVisibleNotifications()
+        local Ok, Err = pcall(function() New(Config) end)
+        assert(not Ok, "Expected configuration rejection")
+        assert(string.find(tostring(Err), Field, 1, true), tostring(Err))
+        assert(L:GetWindowCount() == Windows and L:GetKeybindCount() == Keys, "Registry changed")
+        assert(#PlayerGui:GetChildren() == Children, "GUI leaked")
+        assert(L:GetMaxVisibleNotifications() == Capacity, "Notification capacity changed")
+    end
+    Context:Defer(function()
+        local Ok,Problem=xpcall(Clear,debug.traceback)
+        L:SetKeybindConflictPolicy(OriginalPolicy)
+        if not Ok then error(Problem,0) end
+    end)
+    local function Test(Name,F)
+        Context:Test(Name,function()
+            local Ok,Err=xpcall(function() Clear(); F() end,debug.traceback)
+            local Cleaned,Problem=xpcall(Clear,debug.traceback)
+            if not Ok then error(Err,0) end
+            if not Cleaned then error(Problem,0) end
+        end)
+    end
+    Test("Default size", function() Size(New(),680,440) end)
+    Test("Default minimum", function() assert(New()._minimumSize==V(430,300)) end)
+    Test("Omitted maximum", function() assert(New()._maximumSize==nil) end)
+    Test("Explicit size", function() Size(New({Size=V(740,480)}),740,480) end)
+    Test("Explicit bounds", function() local W=New({MinSize=V(350,260),MaxSize=V(950,700)}); assert(W._minimumSize==V(350,260) and W._maximumSize==V(950,700)); Size(W,680,440) end)
+    Test("Size below minimum", function() Size(New({Size=V(100,100)}),430,300) end)
+    Test("Size above maximum", function() Size(New({Size=V(1000,900),MaxSize=V(800,600)}),800,600) end)
+    Test("Independent axis clamping", function() Size(New({Size=V(200,900),MinSize=V(450,320),MaxSize=V(800,650)}),450,650) end)
+    Test("Minimum exceeds default size", function() Size(New({MinSize=V(750,500)}),750,500) end)
+    Test("Maximum below default size", function() Size(New({MaxSize=V(500,350)}),500,350) end)
+    Test("Equal min and max", function() Size(New({MinSize=V(500,350),MaxSize=V(500,350)}),500,350) end)
+    Test("Custom small positive minimum", function() local W=New({MinSize=V(200,150),Size=V(300,220)}); Size(W,300,220); assert(W._minimumSize==V(200,150)) end)
+    Test("Reject Size string", function() ExpectRejected({Size="680,440"},"Size") end)
+    Test("Reject MinSize number", function() ExpectRejected({MinSize=300},"MinSize") end)
+    Test("Reject MaxSize table", function() ExpectRejected({MaxSize={800,600}},"MaxSize") end)
+    Test("Reject false Size", function() ExpectRejected({Size=false},"Size") end)
+    Test("Reject false MinSize", function() ExpectRejected({MinSize=false},"MinSize") end)
+    Test("Reject false MaxSize", function() ExpectRejected({MaxSize=false},"MaxSize") end)
+    Test("Reject zero Size width", function() ExpectRejected({Size=V(0,400)},"Size") end)
+    Test("Reject negative Size height", function() ExpectRejected({Size=V(600,-1)},"Size") end)
+    Test("Reject zero MinSize height", function() ExpectRejected({MinSize=V(400,0)},"MinSize") end)
+    Test("Reject negative MaxSize width", function() ExpectRejected({MaxSize=V(-1,600)},"MaxSize") end)
+    Test("Reject infinite Size", function() ExpectRejected({Size=V(math.huge,400)},"Size") end)
+    Test("Reject NaN MinSize", function() ExpectRejected({MinSize=V(400,0/0)},"MinSize") end)
+    Test("Reject infinite MaxSize", function() ExpectRejected({MaxSize=V(800,math.huge)},"MaxSize") end)
+    Test("Reject maximum width below minimum", function() ExpectRejected({MinSize=V(500,300),MaxSize=V(499,600)},"MaxSize") end)
+    Test("Reject maximum height below minimum", function() ExpectRejected({MinSize=V(430,400),MaxSize=V(800,399)},"MaxSize") end)
+    Test("Independent window bounds", function() local A=New({MaxSize=V(600,400)}); local B=New({MinSize=V(500,350),MaxSize=V(900,700)}); Size(A,600,400); Size(B,680,440); assert(A._maximumSize~=B._maximumSize and A._minimumSize~=B._minimumSize) end)
+    Test("Invalid config leaves existing window intact", function() local W=New({Size=V(720,450)}); ExpectRejected({MinSize=V(900,500),MaxSize=V(800,700),MaxVisibleNotifications=2},"MaxSize"); assert(not W.IsClosed and L:GetWindows()[1]==W); Size(W,720,450) end)
+    Test("Invalid config does not replace existing binding", function() local W=New({ToggleKey=Enum.KeyCode.F8}); local S=W:CreateTab({Name="Main"}):CreateSection({Name="Keys"}); local K=S:CreateKeybind({Name="Existing",Default=Enum.KeyCode.F}); L:SetKeybindConflictPolicy("Replace"); ExpectRejected({ToggleKey=Enum.KeyCode.F,Size=V(0,440)},"Size"); assert(K:GetValue()==Enum.KeyCode.F and L:GetKeybindCount()==2) end)
+end

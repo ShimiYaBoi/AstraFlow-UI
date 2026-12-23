@@ -17,8 +17,8 @@ return function(Context)
     local function New(C)
         local D=Dialog.new(C,Theme.Get("Dark")); table.insert(Objects,D); return D
     end
-    local function Window()
-        local W=Library:CreateWindow({Title="Interactive edge case",Theme="Dark",Parent=PlayerGui})
+    local function Window(Responsive)
+        local W=Library:CreateWindow({Title="Interactive edge case",Theme="Dark",Parent=PlayerGui,Responsive=Responsive})
         table.insert(Windows,W); return W
     end
     local function Open(W,C)
@@ -169,7 +169,7 @@ return function(Context)
     Test("33 short options padding and inset",function() local D=Open(Window(),{Style="Options",Options={"A","B"}}); local C=D.Root.Content; local P=C:FindFirstChildOfClass("UIPadding"); assert(P); Eq(P.PaddingLeft.Offset,1); Eq(P.PaddingRight.Offset,1); Eq(C.VerticalScrollBarInset,Enum.ScrollBarInset.ScrollBar); Eq(C.Option1.Size.X.Offset,0) end)
     Test("34 short list canvas fits",function() local D=Open(Window(),{Style="Options",Options={"A","B"}}); local C=D.Root.Content; WaitFor(function() return C.CanvasSize.Y.Offset>0 end); Eq(C.CanvasSize.Y.Offset,C.Size.Y.Offset) end)
     Test("35 long list remains bounded",function() local O={}; for I=1,30 do O[I]="Option "..I end; local D=Open(Window(),{Style="Options",Options=O}); local C=D.Root.Content; WaitFor(function() return C.CanvasSize.Y.Offset>184 end); Eq(C.Size.Y.Offset,184); assert(C.ClipsDescendants); assert(C.Option30) end)
-    Test("36 fixed width across owner resize",function() local W=Window(); local D=Open(W,{Style="Options",Options={"A"},Width=440}); W.Root.Size=UDim2.fromOffset(260,300); task.wait(); Eq(D.Root.Size.X.Offset,440) end)
+    Test("36 fixed width across owner resize with responsive opt-out",function() local W=Window(false); local D=Open(W,{Style="Options",Options={"A"},Width=440}); W.Root.Size=UDim2.fromOffset(260,300); task.wait(); Eq(D.Root.Size.X.Offset,440) end)
     Test("37 theme preserves pending validation result",function() local W=Window(); local D=Open(W,{Style="Input",Required=true}); W:SetTheme("Light"); Eq(D.Root.ValidationError.TextColor3,W:GetPalette().Error); assert(not D:IsValid()) end)
     Test("38 rapid canonical multi updates",function() local D=Open(Window(),{Style="Options",Options={"A","B","C"},Multi=true}); for I=1,50 do D:SetValue({"C","A"}); D:ClearValue() end; Eq(#D:GetValue(),0); D:SetValue({"C","A"}); Eq(table.concat(D:GetValue(),","),"A,C") end)
     Test("39 connections released after destroy",function() local D=Open(Window(),{Style="Input",OnChanged=function() end,Validate=function() return true end}); local Connections=table.clone(D._connections); D:Destroy(); for _,C in ipairs(Connections) do assert(not C.Connected) end; Eq(D.Root,nil); Eq(D:GetConfig().Validate,nil); Eq(D:GetConfig().OnChanged,nil) end)

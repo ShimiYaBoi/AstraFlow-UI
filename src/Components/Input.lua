@@ -16,6 +16,9 @@ local Theme = require(
     script.Parent.Parent.Core.Theme
 )
 
+local TextEntry = require(script.Parent.Parent.Utilities.TextEntry)
+local Dialog = require(script.Parent.Parent.Overlays.Dialog)
+
 local Input = {}
 
 export type CallbackMode =
@@ -400,7 +403,9 @@ function Input.new(
 
     -- Layout management
 
+    local CompactHost = UI.CompactHost(Parent)
     local function UpdateLayout()
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
         local HasDescription =
@@ -413,7 +418,7 @@ function Input.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            if HasDescription then 92 else 76
+            (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
         )
 
         TextContainer.Position =
@@ -424,6 +429,7 @@ function Input.new(
             0, 36
         )
 
+        Field.Size = UDim2.new(1, -24, 0, if Compact then 44 else 32)
         Description.Visible = HasDescription
     end
 
@@ -624,15 +630,15 @@ function Input.new(
         return Success
     end
 
+    local function CanEdit(): boolean
+        return not Object:IsDestroyed() and Object:IsEnabled()
+            and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+    end
+
     -- Focus management
 
     function Object:Focus(): boolean
-        if not self:IsEnabled()
-            or not IsEffectivelyVisible()
-        then
-            return false
-        end
-
+        if not CanEdit() then return false end
         TextBox:CaptureFocus()
 
         return true
@@ -844,9 +850,8 @@ function Input.new(
 
     Object:_trackConnection(
         TextBox.Focused:Connect(function()
-            if not Object:IsEnabled()
-                or not IsEffectivelyVisible()
-            then
+            if not TextBox:IsFocused() then return end
+            if not CanEdit() then
                 CancelFocus()
 
                 return
@@ -912,10 +917,7 @@ function Input.new(
                 return
             end
 
-            if not WasFocused
-                or not Object:IsEnabled()
-                or not IsEffectivelyVisible()
-            then
+            if not WasFocused or not CanEdit() then
                 WriteText(Value)
 
                 UpdateColors()
@@ -955,6 +957,10 @@ function Input.new(
         end)
     )
 
+    TextEntry.Watch(TextBox,CanEdit,CancelFocus,function(Connection)
+        Object:_trackConnection(Connection)
+    end)
+
     -- Lifecycle cleanup
 
     local BaseDestroy = Object._dispose
@@ -974,6 +980,11 @@ function Input.new(
 
     -- Initial appearance
 
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then UpdateLayout() end
+        end))
+    end
     Object:SetIcon(Config.Icon)
     Object:SetDescription(Config.Description)
 

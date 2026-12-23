@@ -16,6 +16,9 @@ local Theme = require(
     script.Parent.Parent.Core.Theme
 )
 
+local TextEntry = require(script.Parent.Parent.Utilities.TextEntry)
+local Dialog = require(script.Parent.Parent.Overlays.Dialog)
+
 local Dropdown = {}
 
 local OPTION_HEIGHT = 30
@@ -765,7 +768,9 @@ function Dropdown.new(
 
     -- Layout management
 
+    local CompactHost = UI.CompactHost(Parent)
     local function UpdateLayout()
+        local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
         local HasDescription =
@@ -773,7 +778,7 @@ function Dropdown.new(
             and Object.Description ~= ""
 
         local BaseHeight =
-            if HasDescription then 92 else 76
+            (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
 
         local TextOffset =
             if Icon.Visible then 38 else 12
@@ -786,10 +791,19 @@ function Dropdown.new(
 
         Description.Visible = HasDescription
 
-        Field.Position = UDim2.fromOffset(
-            12,
-            BaseHeight - 42
-        )
+        local FieldHeight = if Compact then 44 else 32
+        local OptionHeight = if Compact then 44 else OPTION_HEIGHT
+        local SearchHeight = if Compact then 52 else SEARCH_HEIGHT
+        local FooterHeight = if Compact then 44 else 26
+        Field.Size = UDim2.new(1, -24, 0, FieldHeight)
+        Field.Position = UDim2.fromOffset(12, BaseHeight - FieldHeight - 10)
+        SearchBox.Size = UDim2.new(1, -12, 0, if Compact then 44 else 28)
+        List.Position = UDim2.fromOffset(6, if Searchable then 6 + SearchHeight else 6)
+        Footer.Size = UDim2.new(1, -12, 0, FooterHeight)
+        EmptyLabel.Size = UDim2.new(1, 0, 0, OptionHeight)
+        for _, Row in Rows do
+            Row.Button.Size = UDim2.new(1, 0, 0, OptionHeight)
+        end
 
         Panel.Position = UDim2.fromOffset(
             12,
@@ -818,7 +832,7 @@ function Dropdown.new(
         )
 
         local ListHeight =
-            DisplayCount * OPTION_HEIGHT
+            DisplayCount * OptionHeight
             + (DisplayCount - 1) * OPTION_GAP
 
         List.Size = UDim2.new(
@@ -831,8 +845,8 @@ function Dropdown.new(
 
         local PanelHeight =
             12 + ListHeight
-            + (if Searchable then SEARCH_HEIGHT else 0)
-            + (if Multi then 32 else 0)
+            + (if Searchable then SearchHeight else 0)
+            + (if Multi then FooterHeight + 6 else 0)
 
         Panel.Size = UDim2.new(
             1, -24,
@@ -1270,6 +1284,7 @@ function Dropdown.new(
         if not self:IsEnabled()
             or not IsEffectivelyVisible()
             or Opened
+            or Dialog._hasMountedModal()
         then
             return false
         end
@@ -1536,6 +1551,15 @@ function Dropdown.new(
         end)
     )
 
+    TextEntry.Watch(SearchBox,function()
+        return Searchable and Opened and not Object:IsDestroyed()
+            and Object:IsEnabled() and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+    end,function()
+        if SearchBox:IsFocused() then SearchBox:ReleaseFocus(false) end
+    end,function(Connection)
+        Object:_trackConnection(Connection)
+    end)
+
     -- Lifecycle cleanup
 
     local BaseDestroy = Object._dispose
@@ -1561,6 +1585,11 @@ function Dropdown.new(
 
     -- Initial appearance
 
+    if CompactHost then
+        Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            if not Object:IsDestroyed() then UpdateLayout() end
+        end))
+    end
     Object:SetIcon(Config.Icon)
     Object:SetDescription(Config.Description)
 

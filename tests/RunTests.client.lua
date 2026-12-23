@@ -100,6 +100,42 @@ for _, Entry in {
     {"AdvancedLifecycle", 30},
     {"DialogOptionIcons", 10},
 
+    -- Stage 11.1 window size constraints regression
+    {"WindowSizeConfiguration", 30},
+    {"WindowResizeConstraints", 30},
+    {"WindowStateConstraints", 25},
+
+    -- Stage 11.2 runtime window size API regression
+    {"WindowSizePublicAPI", 30},
+    {"WindowSizeConstraintsPublicAPI", 30},
+    {"WindowSizeStateIntegration", 30},
+
+    -- Stage 11.3 touch and native text entry regression
+    {"TouchInputLifecycle", 30, true},
+    {"WindowPopupTouchIntegration", 30},
+    {"ComponentTouchScroll", 30},
+    {"TouchTextEntry", 30, true},
+
+    -- Stage 11.4 responsive window and overlay regression
+    {"ResponsiveWindowSizing", 30},
+    {"ResponsiveWindowState", 30},
+    {"ResponsiveNavigation", 30},
+    {"AdaptiveControls", 30},
+
+    -- Stage 11.5 floating toggle regression
+    {"FloatingToggleVisual", 30},
+    {"FloatingToggleGesture", 35, true},
+    {"FloatingTogglePublicAPI", 30},
+    {"FloatingToggleIntegration", 30, true},
+
+    -- Stage 11.6 desktop/mobile cross-platform regression
+    {"DesktopIntegration", 30, true},
+    {"PhoneTabletIntegration", 30, true},
+    {"HybridInputIntegration", 30, true},
+    {"OverlayIntegration", 30, true},
+    {"CrossPlatformLifecycle", 30, true},
+    {"CrossDistributionIntegration", 10},
+
 } do
     Runner:RegisterSuite({
         Name = Entry[1],

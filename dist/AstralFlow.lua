@@ -602,7 +602,9 @@ __modules["Components/Button"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -617,7 +619,7 @@ __modules["Components/Button"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else 42
+                if HasDescription then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -903,6 +905,11 @@ __modules["Components/Button"] = function()
     
         -- Initial layout and appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -927,6 +934,7 @@ __modules["Components/ColorPicker"] = function()
     local UI = __require("Utilities/Instance")
     local Icons = __require("Utilities/Icons")
     local Animation = __require("Utilities/Tween")
+    local TextEntry = __require("Utilities/TextEntry")
     
     local ColorPicker = {}
     local InteractionManager=__require("Core/InteractionManager")
@@ -1069,30 +1077,27 @@ __modules["Components/ColorPicker"] = function()
         local HeaderHeight=42
         type DragKind = "SV" | "Hue"
         local Drag: {Kind: DragKind, Owner: any, Touch: boolean}? = nil
-        local ScrollStates: {[ScrollingFrame]: boolean} = {}
         local function CancelDrag(): boolean
             if not Drag then return false end
             Drag=nil
             InteractionManager.Release(Object)
-            for Scroller, Enabled in ScrollStates do
-                if Scroller.Parent then Scroller.ScrollingEnabled=Enabled end
-            end
-            table.clear(ScrollStates)
             return true
         end
-        local function LockScroll()
-            local A: Instance?=Root.Parent
-            while A do
-                if A:IsA("ScrollingFrame") then
-                    ScrollStates[A]=A.ScrollingEnabled
-                    A.ScrollingEnabled=false
-                end
-                A=A.Parent
-            end
-        end
+        local CompactHost = UI.CompactHost(Parent)
         local function Layout(Animated: boolean)
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             local HasDescription=Object.Description~=nil and Object.Description~=""
-            HeaderHeight=if HasDescription then 58 else 42
+            HeaderHeight=if HasDescription then 58 else (if Compact then 48 else 42)
+            local PanelHeight=if Compact then 254 else PANEL_HEIGHT
+            Panel.Size=UDim2.new(1,0,0,PanelHeight)
+            SV.Size=UDim2.new(1,if Compact then -76 else -52,0,132)
+            Hue.Position=UDim2.new(1,if Compact then -56 else -32,0,10)
+            Hue.Size=UDim2.fromOffset(if Compact then 44 else 20,132)
+            for _,F in Fields do F.Size=UDim2.new(1/3,-10,0,if Compact then 44 else 26) end
+            Hex.Position=UDim2.fromOffset(12,if Compact then 200 else 182)
+            Hex.Size=UDim2.new(1,-92,0,if Compact then 44 else 26)
+            Reset.Position=UDim2.new(1,-74,0,if Compact then 200 else 182)
+            Reset.Size=UDim2.fromOffset(62,if Compact then 44 else 26)
             Header.Size=UDim2.new(1,0,0,HeaderHeight)
             Panel.Position=UDim2.fromOffset(0,HeaderHeight)
             local Left=if Icon.Visible then 38 else 12
@@ -1101,7 +1106,7 @@ __modules["Components/ColorPicker"] = function()
             Description.Position=UDim2.fromOffset(Left,29)
             Description.Size=UDim2.new(1,-Left-82,0,18)
             Description.Visible=HasDescription
-            local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PANEL_HEIGHT else 0))
+            local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PanelHeight else 0))
             Animation.Cancel(Root)
             if Animated then Animation.Play(Root,{Size=Size},"Normal") else Root.Size=Size end
             Arrow.Rotation=if Opened then 180 else 0
@@ -1243,7 +1248,12 @@ __modules["Components/ColorPicker"] = function()
             end
             if not InteractionManager.Claim(Object,Owner,Touch,function() CancelDrag() end,CanDrag) then return false end
             Drag={Kind=Kind,Owner=Owner,Touch=Touch}
-            LockScroll()
+            -- Preserve mouse behavior: both mouse and touch color gestures
+            -- lock the containing scroll frames until their lease ends.
+            if not InteractionManager.LockScrolling(Object,Root) then
+                CancelDrag()
+                return false
+            end
             ApplyPointer(Kind,Position)
             return true
         end
@@ -1334,6 +1344,9 @@ __modules["Components/ColorPicker"] = function()
                 if CanEdit() then Object:_commitColorField(F.Name,Draft) end
                 if not Object:IsDestroyed() then RestoreField(F) end
             end))
+            TextEntry.Watch(F,CanEdit,CancelEdit,function(Connection)
+                Object:_trackConnection(Connection)
+            end)
         end
         local function Point(Input: InputObject): Vector2
             return Vector2.new(Input.Position.X,Input.Position.Y)
@@ -1375,6 +1388,11 @@ __modules["Components/ColorPicker"] = function()
                 Object:_trackConnection(A:GetPropertyChangedSignal("Enabled"):Connect(VisibilityChanged))
             end
             A=A.Parent
+        end
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then CancelDrag(); Layout(false) end
+            end))
         end
         Object:SetIcon(Config.Icon)
         Refresh()
@@ -1772,6 +1790,9 @@ __modules["Components/Dropdown"] = function()
     local Icons = __require("Utilities/Icons")
     
     local Theme = __require("Core/Theme")
+    
+    local TextEntry = __require("Utilities/TextEntry")
+    local Dialog = __require("Overlays/Dialog")
     
     local Dropdown = {}
     
@@ -2522,7 +2543,9 @@ __modules["Components/Dropdown"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -2530,7 +2553,7 @@ __modules["Components/Dropdown"] = function()
                 and Object.Description ~= ""
     
             local BaseHeight =
-                if HasDescription then 92 else 76
+                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
     
             local TextOffset =
                 if Icon.Visible then 38 else 12
@@ -2543,10 +2566,19 @@ __modules["Components/Dropdown"] = function()
     
             Description.Visible = HasDescription
     
-            Field.Position = UDim2.fromOffset(
-                12,
-                BaseHeight - 42
-            )
+            local FieldHeight = if Compact then 44 else 32
+            local OptionHeight = if Compact then 44 else OPTION_HEIGHT
+            local SearchHeight = if Compact then 52 else SEARCH_HEIGHT
+            local FooterHeight = if Compact then 44 else 26
+            Field.Size = UDim2.new(1, -24, 0, FieldHeight)
+            Field.Position = UDim2.fromOffset(12, BaseHeight - FieldHeight - 10)
+            SearchBox.Size = UDim2.new(1, -12, 0, if Compact then 44 else 28)
+            List.Position = UDim2.fromOffset(6, if Searchable then 6 + SearchHeight else 6)
+            Footer.Size = UDim2.new(1, -12, 0, FooterHeight)
+            EmptyLabel.Size = UDim2.new(1, 0, 0, OptionHeight)
+            for _, Row in Rows do
+                Row.Button.Size = UDim2.new(1, 0, 0, OptionHeight)
+            end
     
             Panel.Position = UDim2.fromOffset(
                 12,
@@ -2575,7 +2607,7 @@ __modules["Components/Dropdown"] = function()
             )
     
             local ListHeight =
-                DisplayCount * OPTION_HEIGHT
+                DisplayCount * OptionHeight
                 + (DisplayCount - 1) * OPTION_GAP
     
             List.Size = UDim2.new(
@@ -2588,8 +2620,8 @@ __modules["Components/Dropdown"] = function()
     
             local PanelHeight =
                 12 + ListHeight
-                + (if Searchable then SEARCH_HEIGHT else 0)
-                + (if Multi then 32 else 0)
+                + (if Searchable then SearchHeight else 0)
+                + (if Multi then FooterHeight + 6 else 0)
     
             Panel.Size = UDim2.new(
                 1, -24,
@@ -3027,6 +3059,7 @@ __modules["Components/Dropdown"] = function()
             if not self:IsEnabled()
                 or not IsEffectivelyVisible()
                 or Opened
+                or Dialog._hasMountedModal()
             then
                 return false
             end
@@ -3293,6 +3326,15 @@ __modules["Components/Dropdown"] = function()
             end)
         )
     
+        TextEntry.Watch(SearchBox,function()
+            return Searchable and Opened and not Object:IsDestroyed()
+                and Object:IsEnabled() and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end,function()
+            if SearchBox:IsFocused() then SearchBox:ReleaseFocus(false) end
+        end,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
+    
         -- Lifecycle cleanup
     
         local BaseDestroy = Object._dispose
@@ -3318,6 +3360,11 @@ __modules["Components/Dropdown"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -3345,6 +3392,9 @@ __modules["Components/Input"] = function()
     local Icons = __require("Utilities/Icons")
     
     local Theme = __require("Core/Theme")
+    
+    local TextEntry = __require("Utilities/TextEntry")
+    local Dialog = __require("Overlays/Dialog")
     
     local Input = {}
     
@@ -3730,7 +3780,9 @@ __modules["Components/Input"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -3743,7 +3795,7 @@ __modules["Components/Input"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 92 else 76
+                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
             )
     
             TextContainer.Position =
@@ -3754,6 +3806,7 @@ __modules["Components/Input"] = function()
                 0, 36
             )
     
+            Field.Size = UDim2.new(1, -24, 0, if Compact then 44 else 32)
             Description.Visible = HasDescription
         end
     
@@ -3954,15 +4007,15 @@ __modules["Components/Input"] = function()
             return Success
         end
     
+        local function CanEdit(): boolean
+            return not Object:IsDestroyed() and Object:IsEnabled()
+                and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end
+    
         -- Focus management
     
         function Object:Focus(): boolean
-            if not self:IsEnabled()
-                or not IsEffectivelyVisible()
-            then
-                return false
-            end
-    
+            if not CanEdit() then return false end
             TextBox:CaptureFocus()
     
             return true
@@ -4174,9 +4227,8 @@ __modules["Components/Input"] = function()
     
         Object:_trackConnection(
             TextBox.Focused:Connect(function()
-                if not Object:IsEnabled()
-                    or not IsEffectivelyVisible()
-                then
+                if not TextBox:IsFocused() then return end
+                if not CanEdit() then
                     CancelFocus()
     
                     return
@@ -4242,10 +4294,7 @@ __modules["Components/Input"] = function()
                     return
                 end
     
-                if not WasFocused
-                    or not Object:IsEnabled()
-                    or not IsEffectivelyVisible()
-                then
+                if not WasFocused or not CanEdit() then
                     WriteText(Value)
     
                     UpdateColors()
@@ -4285,6 +4334,10 @@ __modules["Components/Input"] = function()
             end)
         )
     
+        TextEntry.Watch(TextBox,CanEdit,CancelFocus,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
+    
         -- Lifecycle cleanup
     
         local BaseDestroy = Object._dispose
@@ -4304,6 +4357,11 @@ __modules["Components/Input"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -4448,11 +4506,14 @@ __modules["Components/Keybind"] = function()
                 end
             end
         end
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
             local HasDescription = Object.Description ~= nil and Object.Description ~= ""
             local Left = if Icon.Visible then 38 else 12
-            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else 42)
+            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else (if Compact then 48 else 42))
+            Display.Size = UDim2.fromOffset(124, if Compact then 36 else 28)
             TextContainer.Position = UDim2.fromOffset(Left, 0)
             TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
             Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
@@ -4648,6 +4709,11 @@ __modules["Components/Keybind"] = function()
             Ancestor = Ancestor.Parent
         end
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         UpdateLayout()
         Update(false)
@@ -5709,6 +5775,7 @@ __modules["Components/Slider"] = function()
     local UserInputService = game:GetService("UserInputService")
     local InteractionManager=__require("Core/InteractionManager")
     local Dialog=__require("Overlays/Dialog")
+    local TextEntry=__require("Utilities/TextEntry")
     
     local BaseComponent = __require("Components/BaseComponent")
     
@@ -5935,8 +6002,6 @@ __modules["Components/Slider"] = function()
         local DragInput: any = nil
         local EditingValue = false
     
-        local LockedPage: ScrollingFrame? = nil
-        local PreviousScrollingEnabled = true
     
         -- Root
     
@@ -6192,7 +6257,9 @@ __modules["Components/Slider"] = function()
     
         -- Layout
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -6205,7 +6272,7 @@ __modules["Components/Slider"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 86 else 70
+                (if HasDescription then 86 else 70) + (if Compact then 38 else 0)
             )
     
             TextContainer.Position =
@@ -6216,6 +6283,10 @@ __modules["Components/Slider"] = function()
                 0, 36
             )
     
+            Hitbox.Size = UDim2.new(1, -24, 0, if Compact then 44 else 24)
+            ValueLabel.Size = UDim2.fromOffset(70, if Compact then 34 else 22)
+            Track.Size = UDim2.new(1, -14, 0, if Compact then 8 else 6)
+            Knob.Size = UDim2.fromOffset(if Compact then 20 else 14, if Compact then 20 else 14)
             Description.Visible = HasDescription
         end
     
@@ -6487,33 +6558,10 @@ __modules["Components/Slider"] = function()
             Callback = NewCallback
         end
     
-        -- Prevent the tab from scrolling during touch dragging.
-    
-        local function LockScrolling()
-            local Page = Root:FindFirstAncestorWhichIsA(
-                "ScrollingFrame"
-            )
-    
-            if Page then
-                LockedPage = Page
-                PreviousScrollingEnabled = Page.ScrollingEnabled
-    
-                Page.ScrollingEnabled = false
-            end
-        end
-    
+        -- The active interaction lease restores all scroll ancestors.
         local function StopDragging()
             DragInput = nil
             InteractionManager.Release(Object)
-    
-            local Page = LockedPage
-            LockedPage = nil
-    
-            if Page and Page.Parent then
-                Page.ScrollingEnabled =
-                    PreviousScrollingEnabled
-            end
-    
             UpdateColors()
         end
     
@@ -6539,6 +6587,17 @@ __modules["Components/Slider"] = function()
             end
     
             return Root:IsDescendantOf(game)
+        end
+    
+        local function CanEdit(): boolean
+            return not Object:IsDestroyed() and Object:IsEnabled()
+                and IsEffectivelyVisible() and not Dialog._hasMountedModal()
+        end
+    
+        local function CancelValueFocus()
+            EditingValue=false
+            if ValueLabel:IsFocused() then ValueLabel:ReleaseFocus(false) end
+            UpdateValueVisual()
         end
     
         -- Convert pointer position to numerical value.
@@ -6641,10 +6700,9 @@ __modules["Components/Slider"] = function()
     
     Object:_trackConnection(
         ValueLabel.Focused:Connect(function()
-            if not Object:IsEnabled()
-                or Object:IsDestroyed()
-            then
-                ValueLabel:ReleaseFocus()
+            if not ValueLabel:IsFocused() then return end
+            if not CanEdit() then
+                CancelValueFocus()
                 return
             end
     
@@ -6671,7 +6729,7 @@ __modules["Components/Slider"] = function()
                     return
                 end
     
-                if WasEditing and Object:IsEnabled() then
+                if WasEditing and CanEdit() then
                     local EnteredValue = tonumber(ValueLabel.Text)
     
                     if EnteredValue ~= nil
@@ -6689,6 +6747,10 @@ __modules["Components/Slider"] = function()
         )
     
     
+        TextEntry.Watch(ValueLabel,CanEdit,CancelValueFocus,function(Connection)
+            Object:_trackConnection(Connection)
+        end)
+    
         local function CanDrag(): boolean
             return not Object:IsDestroyed() and Object:IsEnabled()
                 and IsEffectivelyVisible() and not Dialog._hasMountedModal()
@@ -6698,7 +6760,10 @@ __modules["Components/Slider"] = function()
             if DragInput~=nil or not CanDrag() then return false end
             if not InteractionManager.Claim(Object,Pointer,Touch,StopDragging,CanDrag) then return false end
             DragInput=Pointer
-            if Touch then LockScrolling() end
+            if Touch and not InteractionManager.LockScrolling(Object,Root) then
+                StopDragging()
+                return false
+            end
             UpdateColors()
             UpdateFromPosition(X)
             return true
@@ -6748,6 +6813,11 @@ __modules["Components/Slider"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -7001,7 +7071,9 @@ __modules["Components/Toggle"] = function()
     
         -- Layout management
     
+        local CompactHost = UI.CompactHost(Parent)
         local function UpdateLayout()
+            local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
             local HasDescription =
@@ -7014,7 +7086,7 @@ __modules["Components/Toggle"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else 42
+                if HasDescription then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -7339,6 +7411,11 @@ __modules["Components/Toggle"] = function()
     
         -- Initial appearance
     
+        if CompactHost then
+            Object:_trackConnection(CompactHost:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+                if not Object:IsDestroyed() then UpdateLayout() end
+            end))
+        end
         Object:SetIcon(Config.Icon)
         Object:SetDescription(Config.Description)
     
@@ -7509,6 +7586,661 @@ __modules["Core/ColorPickerValue"] = function()
     end
     
     return ColorPickerValue
+end
+
+-- Module: Core/FloatingToggle
+__modules["Core/FloatingToggle"] = function()
+    
+    -- AstralFlow UI | Core/FloatingToggle.lua
+    -- Per-window floating toggle, exclusive pointer ownership and safe geometry.
+    
+    local UserInputService = game:GetService("UserInputService")
+    
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Theme = __require("Core/Theme")
+    local InteractionManager = __require("Core/InteractionManager")
+    local LayoutManager = __require("Core/FloatingToggleManager")
+    
+    local FloatingToggle = {}
+    FloatingToggle.__index = FloatingToggle
+    
+    export type Options = {
+        Enabled: boolean?,
+        Text: string?,
+        Icon: string?,
+        Draggable: boolean?,
+    }
+    
+    export type Config = boolean | Options
+    export type Settings = {
+        Enabled: boolean,
+        Text: string,
+        Icon: string,
+        Draggable: boolean,
+    }
+    
+    export type FloatingToggleObject = typeof(setmetatable({} :: {
+        Root: TextButton,
+        _label: TextLabel,
+        _hitbox: TextButton,
+        _icon: ImageLabel,
+        _badge: Frame,
+        _stroke: UIStroke,
+        _settings: Settings,
+        _palette: Theme.Palette,
+        _destroyed: boolean,
+        _onDestroyed: (() -> ())?,
+        _host: ScreenGui,
+        _connections: {RBXScriptConnection},
+        _onToggle: () -> (),
+        _canToggle: () -> boolean,
+        _preferredPosition: Vector2?,
+        _autoPosition: Vector2?,
+        _lastViewport: Vector2?,
+        _gestureStart: Vector2?,
+        _gestureOrigin: Vector2?,
+        _dragged: boolean,
+        _inputOffset: Vector2?,
+    }, FloatingToggle))
+    
+    local DEFAULT_ICON = "layout-grid"
+    local DEFAULT_TEXT = "AstralFlow UI"
+    local WIDTH, HEIGHT, MARGIN, THRESHOLD = 132, 44, 12, 8
+    
+    -- InputObject.Position and GuiBase2d.AbsolutePosition share the GUI inset
+    -- coordinate space. Do not mix them with GetMouseLocation's raw screen space.
+    local function Point(Input: InputObject): Vector2
+        return Vector2.new(Input.Position.X, Input.Position.Y)
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    -- Resolve before creating any GUI or mutating window/keybind registries.
+    -- nil inherits the current touch capability; an explicit options table opts in.
+    function FloatingToggle.ResolveConfig(
+        Config: Config?,
+        TouchEnabled: boolean,
+        WindowTitle: string?,
+        WindowIcon: string?
+    ): Settings
+        assert(Config == nil or type(Config) == "boolean" or type(Config) == "table",
+            "[AstralFlow] FloatingToggle requires a boolean or options table")
+        local Options: Options = if type(Config) == "table" then Config else {}
+        assert(Options.Enabled == nil or type(Options.Enabled) == "boolean",
+            "[AstralFlow] FloatingToggle Enabled must be a boolean")
+        assert(Options.Draggable == nil or type(Options.Draggable) == "boolean",
+            "[AstralFlow] FloatingToggle Draggable must be a boolean")
+        assert(Options.Text == nil or NonBlank(Options.Text),
+            "[AstralFlow] FloatingToggle Text must be a non-blank string")
+        assert(Options.Icon == nil or type(Options.Icon) == "string",
+            "[AstralFlow] FloatingToggle Icon must be a string")
+    
+        local Enabled = if Config == nil then TouchEnabled
+            elseif type(Config) == "boolean" then Config
+            else Options.Enabled ~= false
+        local Text = Options.Text or (if NonBlank(WindowTitle) then WindowTitle :: string else DEFAULT_TEXT)
+        local Icon = Options.Icon or WindowIcon or DEFAULT_ICON
+        if not Icons.Get(Icon) then Icon = DEFAULT_ICON end
+        return {
+            Enabled = Enabled,
+            Text = Text,
+            Icon = Icon,
+            Draggable = Options.Draggable ~= false,
+        }
+    end
+    
+    function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Theme.Palette,
+        OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?): FloatingToggleObject
+        local Root = UI.Create("TextButton", {
+            Name = "FloatingToggle",
+            AnchorPoint = Vector2.new(1, .5),
+            Position = UDim2.new(1, -12, .5, 0),
+            Size = UDim2.fromOffset(132, 44),
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = "",
+            Active = true,
+            Interactable = true,
+            Selectable = false,
+            ZIndex = 30,
+            ClipsDescendants = true,
+        }, Parent) :: TextButton
+        UI.Corner(Root, 22)
+        local Stroke = UI.Stroke(Root, Palette.Accent, 1, .2)
+    
+        local Badge = UI.Create("Frame", {
+            Name = "IconBadge",
+            AnchorPoint = Vector2.new(0, .5),
+            Position = UDim2.new(0, 8, .5, 0),
+            Size = UDim2.fromOffset(28, 28),
+            BorderSizePixel = 0,
+            Active = false,
+            ZIndex = 31,
+        }, Root) :: Frame
+        UI.Corner(Badge, 14)
+    
+        local Data = Icons.Get(Settings.Icon)
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+            AnchorPoint = Vector2.new(.5, .5),
+            Position = UDim2.fromScale(.5, .5),
+            Size = UDim2.fromOffset(17, 17),
+            BackgroundTransparency = 1,
+            Image = if Data then Data.Image else "",
+            ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero,
+            ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero,
+            Visible = Data ~= nil,
+            ScaleType = Enum.ScaleType.Fit,
+            Active = false,
+            ZIndex = 32,
+        }, Badge) :: ImageLabel
+    
+        local Label = UI.Create("TextLabel", {
+            Name = "Label",
+            Position = UDim2.fromOffset(44, 0),
+            Size = UDim2.new(1, -52, 1, 0),
+            BackgroundTransparency = 1,
+            Text = Settings.Text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Active = false,
+            ZIndex = 31,
+        }, Root) :: TextLabel
+    
+        -- Put a dedicated transparent target above every decorative child.
+        -- Input arrives on the same GuiButton regardless of which part was pressed.
+        local Hitbox = UI.Create("TextButton", {
+            Name = "Hitbox",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            Active = true,
+            Interactable = true,
+            Selectable = false,
+            ZIndex = 33,
+        }, Root) :: TextButton
+    
+        local Self = setmetatable({
+            Root = Root,
+            _label = Label,
+            _hitbox = Hitbox,
+            _icon = Icon,
+            _badge = Badge,
+            _stroke = Stroke,
+            _settings = table.clone(Settings),
+            _palette = Palette,
+            _destroyed = false,
+            _onDestroyed = nil :: (() -> ())?,
+            _host = Parent,
+            _connections = {} :: {RBXScriptConnection},
+            _onToggle = OnToggle,
+            _canToggle = CanToggle,
+            _preferredPosition = PreferredPosition,
+            _autoPosition = nil :: Vector2?,
+            _lastViewport = nil :: Vector2?,
+            _gestureStart = nil :: Vector2?,
+            _gestureOrigin = nil :: Vector2?,
+            _dragged = false,
+            _inputOffset = nil :: Vector2?,
+        }, FloatingToggle)
+        Self:SetPalette(Palette)
+        LayoutManager.Register(Self)
+        Self:_bindInput()
+        return Self
+    end
+    
+    -- Use the actual ScreenGui coordinate space when available.
+    function FloatingToggle:_viewport(): Vector2
+        local Size = self._host.AbsoluteSize
+        if Size.X > 0 and Size.Y > 0 then return Size end
+        local Camera = workspace.CurrentCamera
+        if Camera and Camera.ViewportSize.X > 0 and Camera.ViewportSize.Y > 0 then
+            return Camera.ViewportSize
+        end
+        return Vector2.new(1280, 720)
+    end
+    
+    local function Geometry(Viewport: Vector2): (Vector2, Vector2)
+        local Margin = Vector2.new(
+            math.min(MARGIN, math.max(0, (Viewport.X - 1) / 2)),
+            math.min(MARGIN, math.max(0, (Viewport.Y - 1) / 2)))
+        return Vector2.new(
+            math.min(WIDTH, math.max(1, Viewport.X - 2 * Margin.X)),
+            math.min(HEIGHT, math.max(1, Viewport.Y - 2 * Margin.Y))), Margin
+    end
+    
+    local function ClampPosition(P: Vector2, V: Vector2, Size: Vector2, Margin: Vector2): Vector2
+        return Vector2.new(
+            math.clamp(P.X, Margin.X, math.max(Margin.X, V.X - Size.X - Margin.X)),
+            math.clamp(P.Y, Margin.Y, math.max(Margin.Y, V.Y - Size.Y - Margin.Y)))
+    end
+    
+    function FloatingToggle:_position(): Vector2
+        local V = self:_viewport()
+        local Size, Margin = Geometry(V)
+        local P = self._preferredPosition or self._autoPosition
+        if not P then return Vector2.new(V.X - Size.X - Margin.X, (V.Y - Size.Y) / 2) end
+        return ClampPosition(P, V, Size, Margin)
+    end
+    
+    function FloatingToggle:_layoutInfo(): LayoutManager.LayoutInfo
+        local V = self:_viewport()
+        local Size, Margin = Geometry(V)
+        local Origin = self._host.AbsolutePosition
+        local Preferred = self._preferredPosition
+        return {
+            Visible = not self._destroyed and self.Root.Parent == self._host
+                and self._host.Parent ~= nil and self._host.Enabled and self.Root.Visible,
+            Origin = Origin,
+            Size = Size,
+            Min = Origin + Margin,
+            Max = Origin + Vector2.new(math.max(Margin.X, V.X - Size.X - Margin.X),
+                math.max(Margin.Y, V.Y - Size.Y - Margin.Y)),
+            Default = Origin + Vector2.new(V.X - Size.X - Margin.X, (V.Y - Size.Y) / 2),
+            Preferred = if Preferred then Origin + ClampPosition(Preferred, V, Size, Margin) else nil,
+        }
+    end
+    
+    function FloatingToggle:_applyLayout(Auto: Vector2?)
+        if self._destroyed then return end
+        local V = self:_viewport()
+        -- An automatic restack or viewport resize must not turn an ongoing press
+        -- into a stale tap. Manual drag updates themselves do not cancel the lease.
+        if (self._lastViewport and self._lastViewport ~= V)
+            or (not self._preferredPosition and self._autoPosition ~= Auto) then
+            self:_cancelGesture()
+        end
+        self._autoPosition = Auto
+        self._lastViewport = V
+        local Size, Margin = Geometry(V)
+        self.Root.Size = UDim2.fromOffset(Size.X, Size.Y)
+        if not self._preferredPosition and not self._autoPosition then
+            self.Root.AnchorPoint = Vector2.new(1, .5)
+            self.Root.Position = UDim2.new(1, -Margin.X, .5, 0)
+        else
+            local P = self:_position()
+            self.Root.AnchorPoint = Vector2.zero
+            self.Root.Position = UDim2.fromOffset(P.X, P.Y)
+        end
+    end
+    
+    function FloatingToggle:_refitViewport()
+        if not self._destroyed then LayoutManager.Reflow() end
+    end
+    
+    function FloatingToggle:_eligible(): boolean
+        return not self._destroyed and self.Root.Parent == self._host
+            and self._host.Parent ~= nil and self._host.Enabled and self.Root.Visible
+            and self.Root.Interactable and self._hitbox.Interactable and self._canToggle()
+    end
+    
+    function FloatingToggle:_contains(P: Vector2): boolean
+        local Origin = self:_position()
+        local Size = Geometry(self:_viewport())
+        return P.X >= Origin.X and P.Y >= Origin.Y
+            and P.X <= Origin.X + Size.X and P.Y <= Origin.Y + Size.Y
+    end
+    
+    function FloatingToggle:_cancelGesture()
+        InteractionManager.Release(self)
+        self._gestureStart = nil
+        self._gestureOrigin = nil
+        self._dragged = false
+        self._inputOffset = nil
+    end
+    
+    function FloatingToggle:_beginGesture(Pointer: any, Touch: boolean, Position: Vector2): boolean
+        if not self:_eligible() then return false end
+        self:_refitViewport()
+        if not self:_contains(Position) then return false end
+        if not InteractionManager.Claim(self, Pointer, Touch,
+            function() self:_cancelGesture() end,
+            function() return self:_eligible() end,
+            function(Input) self:_endGesture(Input, false, self:_inputPoint(Input)) end) then return false end
+        self._gestureStart = Position
+        self._gestureOrigin = self:_position()
+        self._dragged = false
+        return true
+    end
+    
+    function FloatingToggle:_updateGesture(Position: Vector2)
+        local Start, Origin = self._gestureStart, self._gestureOrigin
+        if not Start or not Origin then return end
+        local Delta = Position - Start
+        if Delta.Magnitude >= THRESHOLD then self._dragged = true end
+        if self._dragged and self._settings.Draggable then
+            self._preferredPosition = Origin + Delta
+            -- Store the clamped user-selected position, not off-screen overshoot.
+            self._preferredPosition = self:_position()
+            self:_refitViewport()
+        end
+    end
+    
+    function FloatingToggle:_moveGesture(Pointer: any, MouseMovement: boolean, Position: Vector2): boolean
+        if not InteractionManager.MatchesMove(self, Pointer, MouseMovement) then return false end
+        self:_updateGesture(Position)
+        return true
+    end
+    
+    function FloatingToggle:_endGesture(Pointer: any, MouseRelease: boolean, Position: Vector2): boolean
+        if not InteractionManager.MatchesEnd(self, Pointer, MouseRelease) then return false end
+        if not self:_eligible() then self:_cancelGesture(); return false end
+        self:_updateGesture(Position)
+        local Tap = self._gestureStart ~= nil and not self._dragged and self:_contains(Position)
+        self:_cancelGesture()
+        if Tap then self._onToggle() end
+        return true
+    end
+    
+    function FloatingToggle:_isGesturing(): boolean
+        return InteractionManager.IsOwner(self)
+    end
+    
+    -- Freeze the translation between the rendered hitbox and the model's local
+    -- geometry at press time. This keeps drag deltas stable even when a GUI layout
+    -- update lags a frame, and handles safe-area/inset changes between gestures.
+    function FloatingToggle:_inputPoint(Input: InputObject): Vector2
+        local Offset = self._inputOffset or (self:_position() - self.Root.AbsolutePosition)
+        return Point(Input) + Offset
+    end
+    
+    function FloatingToggle:_beginInput(Input: InputObject): boolean
+        local Kind = Input.UserInputType
+        if Kind ~= Enum.UserInputType.MouseButton1 and Kind ~= Enum.UserInputType.Touch then return false end
+        if not self:_eligible() or self:_isGesturing() then return false end
+        self:_refitViewport()
+        local Offset = self:_position() - self.Root.AbsolutePosition
+        if not self:_beginGesture(Input, Kind == Enum.UserInputType.Touch, Point(Input) + Offset) then
+            return false
+        end
+        self._inputOffset = Offset
+        return true
+    end
+    
+    function FloatingToggle:_moveInput(Input: InputObject): boolean
+        local Kind = Input.UserInputType
+        if not self:_isGesturing() or (Kind ~= Enum.UserInputType.MouseMovement and Kind ~= Enum.UserInputType.Touch) then
+            return false
+        end
+        return self:_moveGesture(Input, Kind == Enum.UserInputType.MouseMovement, self:_inputPoint(Input))
+    end
+    
+    function FloatingToggle:_endInput(Input: InputObject): boolean
+        local Kind = Input.UserInputType
+        if not self:_isGesturing() or (Kind ~= Enum.UserInputType.MouseButton1 and Kind ~= Enum.UserInputType.Touch) then
+            return false
+        end
+        local MouseRelease = Kind == Enum.UserInputType.MouseButton1
+        if Input.UserInputState == Enum.UserInputState.Cancel then
+            if InteractionManager.MatchesEnd(self, Input, MouseRelease) then
+                self:_cancelGesture()
+                return true
+            end
+            return false
+        end
+        return self:_endGesture(Input, MouseRelease, self:_inputPoint(Input))
+    end
+    
+    function FloatingToggle:_bindInput()
+        local function Connect(Signal: RBXScriptSignal, Callback: (...any) -> ())
+            table.insert(self._connections, Signal:Connect(Callback))
+        end
+        Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginInput(Input) end)
+        Connect(UserInputService.InputChanged, function(Input: InputObject) self:_moveInput(Input) end)
+        Connect(UserInputService.InputEnded, function(Input: InputObject) self:_endInput(Input) end)
+        Connect(self._host:GetPropertyChangedSignal("AbsoluteSize"), function() self:_refitViewport() end)
+        Connect(self._host:GetPropertyChangedSignal("AbsolutePosition"), function()
+            self:_cancelGesture()
+            self:_refitViewport()
+        end)
+        Connect(self._host:GetPropertyChangedSignal("Enabled"), function()
+            if not self:_eligible() then self:_cancelGesture() end
+            self:_refitViewport()
+        end)
+        Connect(self.Root:GetPropertyChangedSignal("Visible"), function()
+            if not self:_eligible() then self:_cancelGesture() end
+            self:_refitViewport()
+        end)
+        Connect(self.Root.AncestryChanged, function()
+            if not self:_eligible() then self:_cancelGesture() end
+            self:_refitViewport()
+        end)
+        Connect(self.Root.Destroying, function() self:_dispose(false) end)
+    end
+    
+    -- Window validates and resolves the public API before calling these methods.
+    function FloatingToggle:_setText(Text: string)
+        if self._destroyed then return end
+        self._settings.Text = Text
+        self._label.Text = Text
+    end
+    
+    function FloatingToggle:_setIcon(Name: string)
+        if self._destroyed then return end
+        local Data = Icons.Get(Name)
+        self._settings.Icon = Name
+        self._icon.Image = if Data then Data.Image else ""
+        self._icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+        self._icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+        self._icon.Visible = Data ~= nil
+    end
+    
+    function FloatingToggle:_setDraggable(Enabled: boolean)
+        if self._destroyed then return end
+        self:_cancelGesture()
+        self._settings.Draggable = Enabled
+    end
+    
+    function FloatingToggle:_setPreferredPosition(Position: Vector2?): boolean
+        if self._destroyed or self._preferredPosition == Position then return false end
+        self:_cancelGesture()
+        self._preferredPosition = Position
+        self:_refitViewport()
+        return true
+    end
+    
+    function FloatingToggle:SetPalette(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.BackgroundColor3 = Palette.Surface
+        self._badge.BackgroundColor3 = Palette.Surface:Lerp(Palette.Accent, .22)
+        self._stroke.Color = Palette.Accent
+        self._icon.ImageColor3 = Palette.Accent
+        self._label.TextColor3 = Palette.Text
+    end
+    
+    function FloatingToggle:IsDestroyed(): boolean
+        return self._destroyed
+    end
+    
+    function FloatingToggle:_dispose(DestroyRoot: boolean)
+        if self._destroyed then return end
+        self._destroyed = true
+        self:_cancelGesture()
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections)
+        LayoutManager.Unregister(self)
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+        if OnDestroyed then OnDestroyed() end
+        if DestroyRoot then self.Root:Destroy() end
+    end
+    
+    function FloatingToggle:Destroy()
+        self:_dispose(true)
+    end
+    
+    return FloatingToggle
+end
+
+-- Module: Core/FloatingToggleManager
+__modules["Core/FloatingToggleManager"] = function()
+    
+    -- AstralFlow UI | shared floating-toggle placement (internal only)
+    -- All rectangles use a common GUI screen coordinate space. Explicit positions
+    -- reserve their clamped rectangle first; automatic pills fill remaining space.
+    local Manager = {}
+    local GAP = 8
+    
+    type Rectangle = { Position: Vector2, Size: Vector2 }
+    export type LayoutInfo = {
+        Visible: boolean,
+        Origin: Vector2,
+        Size: Vector2,
+        Min: Vector2,
+        Max: Vector2,
+        Default: Vector2,
+        Preferred: Vector2?,
+    }
+    local Registered: {any} = {}
+    local Reflowing = false
+    local Pending = false
+    
+    local function Add(Values: {number}, Seen: {[number]: boolean}, Value: number, Min: number, Max: number)
+        local N = math.clamp(Value, Min, Max)
+        if not Seen[N] then
+            Seen[N] = true
+            table.insert(Values, N)
+        end
+    end
+    
+    local function Overlap(P: Vector2, Size: Vector2, Other: Rectangle): number
+        local Q, S = Other.Position, Other.Size
+        local X = math.max(0, math.min(P.X + Size.X + GAP, Q.X + S.X + GAP) - math.max(P.X, Q.X))
+        local Y = math.max(0, math.min(P.Y + Size.Y + GAP, Q.Y + S.Y + GAP) - math.max(P.Y, Q.Y))
+        return X * Y
+    end
+    
+    local function ScorePosition(P: Vector2, Size: Vector2, Occupied: {Rectangle}): number
+        local Score = 0
+        for _, R in Occupied do Score += Overlap(P, Size, R) end
+        return Score
+    end
+    
+    local function FindPosition(Info: LayoutInfo, Occupied: {Rectangle}, Pack: boolean): (Vector2, number)
+        local Min, Max, Size, Default = Info.Min, Info.Max, Info.Size, Info.Default
+        local First = if Pack then Vector2.new(Max.X, Min.Y) else Default
+        if ScorePosition(First, Size, Occupied) == 0 then return First, 0 end
+        local Xs: {number}, Ys: {number} = {}, {}
+        local SeenX: {[number]: boolean}, SeenY: {[number]: boolean} = {}, {}
+        local StepX, StepY = Size.X + GAP, Size.Y + GAP
+        Add(Xs, SeenX, Default.X, Min.X, Max.X)
+        Add(Ys, SeenY, Default.Y, Min.Y, Max.Y)
+        -- Center-out rows, with edge-aligned rows as additional candidates. This
+        -- preserves the original right-center position whenever it is available.
+        for X = Max.X, Min.X, -StepX do Add(Xs, SeenX, X, Min.X, Max.X) end
+        Add(Xs, SeenX, Min.X, Min.X, Max.X)
+        for Y = Default.Y, Max.Y, StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        for Y = Default.Y, Min.Y, -StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        for Y = Min.Y, Max.Y, StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        for Y = Max.Y, Min.Y, -StepY do Add(Ys, SeenY, Y, Min.Y, Max.Y) end
+        -- Candidates adjacent to arbitrary manually placed pills.
+        for _, R in Occupied do
+            Add(Xs, SeenX, R.Position.X - Size.X - GAP, Min.X, Max.X)
+            Add(Xs, SeenX, R.Position.X + R.Size.X + GAP, Min.X, Max.X)
+            Add(Ys, SeenY, R.Position.Y - Size.Y - GAP, Min.Y, Max.Y)
+            Add(Ys, SeenY, R.Position.Y + R.Size.Y + GAP, Min.Y, Max.Y)
+        end
+        table.sort(Xs, function(A, B) return A > B end)
+        table.sort(Ys, function(A, B)
+            if Pack then return A < B end
+            local DA, DB = math.abs(A - Default.Y), math.abs(B - Default.Y)
+            if DA == DB then return A > B end
+            return DA < DB
+        end)
+    
+        -- In an overcrowded viewport, keep every pill inside the bounds and
+        -- choose the least-overlapping candidate rather than hiding a window toggle.
+        local Best, BestScore = Default, math.huge
+        for _, X in Xs do
+            for _, Y in Ys do
+                local P = Vector2.new(X, Y)
+                local Score = ScorePosition(P, Size, Occupied)
+                if Score == 0 then return P, 0 end
+                if Score < BestScore then Best, BestScore = P, Score end
+            end
+        end
+        return Best, BestScore
+    end
+    
+    function Manager.Reflow()
+        if Reflowing then Pending = true; return end
+        Reflowing = true
+        local Ok, Problem = pcall(function()
+            repeat
+                Pending = false
+                local Snapshot = table.clone(Registered)
+                local Infos: {[any]: LayoutInfo} = {}
+                local Occupied: {Rectangle} = {}
+                -- Explicit positions take priority in automatic layout.
+                for _, Pill in Snapshot do
+                    local Info: LayoutInfo = Pill:_layoutInfo()
+                    Infos[Pill] = Info
+                    if Info.Visible and Info.Preferred then
+                        table.insert(Occupied, {Position = Info.Preferred, Size = Info.Size})
+                    end
+                end
+                local function Plan(Pack: boolean): ({[any]: Vector2}, number)
+                    local Used = table.clone(Occupied)
+                    local Positions: {[any]: Vector2} = {}
+                    local Total = 0
+                    for _, Pill in Snapshot do
+                        local Info = Infos[Pill]
+                        if Info.Visible and not Info.Preferred then
+                            local P, Score = FindPosition(Info, Used, Pack)
+                            Positions[Pill] = P
+                            Total += Score
+                            table.insert(Used, {Position = P, Size = Info.Size})
+                        end
+                    end
+                    return Positions, Total
+                end
+                local Positions, Score = Plan(false)
+                -- Center-out placement can strand free room near both ends of a
+                -- narrow viewport. Retry from the top edge before accepting overlap.
+                if Score > 0 then
+                    local Packed, PackedScore = Plan(true)
+                    if PackedScore < Score then Positions = Packed end
+                end
+                for _, Pill in Snapshot do
+                    local Info = Infos[Pill]
+                    local P = Positions[Pill]
+                    local Auto = if P and P ~= Info.Default then P - Info.Origin else nil
+                    if not Pill:IsDestroyed() then Pill:_applyLayout(Auto) end
+                end
+            until not Pending
+        end)
+        Reflowing = false
+        Pending = false
+        if not Ok then error(Problem, 2) end
+    end
+    
+    function Manager.Register(Pill: any)
+        if table.find(Registered, Pill) then return end
+        table.insert(Registered, Pill)
+        Manager.Reflow()
+    end
+    
+    function Manager.Unregister(Pill: any)
+        local Index = table.find(Registered, Pill)
+        if not Index then return end
+        table.remove(Registered, Index)
+        Manager.Reflow()
+    end
+    
+    function Manager._getCount(): number
+        return #Registered
+    end
+    
+    return Manager
 end
 
 -- Module: Core/GlobalNotificationManager
@@ -7768,73 +8500,218 @@ end
 __modules["Core/InteractionManager"] = function()
     
     -- AstralFlow UI | exclusive pointer gesture ownership (internal)
-    local RunService=game:GetService("RunService")
-    local UserInputService=game:GetService("UserInputService")
-    local Manager={}
-    type Lease={Owner: any, Pointer: any, Touch: boolean, Cancel: ()->(), Eligible: ()->boolean}
-    local Active: Lease?=nil
-    local Heartbeat: RBXScriptConnection?=nil
-    local Focus: RBXScriptConnection?=nil
+    local RunService = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local Manager = {}
+    
+    type Lease = {
+        Owner: any,
+        Pointer: any,
+        Touch: boolean,
+        Cancel: () -> (),
+        Eligible: () -> boolean,
+        Input: InputObject?,
+        TouchEnded: ((any) -> ())?,
+        ScrollRoot: Instance?,
+        ScrollStates: {[ScrollingFrame]: boolean},
+        ScrollConnection: RBXScriptConnection?,
+    }
+    local Active: Lease? = nil
+    local Heartbeat: RBXScriptConnection? = nil
+    local Focus: RBXScriptConnection? = nil
+    local PointerState: RBXScriptConnection? = nil
+    local RestoringScroll = false
+    
     local function Detach(): Lease?
-        local Old=Active
-        Active=nil
-        if Heartbeat then Heartbeat:Disconnect(); Heartbeat=nil end
-        if Focus then Focus:Disconnect(); Focus=nil end
+        local Old = Active
+        Active = nil
+        if Heartbeat then Heartbeat:Disconnect(); Heartbeat = nil end
+        if Focus then Focus:Disconnect(); Focus = nil end
+        if PointerState then PointerState:Disconnect(); PointerState = nil end
+        if Old then
+            if Old.ScrollConnection then Old.ScrollConnection:Disconnect(); Old.ScrollConnection = nil end
+            -- Restore every original value (including false). A destroyed or
+            -- detached scroller must not prevent the rest from being restored.
+            RestoringScroll = true
+            for Scroller, Enabled in Old.ScrollStates do
+                pcall(function() Scroller.ScrollingEnabled = Enabled end)
+            end
+            table.clear(Old.ScrollStates)
+            Old.ScrollRoot = nil
+            RestoringScroll = false
+        end
         return Old
     end
+    
+    local function Terminal(State: Enum.UserInputState): boolean
+        return State == Enum.UserInputState.End or State == Enum.UserInputState.Cancel
+    end
+    
+    local function EligibleNow(Check: () -> boolean): boolean
+        local Ok, Result = pcall(Check)
+        return Ok and Result == true
+    end
+    
     function Manager.CancelAll(): boolean
-        local Old=Detach()
+        local Old = Detach()
         if not Old then return false end
-        local Ok,Problem=pcall(Old.Cancel)
-        if not Ok then warn("[AstralFlow] Interaction cancellation failed: "..tostring(Problem)) end
+        local Ok, Problem = pcall(Old.Cancel)
+        if not Ok then warn("[AstralFlow] Interaction cancellation failed: " .. tostring(Problem)) end
         return true
     end
+    
+    -- Shared terminal-state handler (also a deterministic test seam).
+    -- A different finger or stale lease cannot end the active touch.
+    function Manager._processPointerState(Pointer: any, State: Enum.UserInputState): boolean
+        local Current = Active
+        if not Current or not Current.Touch or Current.Pointer ~= Pointer or not Terminal(State) then
+            return false
+        end
+        -- Optional normal-release handler for tap-capable owners. A touch's
+        -- state may become End before UserInputService.InputEnded is delivered.
+        -- Cancellation still never activates the owner.
+        if State == Enum.UserInputState.End and Current.TouchEnded then
+            local Ok, Problem = pcall(Current.TouchEnded, Pointer)
+            if not Ok then warn("[AstralFlow] Interaction release failed: " .. tostring(Problem)) end
+            if Active ~= Current then return true end
+        end
+        return Manager.CancelAll()
+    end
+    
+    local function CheckLease(Current: Lease): boolean
+        if Active ~= Current then return false end
+        local Input = Current.Input
+        if Input and Terminal(Input.UserInputState) then
+            Manager._processPointerState(Current.Pointer, Input.UserInputState)
+            return false
+        end
+        local Eligible = EligibleNow(Current.Eligible)
+        -- An eligibility callback must not let a stale lease cancel a new one.
+        if Active ~= Current then return false end
+        if not Eligible then
+            Manager.CancelAll()
+            return false
+        end
+        return true
+    end
+    
     function Manager.CancelWithin(Root: Instance): boolean
-        local Current=Active
+        local Current = Active
         if not Current then return false end
-        local OwnerRoot=Current.Owner.Root
-        if typeof(OwnerRoot)=="Instance" and (OwnerRoot==Root or OwnerRoot:IsDescendantOf(Root)) then
+        local OwnerRoot = Current.Owner.Root
+        if typeof(OwnerRoot) == "Instance" and (OwnerRoot == Root or OwnerRoot:IsDescendantOf(Root)) then
             return Manager.CancelAll()
         end
         return false
     end
-    function Manager.IsOwner(Owner: any): boolean return Active~=nil and Active.Owner==Owner end
-    function Manager.IsBusy(): boolean return Active~=nil end
+    
+    function Manager.IsOwner(Owner: any): boolean
+        return Active ~= nil and Active.Owner == Owner
+    end
+    
+    function Manager.IsBusy(): boolean
+        return Active ~= nil
+    end
+    
     function Manager.Release(Owner: any): boolean
         if not Manager.IsOwner(Owner) then return false end
         Detach()
         return true
     end
-    function Manager.Claim(Owner: any,Pointer: any,Touch: boolean,Cancel: ()->(),Eligible: ()->boolean): boolean
-        if Active or Owner==nil or Pointer==nil or type(Touch)~="boolean" or not Eligible() then return false end
-        Active={Owner=Owner,Pointer=Pointer,Touch=Touch,Cancel=Cancel,Eligible=Eligible}
-        Heartbeat=RunService.Heartbeat:Connect(function()
-            local Current=Active
-            if Current then
-                local Ok,Result=pcall(Current.Eligible)
-                if not Ok or not Result then Manager.CancelAll() end
+    
+    function Manager.Claim(Owner: any, Pointer: any, Touch: boolean, Cancel: () -> (), Eligible: () -> boolean, TouchEnded: ((any) -> ())?): boolean
+        if RestoringScroll or Active or Owner == nil or Pointer == nil or type(Touch) ~= "boolean"
+            or type(Cancel) ~= "function" or type(Eligible) ~= "function" then
+            return false
+        end
+    
+        -- Test seams can use opaque pointer tokens. Real touch InputObjects
+        -- additionally supply a terminal-state signal and heartbeat fallback.
+        local Input: InputObject? = nil
+        if Touch and typeof(Pointer) == "Instance" and Pointer:IsA("InputObject") then
+            Input = Pointer :: InputObject
+            if Input.UserInputType ~= Enum.UserInputType.Touch or Terminal(Input.UserInputState) then
+                return false
             end
+        end
+        if not EligibleNow(Eligible) or Active then return false end
+        if Input and Terminal(Input.UserInputState) then return false end
+    
+        local Current: Lease = {
+            Owner = Owner, Pointer = Pointer, Touch = Touch,
+            Cancel = Cancel, Eligible = Eligible, Input = Input, TouchEnded = TouchEnded,
+            ScrollRoot = nil, ScrollStates = {}, ScrollConnection = nil,
+        }
+        Active = Current
+        Heartbeat = RunService.Heartbeat:Connect(function()
+            CheckLease(Current)
         end)
-        Focus=UserInputService.WindowFocusReleased:Connect(function() Manager.CancelAll() end)
+        Focus = UserInputService.WindowFocusReleased:Connect(function()
+            if Active == Current then Manager.CancelAll() end
+        end)
+        if Input then
+            local TouchInput = Input
+            PointerState = TouchInput:GetPropertyChangedSignal("UserInputState"):Connect(function()
+                if Active == Current then
+                    Manager._processPointerState(TouchInput, TouchInput.UserInputState)
+                end
+            end)
+        end
         return true
     end
-    function Manager.MatchesMove(Owner: any,Pointer: any,MouseMovement: boolean): boolean
-        local Current=Active
-        if not Current or Current.Owner~=Owner then return false end
-        if not Current.Eligible() then Manager.CancelAll(); return false end
-        if Current.Touch then return Pointer==Current.Pointer end
+    
+    -- Lock all containing ScrollingFrames for this lease, not just the closest.
+    -- The lease owns restoration on both normal release and cancellation.
+    function Manager.LockScrolling(Owner: any, Root: Instance): boolean
+        local Current = Active
+        if not Current or Current.Owner ~= Owner then return false end
+        if Current.ScrollRoot then return Current.ScrollRoot == Root end
+    
+        Current.ScrollRoot = Root
+        local Ancestor = Root.Parent
+        while Ancestor do
+            if Ancestor:IsA("ScrollingFrame") then
+                Current.ScrollStates[Ancestor] = Ancestor.ScrollingEnabled
+            end
+            Ancestor = Ancestor.Parent
+        end
+    
+        Current.ScrollConnection = Root.AncestryChanged:Connect(function()
+            -- The previous scroll ancestors no longer describe this gesture.
+            if Active == Current then Manager.CancelAll() end
+        end)
+        for Scroller in Current.ScrollStates do
+            if Active ~= Current then return false end
+            Scroller.ScrollingEnabled = false
+        end
+        return Active == Current
+    end
+    
+    function Manager.MatchesMove(Owner: any, Pointer: any, MouseMovement: boolean): boolean
+        local Current = Active
+        if not Current or Current.Owner ~= Owner or not CheckLease(Current) then return false end
+        if Current.Touch then return not MouseMovement and Pointer == Current.Pointer end
         return MouseMovement
     end
-    function Manager.MatchesEnd(Owner: any,Pointer: any,MouseRelease: boolean): boolean
-        local Current=Active
-        if not Current or Current.Owner~=Owner then return false end
-        if Current.Touch then return Pointer==Current.Pointer end
+    
+    function Manager.MatchesEnd(Owner: any, Pointer: any, MouseRelease: boolean): boolean
+        local Current = Active
+        if not Current or Current.Owner ~= Owner then return false end
+        if Current.Touch then return not MouseRelease and Pointer == Current.Pointer end
         return MouseRelease
     end
+    
     function Manager._getState()
-        return {Owner=if Active then Active.Owner else nil, Touch=if Active then Active.Touch else false,
-            HeartbeatConnected=Heartbeat~=nil,FocusConnected=Focus~=nil}
+        return {
+            Owner = if Active then Active.Owner else nil,
+            Touch = if Active then Active.Touch else false,
+            HeartbeatConnected = Heartbeat ~= nil,
+            FocusConnected = Focus ~= nil,
+            PointerStateConnected = PointerState ~= nil,
+            ScrollConnected = Active ~= nil and Active.ScrollConnection ~= nil,
+        }
     end
+    
     return Manager
 end
 
@@ -8331,6 +9208,10 @@ __modules["Core/Navigation"] = function()
         Container: ScrollingFrame,
     
         _content: Frame,
+        _layout: UIListLayout,
+        _padding: UIPadding,
+        _compact: boolean,
+        _sizeConnection: RBXScriptConnection?,
         _palette: Theme.Palette,
     
         _tabs: { TabObject },
@@ -8343,6 +9224,10 @@ __modules["Core/Navigation"] = function()
     
         _destroyed: boolean,
     }, Navigation))
+    
+    local COMPACT_TAB_WIDTH = 144
+    local TAB_GAP = 5
+    local COMPACT_PADDING = 2
     
     function Navigation.new(
         Sidebar: Frame,
@@ -8370,9 +9255,9 @@ __modules["Core/Navigation"] = function()
             ClipsDescendants = true,
         }, Sidebar) :: ScrollingFrame
     
-        UI.Padding(Container, 2, 4, 2, 2)
+        local Padding = UI.Padding(Container, 2, 4, 2, 2)
     
-        UI.List(Container, {
+        local Layout = UI.List(Container, {
             Padding = UDim.new(0, 5),
             SortOrder = Enum.SortOrder.LayoutOrder,
         })
@@ -8381,6 +9266,10 @@ __modules["Core/Navigation"] = function()
             Container = Container,
     
             _content = Content,
+            _layout = Layout,
+            _padding = Padding,
+            _compact = false,
+            _sizeConnection = nil :: RBXScriptConnection?,
             _palette = Palette,
     
             _tabs = {} :: { TabObject },
@@ -8394,7 +9283,60 @@ __modules["Core/Navigation"] = function()
             _destroyed = false,
         }, Navigation)
     
+        Self._sizeConnection = Container:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if Self._compact then Self:_revealActive() end
+        end)
         return Self
+    end
+    
+    -- Fixed widths allow predictable horizontal overflow for any tab count.
+    function Navigation:_updateCompactCanvas()
+        if not self._compact then return end
+        local Count = #self._tabs
+        local Width = if Count == 0 then 0
+            else Count * COMPACT_TAB_WIDTH + (Count - 1) * TAB_GAP + COMPACT_PADDING * 2
+        self.Container.CanvasSize = UDim2.fromOffset(Width, 0)
+    end
+    
+    function Navigation:_revealActive()
+        if self._destroyed or not self._compact then return end
+        local Object = self._activeTab
+        if not Object then return end
+        local Index = table.find(self._tabs, Object)
+        local Width = self.Container.AbsoluteWindowSize.X
+        if not Index or Width <= 0 then return end
+        local Left = COMPACT_PADDING + (Index - 1) * (COMPACT_TAB_WIDTH + TAB_GAP)
+        local Right = Left + COMPACT_TAB_WIDTH
+        local X = self.Container.CanvasPosition.X
+        if Left < X or Width < COMPACT_TAB_WIDTH then
+            X = Left
+        elseif Right > X + Width then
+            X = Right - Width
+        end
+        local Limit = math.max(0, self.Container.CanvasSize.X.Offset - Width)
+        self.Container.CanvasPosition = Vector2.new(math.clamp(X, 0, Limit), 0)
+    end
+    
+    function Navigation:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        local Container = self.Container
+        Container.CanvasPosition = Vector2.zero
+        Container.CanvasSize = UDim2.fromOffset(0, 0)
+        Container.Position = if Compact then UDim2.fromOffset(8, 4) else UDim2.fromOffset(8, 12)
+        Container.Size = if Compact then UDim2.new(1, -16, 1, -8) else UDim2.new(1, -16, 1, -24)
+        Container.AutomaticCanvasSize = if Compact then Enum.AutomaticSize.None else Enum.AutomaticSize.Y
+        Container.ScrollingDirection = if Compact then Enum.ScrollingDirection.X else Enum.ScrollingDirection.Y
+        Container.ScrollBarThickness = if Compact then 3 else 2
+        self._padding.PaddingRight = UDim.new(0, if Compact then COMPACT_PADDING else 4)
+        self._layout.FillDirection = if Compact then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+        for _, Object in self._tabs do
+            Object:_setCompact(Compact, COMPACT_TAB_WIDTH)
+        end
+        self:_updateCompactCanvas()
+        if Compact then
+            task.defer(function() self:_revealActive() end)
+        end
     end
     
     function Navigation:CreateTab(
@@ -8429,6 +9371,8 @@ __modules["Core/Navigation"] = function()
         )
     
         table.insert(self._tabs, Object)
+        Object:_setCompact(self._compact, COMPACT_TAB_WIDTH)
+        self:_updateCompactCanvas()
     
         self._connections[Object] =
             Object.Button.Activated:Connect(function()
@@ -8463,6 +9407,7 @@ __modules["Core/Navigation"] = function()
         end
     
         table.remove(self._tabs, Index)
+        self:_updateCompactCanvas()
     
         Object._onDestroyed = nil
     
@@ -8535,6 +9480,12 @@ __modules["Core/Navigation"] = function()
         end
     
         self._activeTab = Object
+        self:_revealActive()
+        if self._compact then
+            task.defer(function()
+                if self._activeTab == Object then self:_revealActive() end
+            end)
+        end
     end
     
     function Navigation:RemoveTab(
@@ -8582,6 +9533,8 @@ __modules["Core/Navigation"] = function()
         end
     
         self._nextTabOrder = 0
+        self:_updateCompactCanvas()
+        self.Container.CanvasPosition = Vector2.zero
     end
     
     function Navigation:SetPalette(
@@ -8604,6 +9557,10 @@ __modules["Core/Navigation"] = function()
         if self._destroyed then return end
     
         self._destroyed = true
+        if self._sizeConnection then
+            self._sizeConnection:Disconnect()
+            self._sizeConnection = nil
+        end
     
         self:ClearTabs()
     
@@ -10100,6 +11057,7 @@ __modules["Core/Tab"] = function()
         _label: TextLabel,
         _icon: ImageLabel,
         _indicator: Frame,
+        _compact: boolean,
         _hovered: boolean,
         _destroyed: boolean,
         _palette: Theme.Palette,
@@ -10224,6 +11182,7 @@ __modules["Core/Tab"] = function()
             Visible = false,
         }, Content) :: ScrollingFrame
     
+        Page:SetAttribute("AstralFlowCompact", false)
         UI.Padding(Page, 14, 14, 14, 14)
     
         UI.List(Page, {
@@ -10242,6 +11201,7 @@ __modules["Core/Tab"] = function()
             _label = Label,
             _icon = Icon,
             _indicator = Indicator,
+            _compact = false,
             _hovered = false,
             _destroyed = false,
             _palette = Palette,
@@ -10274,6 +11234,24 @@ __modules["Core/Tab"] = function()
         Self:_updateVisual(false)
     
         return Self
+    end
+    
+    -- Reuse the existing button/page; changing navigation direction never
+    -- recreates content or changes selection.
+    function Tab:_setCompact(Compact: boolean, Width: number)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self.Page:SetAttribute("AstralFlowCompact", Compact)
+        local Padding = self.Page:FindFirstChildOfClass("UIPadding")
+        if Padding then
+            local Inset = UDim.new(0, if Compact then 10 else 14)
+            Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
+            Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
+        end
+        self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
+        self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
+        self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+        self:_updateVisual(false)
     end
     
     function Tab:_updateVisual(Animated: boolean)
@@ -10332,10 +11310,9 @@ __modules["Core/Tab"] = function()
         Apply(self._indicator, {
             BackgroundColor3 = Palette.Accent,
             BackgroundTransparency = if Selected then 0 else 1,
-            Size = UDim2.fromOffset(
-                3,
-                if Selected then 20 else 0
-            ),
+            Size = if self._compact
+                then UDim2.fromOffset(if Selected then 24 else 0, 3)
+                else UDim2.fromOffset(3, if Selected then 20 else 0),
         })
     end
     
@@ -10650,6 +11627,7 @@ __modules["Core/Window"] = function()
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
+    local FloatingToggle = __require("Core/FloatingToggle")
     local KeybindValue = __require("Core/KeybindValue")
     local KeybindManager = __require("Core/KeybindManager")
     local InteractionManager=__require("Core/InteractionManager")
@@ -10668,11 +11646,17 @@ __modules["Core/Window"] = function()
         Parent: Instance?,
         Size: Vector2?,
         MinSize: Vector2?,
+        MaxSize: Vector2?,
+        Responsive: boolean?,
+        FloatingToggle: FloatingToggle.Config?,
         Accent: Color3?,
         Theme: string?,
         MaxVisibleNotifications: number?,
     }
     
+    export type FloatingToggleConfig = FloatingToggle.Config
+    export type FloatingToggleOptions = FloatingToggle.Options
+    export type FloatingToggleSettings = FloatingToggle.Settings
     export type TabConfig = Navigation.TabConfig
     export type NotificationConfig = NotificationManager.NotificationConfig
     
@@ -10706,13 +11690,24 @@ __modules["Core/Window"] = function()
     	_connections: { RBXScriptConnection },
     	_normalPosition: UDim2,
     	_normalSize: UDim2,
+        _responsive: boolean,
+        _compact: boolean,
+        _floatingToggle: FloatingToggle.FloatingToggleObject?,
+        _floatingToggleSettings: FloatingToggle.Settings,
+        _savedFloatingTogglePosition: Vector2?,
+        _preferredNormalPosition: UDim2,
+        _preferredNormalSize: UDim2,
+        _lastViewport: Vector2,
+        _viewportConnection: RBXScriptConnection?,
+        _geometryTarget: {Position: UDim2, Size: UDim2}?,
     	_minimumSize: Vector2,
-    	_maximumSize: Vector2,
+    	_maximumSize: Vector2?,
     	_collapsedHeight: number,
     	_resizeHandle: TextButton,
     	_minimizeButton: TextButton,
     	_maximizeButton: TextButton,
     	_titleBar: Frame,
+        _controlsFrame: Frame,
         _titleIcon: ImageLabel,
         _iconName: string?,
         _toggleKey: Enum.KeyCode?,
@@ -10738,8 +11733,44 @@ __modules["Core/Window"] = function()
     }, Window))
     
     local HEADER_HEIGHT = 54
+    local COMPACT_BREAKPOINT = 560
+    local COMPACT_NAV_HEIGHT = 60
+    local SIDEBAR_WIDTH = 180
     local DEFAULT_SIZE = Vector2.new(680, 440)
     local DEFAULT_MIN = Vector2.new(430, 300)
+    
+    -- Validate before creating GUI instances or registering keybinds.
+    local function ValidateSize(Value: any, Name: string): Vector2
+        assert(typeof(Value) == "Vector2", "[AstralFlow] Window " .. Name .. " must be a Vector2")
+        assert(
+            Value.X > 0 and Value.X < math.huge and Value.Y > 0 and Value.Y < math.huge,
+            "[AstralFlow] Window " .. Name .. " dimensions must be finite and positive"
+        )
+        return Value
+    end
+    
+    local function ValidateConstraints(MinSize: any, MaxSize: any): (Vector2, Vector2?)
+        local Minimum = ValidateSize(MinSize, "MinSize")
+        local Maximum = if MaxSize == nil then nil else ValidateSize(MaxSize, "MaxSize")
+        if Maximum then
+            assert(Maximum.X >= Minimum.X and Maximum.Y >= Minimum.Y,
+                "[AstralFlow] Window MaxSize must be at least MinSize on both axes")
+        end
+        return Minimum, Maximum
+    end
+    
+    local function ResolveSizeConfig(Config: Config): (Vector2, Vector2, Vector2?)
+        local Minimum, Maximum = ValidateConstraints(
+            if Config.MinSize == nil then DEFAULT_MIN else Config.MinSize, Config.MaxSize)
+        local Requested = if Config.Size == nil then DEFAULT_SIZE else ValidateSize(Config.Size, "Size")
+    
+        local Size = Vector2.new(
+            math.clamp(Requested.X, Minimum.X, if Maximum then Maximum.X else math.huge),
+            math.clamp(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else math.huge)
+        )
+        return Size, Minimum, Maximum
+    end
+    
     
     local make = UI.Create
     local corner = UI.Corner
@@ -10781,6 +11812,43 @@ __modules["Core/Window"] = function()
     	)
     end
     
+    -- The viewport is the hard upper bound for an interactive resize.
+    -- When the available area is smaller than the configured minimum,
+    -- temporarily lower the effective minimum without changing configuration.
+    local function ClampResizeAxis(Requested: number, Minimum: number, Maximum: number?, Available: number): number
+        local Upper = math.min(math.max(1, Available), Maximum or math.huge)
+        local Lower = math.min(Minimum, Upper)
+        return math.clamp(Requested, Lower, Upper)
+    end
+    
+    -- A camera may temporarily have no valid viewport during initialization.
+    local function CurrentViewport(): Vector2
+        local Camera = workspace.CurrentCamera
+        if Camera then
+            local Size = Camera.ViewportSize
+            if Size.X > 0 and Size.Y > 0 then return Size end
+        end
+        return Vector2.new(1280, 720)
+    end
+    
+    local function ConstrainSize(Requested: Vector2, Minimum: Vector2, Maximum: Vector2?): Vector2
+        return Vector2.new(
+            math.clamp(Requested.X, Minimum.X, if Maximum then Maximum.X else math.huge),
+            math.clamp(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else math.huge)
+        )
+    end
+    
+    local function FitSize(Requested: Vector2, Minimum: Vector2, Maximum: Vector2?, Viewport: Vector2): Vector2
+        return Vector2.new(
+            ClampResizeAxis(Requested.X, Minimum.X, if Maximum then Maximum.X else nil, Viewport.X),
+            ClampResizeAxis(Requested.Y, Minimum.Y, if Maximum then Maximum.Y else nil, Viewport.Y)
+        )
+    end
+    
+    local function OffsetVector(Value: UDim2): Vector2
+        return Vector2.new(Value.X.Offset, Value.Y.Offset)
+    end
+    
     function Window:_connect(signal: RBXScriptSignal, fn: (...any) -> ())
     	table.insert(self._connections, signal:Connect(fn))
     end
@@ -10790,11 +11858,34 @@ __modules["Core/Window"] = function()
     end
     
     function Window:_viewport(): Vector2
-    	local camera = workspace.CurrentCamera
-    	if camera then
-    		return camera.ViewportSize
-    	end
-    	return Vector2.new(1280, 720)
+        return CurrentViewport()
+    end
+    
+    -- Layout follows the displayed width, not the input device or orientation.
+    -- Pages, components, and selected tabs retain their original identity.
+    function Window:_updateResponsiveLayout(): boolean
+        if self.IsClosed then return false end
+        local Compact = self._responsive and self.Root.Size.X.Offset < COMPACT_BREAKPOINT
+        if self._compact == Compact then return false end
+        self._compact = Compact
+        self.Root:SetAttribute("AstralFlowCompact", Compact)
+        self._controlsFrame.Size = UDim2.fromOffset(if Compact then 144 else 102, if Compact then 44 else 30)
+        self._controlsFrame.Position = UDim2.new(1, if Compact then -10 else -15, 0, HEADER_HEIGHT / 2)
+        for _, Button in self._controls do
+            Button.Size = if Compact then UDim2.fromOffset(44, 44) else UDim2.fromOffset(30, 30)
+        end
+        self._resizeHandle.Size = if Compact then UDim2.fromOffset(40, 40) else UDim2.fromOffset(22, 22)
+        self:SetIcon(self._iconName)
+        self.Sidebar.Size = if Compact then UDim2.new(1, 0, 0, COMPACT_NAV_HEIGHT)
+            else UDim2.new(0, SIDEBAR_WIDTH, 1, 0)
+        self._separator.Position = if Compact then UDim2.new(0, 0, 1, -1) else UDim2.new(1, -1, 0, 0)
+        self._separator.Size = if Compact then UDim2.new(1, 0, 0, 1) else UDim2.new(0, 1, 1, 0)
+        self.Content.Position = if Compact then UDim2.fromOffset(0, COMPACT_NAV_HEIGHT)
+            else UDim2.fromOffset(SIDEBAR_WIDTH, 0)
+        self.Content.Size = if Compact then UDim2.new(1, 0, 1, -COMPACT_NAV_HEIGHT)
+            else UDim2.new(1, -SIDEBAR_WIDTH, 1, 0)
+        self._navigation:_setCompact(Compact)
+        return true
     end
     
     function Window:_applyBounds()
@@ -10815,6 +11906,8 @@ __modules["Core/Window"] = function()
     	if not self.IsMaximized and not self.IsMinimized then
     		self._normalPosition = self.Root.Position
     		self._normalSize = self.Root.Size
+            self._preferredNormalPosition = self._normalPosition
+            self._preferredNormalSize = self._normalSize
     	end
     end
     
@@ -11021,8 +12114,11 @@ __modules["Core/Window"] = function()
         local Left = if Data then 54 else 20
         self._title.Position = UDim2.fromOffset(Left, 8)
         self._subtitle.Position = UDim2.fromOffset(Left, 29)
-        self._title.Size = UDim2.new(1, -166 - (Left - 20), 0, 22)
-        self._subtitle.Size = UDim2.new(1, -166 - (Left - 20), 0, 14)
+        local Reserved = if self._compact then 184 else 166
+        self._title.Size = UDim2.new(1, -Reserved - (Left - 20), 0, 22)
+        self._subtitle.Size = UDim2.new(1, -Reserved - (Left - 20), 0, 14)
+        self._title.TextTruncate = if self._compact then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None
+        self._subtitle.TextTruncate = self._title.TextTruncate
     end
     
     function Window:_updateControl(
@@ -11057,6 +12153,7 @@ __modules["Core/Window"] = function()
     	end
     
     	local palette = self._palette
+        if self._floatingToggle then self._floatingToggle:SetPalette(palette) end
     
         Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
     	Animation.Play(self.Root, {
@@ -11156,6 +12253,124 @@ __modules["Core/Window"] = function()
     end
     
     
+    -- Floating-toggle settings are retained even when no pill is mounted.
+    function Window:_mountFloatingToggle()
+        local Settings = table.clone(self._floatingToggleSettings)
+        Settings.Enabled = true
+        local Pill = FloatingToggle.new(self.Gui, Settings, self._palette,
+            function() self:Toggle() end,
+            function()
+                return not self.IsClosed and not self:_isModalLocked()
+                    and not DialogOverlay._hasMountedModal() and not KeybindManager._isRecording()
+            end, self._savedFloatingTogglePosition)
+        self._floatingToggle = Pill
+        Pill._onDestroyed = function()
+            if self._floatingToggle == Pill then
+                self._savedFloatingTogglePosition = Pill._preferredPosition
+                self._floatingToggle = nil
+                self._floatingToggleSettings.Enabled = false
+            end
+        end
+    end
+    
+    function Window:IsFloatingToggleEnabled(): boolean
+        local Pill = self._floatingToggle
+        return not self.IsClosed and Pill ~= nil and not Pill:IsDestroyed()
+    end
+    
+    function Window:GetFloatingToggleConfig(): FloatingToggle.Settings
+        local Settings = table.clone(self._floatingToggleSettings)
+        Settings.Enabled = self:IsFloatingToggleEnabled()
+        return Settings
+    end
+    
+    function Window:SetFloatingToggleEnabled(Enabled: boolean): boolean
+        if self.IsClosed then return false end
+        assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Enabled must be a boolean")
+        if self:IsFloatingToggleEnabled() == Enabled then return false end
+        if Enabled then
+            local Old = self._floatingToggle
+            if Old then self._savedFloatingTogglePosition = Old._preferredPosition end
+            self:_mountFloatingToggle()
+        else
+            local Pill = self._floatingToggle
+            if Pill then
+                self._savedFloatingTogglePosition = Pill._preferredPosition
+                self._floatingToggle = nil
+                Pill:Destroy()
+            end
+        end
+        self._floatingToggleSettings.Enabled = Enabled
+        return true
+    end
+    
+    function Window:GetFloatingToggleText(): string
+        return self._floatingToggleSettings.Text
+    end
+    
+    function Window:SetFloatingToggleText(Text: string?): boolean
+        if self.IsClosed then return false end
+        -- Reuse creation validation, including non-blank text and nil fallback.
+        local Resolved = FloatingToggle.ResolveConfig({Text = Text}, false, self._title.Text, self._iconName).Text
+        if Resolved == self._floatingToggleSettings.Text then return false end
+        self._floatingToggleSettings.Text = Resolved
+        if self._floatingToggle then self._floatingToggle:_setText(Resolved) end
+        return true
+    end
+    
+    function Window:GetFloatingToggleIcon(): string
+        return self._floatingToggleSettings.Icon
+    end
+    
+    function Window:SetFloatingToggleIcon(Name: string?): boolean
+        if self.IsClosed then return false end
+        local Resolved = FloatingToggle.ResolveConfig({Icon = Name}, false, self._title.Text, self._iconName).Icon
+        if Resolved == self._floatingToggleSettings.Icon then return false end
+        self._floatingToggleSettings.Icon = Resolved
+        if self._floatingToggle then self._floatingToggle:_setIcon(Resolved) end
+        return true
+    end
+    
+    function Window:IsFloatingToggleDraggable(): boolean
+        return self._floatingToggleSettings.Draggable
+    end
+    
+    function Window:SetFloatingToggleDraggable(Enabled: boolean): boolean
+        if self.IsClosed then return false end
+        assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Draggable must be a boolean")
+        if self._floatingToggleSettings.Draggable == Enabled then return false end
+        self._floatingToggleSettings.Draggable = Enabled
+        if self._floatingToggle then self._floatingToggle:_setDraggable(Enabled) end
+        return true
+    end
+    
+    -- Effective top-left position in ScreenGui-local pixels; nil when unmounted.
+    function Window:GetFloatingTogglePosition(): Vector2?
+        local Pill = self._floatingToggle
+        return if Pill and not Pill:IsDestroyed() then Pill:_position() else nil
+    end
+    
+    function Window:SetFloatingTogglePosition(Position: Vector2): boolean
+        if self.IsClosed then return false end
+        assert(typeof(Position) == "Vector2", "[AstralFlow] FloatingToggle Position must be a Vector2")
+        assert(math.abs(Position.X) < math.huge and math.abs(Position.Y) < math.huge,
+            "[AstralFlow] FloatingToggle Position must be finite")
+        local Pill = self._floatingToggle
+        if Pill and not Pill:IsDestroyed() then return Pill:_setPreferredPosition(Position) end
+        if self._savedFloatingTogglePosition == Position then return false end
+        self._savedFloatingTogglePosition = Position
+        return true
+    end
+    
+    function Window:ResetFloatingTogglePosition(): boolean
+        if self.IsClosed then return false end
+        local Pill = self._floatingToggle
+        if Pill and not Pill:IsDestroyed() then return Pill:_setPreferredPosition(nil) end
+        if self._savedFloatingTogglePosition == nil then return false end
+        self._savedFloatingTogglePosition = nil
+        return true
+    end
+    
     -- Visibility is independent of minimization, maximization and destruction.
     function Window:IsVisible(): boolean
         return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
@@ -11163,6 +12378,7 @@ __modules["Core/Window"] = function()
     
     function Window:Show(): boolean
         if self.IsClosed or self:IsVisible() then return false end
+        if self._floatingToggle then self._floatingToggle:_cancelGesture() end
         self.Gui.Enabled = true
         self.Root.Visible = true
         return true
@@ -11172,6 +12388,7 @@ __modules["Core/Window"] = function()
         if self.IsClosed or not self:IsVisible() or self:_isModalLocked() then return false end
         InteractionManager.CancelWithin(self.Root)
         self:_cancelGesture()
+        if self._floatingToggle then self._floatingToggle:_cancelGesture() end
         self.Root.Visible = false
     
         -- Release only input focus belonging to this window.
@@ -11227,54 +12444,254 @@ __modules["Core/Window"] = function()
         return self:Toggle()
     end
     
-    function Window:Minimize()
-    	if self.IsClosed or self.IsMinimized then
-    		return
-    	end
-    	if self.IsMaximized then
-    		self:Restore()
-    	end
-    	self:_rememberNormal()
-    	self.IsMinimized = true
+    -- Canonical normal geometry is updated by normal gestures, never by
+    -- sampling an intermediate minimize/maximize/restore tween.
+    -- Resolve against explicit candidate bounds before mutating configuration.
+    function Window:_resolveNormalGeometry(Requested: Vector2?, minimum: Vector2, maximum: Vector2?): (UDim2, UDim2)
+        local viewport = self:_viewport()
+        local sourceSize = if self._responsive then self._preferredNormalSize else self._normalSize
+        local sourcePosition = if self._responsive and Requested == nil
+            then self._preferredNormalPosition else self._normalPosition
+        local size = FitSize(Requested or OffsetVector(sourceSize), minimum, maximum, viewport)
+        local position = clampToViewport(OffsetVector(sourcePosition), size, viewport)
+        return UDim2.fromOffset(position.X, position.Y), UDim2.fromOffset(size.X, size.Y)
+    end
+    
+    function Window:_normalGeometry(Requested: Vector2?): (UDim2, UDim2)
+        return self:_resolveNormalGeometry(Requested, self._minimumSize, self._maximumSize)
+    end
+    
+    -- Shared state targets used by explicit state changes and viewport refits.
+    function Window:_collapsedGeometry(Position: UDim2, Size: UDim2): (UDim2, UDim2)
+        local Height = self._collapsedHeight
+        if self._responsive then
+            Height = math.min(Height, math.max(1, self:_viewport().Y))
+        end
+        return Position, UDim2.fromOffset(Size.X.Offset, Height)
+    end
+    
+    function Window:_maximizedGeometry(): (UDim2, UDim2)
+        local viewport = self:_viewport()
+        local marginX = math.min(12, math.max(0, (viewport.X - 1) / 2))
+        local marginY = math.min(12, math.max(0, (viewport.Y - 1) / 2))
+        return UDim2.fromOffset(marginX, marginY),
+            UDim2.fromOffset(math.max(1, viewport.X - marginX * 2), math.max(1, viewport.Y - marginY * 2))
+    end
+    
+    function Window:_animateGeometry(Position: UDim2, Size: UDim2)
+        self._geometryTarget = {Position = Position, Size = Size}
+        -- Both properties are always supplied, so a new state replaces the
+        -- previous geometry tween without interrupting unrelated theme tweens.
+        self:_tween(self.Root, {Position = Position, Size = Size})
+    end
+    
+    function Window:_finishGeometry()
+        local Target = self._geometryTarget
+        self._geometryTarget = nil
+        if Target and (
+            Animation.IsAnimating(self.Root)
+            or self.Root.Position ~= Target.Position
+            or self.Root.Size ~= Target.Size
+        ) then
+            Animation.Cancel(self.Root)
+            self.Root.Position = Target.Position
+            self.Root.Size = Target.Size
+            self.Root.BackgroundColor3 = self._palette.Background
+        end
+    end
+    
+    -- Actual offset dimensions (including an in-progress geometry animation).
+    function Window:GetSize(): Vector2
+        return Vector2.new(self.Root.Size.X.Offset, self.Root.Size.Y.Offset)
+    end
+    
+    -- Saved normal-state dimensions, independent of minimized/maximized display.
+    function Window:GetNormalSize(): Vector2
+        return Vector2.new(self._normalSize.X.Offset, self._normalSize.Y.Offset)
+    end
+    
+    -- Apply resolved normal geometry without changing visibility or window state.
+    function Window:_setNormalGeometry(Position: UDim2, Size: UDim2): boolean
+        if self._normalPosition == Position and self._normalSize == Size then return false end
+    
         InteractionManager.CancelWithin(self.Root)
-    	self._cancelGesture()
-    	self._body.Visible = false
-    	self._resizeHandle.Visible = false
-    	self._minimizeButton.Text = "+"
-    	self:_tween(self.Root, { Size = UDim2.fromOffset(self.Root.AbsoluteSize.X, self._collapsedHeight) })
-    	self:_disposeActiveDialog("Minimized")
+        self._cancelGesture()
+        self._normalPosition = Position
+        self._normalSize = Size
+    
+        -- A maximized window retains its full viewport geometry and active tween.
+        if self.IsMaximized then return true end
+    
+        -- Cancel any pending state transition before writing new geometry.
+        self:_finishGeometry()
+        if self.IsMinimized then
+            Position, Size = self:_collapsedGeometry(Position, Size)
+        end
+        self.Root.Position = Position
+        self.Root.Size = Size
+        return true
+    end
+    
+    function Window:SetSize(Size: Vector2): boolean
+        if self.IsClosed then return false end
+        local Requested = ValidateSize(Size, "Size")
+        local Position, Resolved = self:_normalGeometry(Requested)
+        local Changed = self:_setNormalGeometry(Position, Resolved)
+        if Changed then
+            -- Explicit sizing replaces the saved preference with the achieved size.
+            self._preferredNormalPosition = Position
+            self._preferredNormalSize = Resolved
+        end
+        return Changed
+    end
+    
+    -- Refit the canonical normal geometry and the currently displayed state.
+    -- The preferred geometry, visibility, and state flags are never overwritten.
+    function Window:_refitViewport(): boolean
+        if self.IsClosed or not self._responsive then return false end
+        local Position, Size = self:_normalGeometry()
+        local NormalChanged = self._normalPosition ~= Position or self._normalSize ~= Size
+        local DisplayPosition, DisplaySize = Position, Size
+        if self.IsMaximized then
+            DisplayPosition, DisplaySize = self:_maximizedGeometry()
+        elseif self.IsMinimized then
+            DisplayPosition, DisplaySize = self:_collapsedGeometry(Position, Size)
+        end
+        local Target = self._geometryTarget
+        local DisplayChanged = self.Root.Position ~= DisplayPosition or self.Root.Size ~= DisplaySize
+            or (Target ~= nil and (Target.Position ~= DisplayPosition or Target.Size ~= DisplaySize))
+        if not NormalChanged and not DisplayChanged then return false end
+    
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        self._normalPosition, self._normalSize = Position, Size
+        -- A viewport change supersedes any old state-animation target immediately.
+        self:_finishGeometry()
+        self.Root.Position = DisplayPosition
+        self.Root.Size = DisplaySize
+        return true
+    end
+    
+    -- Deduplicate viewport events (including camera replacements of equal size).
+    function Window:_onViewportChanged(): boolean
+        if self.IsClosed or not self._responsive then return false end
+        local Viewport = self:_viewport()
+        if Viewport.X <= 0 or Viewport.Y <= 0 or Viewport == self._lastViewport then return false end
+        self._lastViewport = Viewport
+        -- Even if geometry still fits, an active pointer's coordinate space changed.
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        self:_refitViewport()
+        return true
+    end
+    
+    function Window:_bindViewportCamera()
+        local Previous = self._viewportConnection
+        if Previous then Previous:Disconnect() end
+        self._viewportConnection = nil
+        if self.IsClosed or not self._responsive then return end
+        local Camera = workspace.CurrentCamera
+        if not Camera then return end
+        local function Refresh()
+            if self.IsClosed or workspace.CurrentCamera ~= Camera then return end
+            local Viewport = Camera.ViewportSize
+            if Viewport.X <= 0 or Viewport.Y <= 0 then return end
+            self:_onViewportChanged()
+        end
+        self._viewportConnection = Camera:GetPropertyChangedSignal("ViewportSize"):Connect(Refresh)
+        Refresh()
+    end
+    
+    -- Configured bounds, not the temporarily reduced viewport-effective bounds.
+    function Window:GetMinSize(): Vector2
+        return self._minimumSize
+    end
+    
+    function Window:GetMaxSize(): Vector2?
+        return self._maximumSize
+    end
+    
+    function Window:GetSizeConstraints(): (Vector2, Vector2?)
+        return self._minimumSize, self._maximumSize
+    end
+    
+    -- Atomically validate and resolve both bounds before updating either one.
+    -- nil MaxSize removes the configured upper limit; the viewport still applies.
+    function Window:SetSizeConstraints(MinSize: Vector2, MaxSize: Vector2?): boolean
+        if self.IsClosed then return false end
+        local Minimum, Maximum = ValidateConstraints(MinSize, MaxSize)
+        if self._minimumSize == Minimum and self._maximumSize == Maximum then return false end
+    
+        local Position, Size = self:_resolveNormalGeometry(nil, Minimum, Maximum)
+        self._minimumSize = Minimum
+        self._maximumSize = Maximum
+        local Preferred = ConstrainSize(OffsetVector(self._preferredNormalSize), Minimum, Maximum)
+        self._preferredNormalSize = UDim2.fromOffset(Preferred.X, Preferred.Y)
+    
+        if not self:_setNormalGeometry(Position, Size) then
+            -- A changed constraint invalidates the active gesture even when
+            -- the window already happens to fit within the new bounds.
+            InteractionManager.CancelWithin(self.Root)
+            self._cancelGesture()
+        end
+        return true
+    end
+    
+    function Window:SetMinSize(Size: Vector2): boolean
+        return self:SetSizeConstraints(Size, self._maximumSize)
+    end
+    
+    function Window:SetMaxSize(Size: Vector2?): boolean
+        return self:SetSizeConstraints(self._minimumSize, Size)
+    end
+    
+    function Window:Minimize()
+        if self.IsClosed or self.IsMinimized then return end
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        local Position, Size = self:_normalGeometry()
+        self.IsMaximized = false
+        self.IsMinimized = true
+        self._body.Visible = false
+        self._resizeHandle.Visible = false
+        self._minimizeButton.Text = "+"
+        self._maximizeButton.Text = "□"
+        if self._responsive then
+            self._normalPosition, self._normalSize = Position, Size
+        end
+        local DisplayPosition, DisplaySize = self:_collapsedGeometry(Position, Size)
+        self:_animateGeometry(DisplayPosition, DisplaySize)
+        self:_disposeActiveDialog("Minimized")
     end
     
     function Window:Maximize()
-    	if self.IsClosed or self.IsMaximized then
-    		return
-    	end
-    	if self.IsMinimized then
-    		self:Restore()
-    	end
-    	self:_rememberNormal()
-    	self.IsMaximized = true
-        self:_cancelGesture()
-    	self._maximizeButton.Text = "❐"
-    	self._resizeHandle.Visible = false
-    	local viewport = self:_viewport()
-    	self:_tween(self.Root, {
-    		Position = UDim2.fromOffset(12, 12),
-    		Size = UDim2.fromOffset(math.max(200, viewport.X - 24), math.max(HEADER_HEIGHT + 40, viewport.Y - 24)),
-    	})
+        if self.IsClosed or self.IsMaximized then return end
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        self.IsMinimized = false
+        self.IsMaximized = true
+        self._body.Visible = true
+        self._resizeHandle.Visible = false
+        self._minimizeButton.Text = "−"
+        self._maximizeButton.Text = "❐"
+        local Position, Size = self:_maximizedGeometry()
+        self:_animateGeometry(Position, Size)
     end
     
     function Window:Restore()
-    	if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then
-    		return
-    	end
-    	self.IsMinimized = false
-    	self.IsMaximized = false
-    	self._body.Visible = true
-    	self._resizeHandle.Visible = true
-    	self._minimizeButton.Text = "−"
-    	self._maximizeButton.Text = "□"
-    	self:_tween(self.Root, { Position = self._normalPosition, Size = self._normalSize })
+        if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then return end
+        InteractionManager.CancelWithin(self.Root)
+        self._cancelGesture()
+        local Position, Size = self:_normalGeometry()
+        self.IsMinimized = false
+        self.IsMaximized = false
+        self._normalPosition = Position
+        self._normalSize = Size
+        self._body.Visible = true
+        self._resizeHandle.Visible = true
+        self._minimizeButton.Text = "−"
+        self._maximizeButton.Text = "□"
+        self:_animateGeometry(Position, Size)
     end
     
     function Window:Close()
@@ -11283,6 +12700,15 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        local Pill = self._floatingToggle
+        self._floatingToggle = nil
+        self._floatingToggleSettings.Enabled = false
+        self._savedFloatingTogglePosition = nil
+        if Pill then Pill:Destroy() end
+        local ViewportConnection = self._viewportConnection
+        if ViewportConnection then ViewportConnection:Disconnect() end
+        self._viewportConnection = nil
+        self._geometryTarget = nil
         InteractionManager.CancelWithin(self.Root)
         local OnClosed = self._onClosed
         self._onClosed = nil
@@ -11323,8 +12749,13 @@ __modules["Core/Window"] = function()
     
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
+        local size, minimum, maximum = ResolveSizeConfig(config)
+        assert(config.Responsive == nil or type(config.Responsive) == "boolean",
+            "[AstralFlow] Window Responsive must be a boolean")
+        local responsive = config.Responsive ~= false
         assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
     
+        local FloatingSettings = FloatingToggle.ResolveConfig(config.FloatingToggle, UserInputService.TouchEnabled, config.Title, config.Icon)
         local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
     
         local themeName = config.Theme or "Dark"
@@ -11334,11 +12765,13 @@ __modules["Core/Window"] = function()
     		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
     	end
     	assert(requestedParent:IsA("PlayerGui") or requestedParent:IsA("CoreGui"), "Window Parent must be PlayerGui or CoreGui")
-    	local minimum = config.MinSize or DEFAULT_MIN
-    	local size = config.Size or DEFAULT_SIZE
-    	size = Vector2.new(math.max(minimum.X, size.X), math.max(minimum.Y, size.Y))
-    	local viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(1280, 720)
-    	local centered = clampToViewport((viewport - size) / 2, size, viewport)
+        local viewport = CurrentViewport()
+        local preferredSize = size
+        local preferredPosition = clampToViewport((viewport - size) / 2, size, viewport)
+        if responsive then
+            size = FitSize(preferredSize, minimum, maximum, viewport)
+        end
+        local centered = clampToViewport((viewport - size) / 2, size, viewport)
         local Accepted, InitialConflicts = KeybindManager._planAssignment(ToggleKey, nil)
         assert(Accepted, "[AstralFlow] Window toggle key conflicts with an existing binding")
     	local gui = make("ScreenGui", {
@@ -11357,6 +12790,8 @@ __modules["Core/Window"] = function()
     		BorderSizePixel = 0,
     		ClipsDescendants = true,
     	}, gui) :: Frame
+        root:SetAttribute("AstralFlowResponsive", responsive)
+        root:SetAttribute("AstralFlowCompact", false)
     	corner(root, 12)
     	local rootStroke = UI.Stroke(
     		root,
@@ -11491,13 +12926,24 @@ __modules["Core/Window"] = function()
     		_connections = {} :: { RBXScriptConnection },
     		_normalPosition = root.Position,
     		_normalSize = root.Size,
+            _responsive = responsive,
+            _compact = false,
+            _floatingToggle = nil :: FloatingToggle.FloatingToggleObject?,
+            _floatingToggleSettings = FloatingSettings,
+            _savedFloatingTogglePosition = nil :: Vector2?,
+            _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
+            _preferredNormalSize = UDim2.fromOffset(preferredSize.X, preferredSize.Y),
+            _lastViewport = viewport,
+            _viewportConnection = nil :: RBXScriptConnection?,
+            _geometryTarget = nil :: {Position: UDim2, Size: UDim2}?,
     		_minimumSize = minimum,
-    		_maximumSize = size,
+    		_maximumSize = maximum,
     		_collapsedHeight = HEADER_HEIGHT,
     		_resizeHandle = grip,
     		_minimizeButton = minimize,
     		_maximizeButton = maximize,
     		_titleBar = header,
+            _controlsFrame = controls,
             _titleIcon = titleIcon,
             _iconName = nil :: string?,
             _toggleKey = ToggleKey,
@@ -11523,6 +12969,7 @@ __modules["Core/Window"] = function()
     	}, Window)
     
         self:SetIcon(config.Icon)
+        if FloatingSettings.Enabled then self:_mountFloatingToggle() end
     
         local dragStart: Vector2? = nil
         local dragPosition: Vector2? = nil
@@ -11549,6 +12996,7 @@ __modules["Core/Window"] = function()
             if Kind~="Drag" and Kind~="Resize" then return false end
             if not CanGesture() or (Kind=="Resize" and self.IsMinimized) then return false end
             if not InteractionManager.Claim(self,Pointer,Touch,self._cancelGesture,CanGesture) then return false end
+            self:_finishGeometry()
             if Kind=="Drag" then
                 dragging=true
                 dragStart=Point
@@ -11556,7 +13004,7 @@ __modules["Core/Window"] = function()
             else
                 resizing=true
                 resizeStart=Point
-                resizeSize=root.AbsoluteSize
+                resizeSize=Vector2.new(root.Size.X.Offset,root.Size.Y.Offset)
             end
             return true
         end
@@ -11566,12 +13014,26 @@ __modules["Core/Window"] = function()
                 local delta=current-dragStart
                 local nextPos=clampToViewport(dragPosition+delta,root.AbsoluteSize,self:_viewport())
                 root.Position=UDim2.fromOffset(nextPos.X,nextPos.Y)
-                self:_rememberNormal()
+                if not self.IsMinimized then
+                    -- Moving an automatically fitted window changes its position,
+                    -- not the preferred size it will recover on a larger viewport.
+                    self._normalPosition=root.Position
+                    self._preferredNormalPosition=root.Position
+                end
             elseif resizing and resizeStart and resizeSize then
                 local delta=current-resizeStart
-                local maxSize=self:_viewport()-Vector2.new(root.Position.X.Offset,root.Position.Y.Offset)
-                local nextWidth=math.clamp(resizeSize.X+delta.X,math.min(minimum.X,maxSize.X),math.max(minimum.X,maxSize.X))
-                local nextHeight=math.clamp(resizeSize.Y+delta.Y,math.min(minimum.Y,maxSize.Y),math.max(minimum.Y,maxSize.Y))
+                local viewport=self:_viewport()
+                -- Preserve the upper-left anchor unless it is outside the viewport.
+                local position=Vector2.new(
+                    math.clamp(root.Position.X.Offset,0,math.max(0,viewport.X-1)),
+                    math.clamp(root.Position.Y.Offset,0,math.max(0,viewport.Y-1))
+                )
+                local available=viewport-position
+                local maximum=self._maximumSize
+                local minimum=self._minimumSize
+                local nextWidth=ClampResizeAxis(resizeSize.X+delta.X,minimum.X,if maximum then maximum.X else nil,available.X)
+                local nextHeight=ClampResizeAxis(resizeSize.Y+delta.Y,minimum.Y,if maximum then maximum.Y else nil,available.Y)
+                root.Position=UDim2.fromOffset(position.X,position.Y)
                 root.Size=UDim2.fromOffset(nextWidth,nextHeight)
                 self:_rememberNormal()
             end
@@ -11593,7 +13055,13 @@ __modules["Core/Window"] = function()
                 Internal:_beginWindowGesture(Kind,Input,T==Enum.UserInputType.Touch,Point(Input))
             end
         end
-        self:_connect(header.InputBegan,function(Input) Begin("Drag",Input) end)
+        self:_connect(header.InputBegan,function(Input)
+            -- Header control presses must not become title-bar drags.
+            local P=Point(Input)
+            local C,S=controls.AbsolutePosition,controls.AbsoluteSize
+            if P.X>=C.X and P.X<C.X+S.X and P.Y>=C.Y and P.Y<C.Y+S.Y then return end
+            Begin("Drag",Input)
+        end)
         self:_connect(grip.InputBegan,function(Input) Begin("Resize",Input) end)
         self:_connect(UserInputService.InputChanged,function(Input)
             if Input.UserInputType==Enum.UserInputType.MouseMovement or Input.UserInputType==Enum.UserInputType.Touch then
@@ -11603,11 +13071,11 @@ __modules["Core/Window"] = function()
         self:_connect(UserInputService.InputEnded,function(Input)
             Internal:_endWindowGesture(Input,Input.UserInputType==Enum.UserInputType.MouseButton1)
         end)
-    	self:_connect(minimize.MouseButton1Click, function()
+    	self:_connect(minimize.Activated, function()
     		if self:_isModalLocked() then return end
     		if self.IsMinimized then self:Restore() else self:Minimize() end
     	end)
-    	self:_connect(maximize.MouseButton1Click, function()
+    	self:_connect(maximize.Activated, function()
     		if self:_isModalLocked() then return end
     		if self.IsMaximized then self:Restore() else self:Maximize() end
     	end)
@@ -11637,6 +13105,17 @@ __modules["Core/Window"] = function()
     	end
     
     
+        if self._responsive then
+            self:_connect(root:GetPropertyChangedSignal("Size"), function()
+                self:_updateResponsiveLayout()
+            end)
+            self:_updateResponsiveLayout()
+            self:_connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+                self:_bindViewportCamera()
+            end)
+            self:_bindViewportCamera()
+        end
+    
         local Cleared = KeybindManager._applyReplacements(InitialConflicts)
         KeybindManager._registerWindow(self)
         if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
@@ -11657,6 +13136,7 @@ __modules["Overlays/Dialog"] = function()
     local GuiService = game:GetService("GuiService")
     
     local InteractionManager=__require("Core/InteractionManager")
+    local TextEntry=__require("Utilities/TextEntry")
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     
@@ -11816,6 +13296,7 @@ __modules["Overlays/Dialog"] = function()
     	Input: TextBox?,
     	InputAction: TextButton?,
     	OptionRows: { TextButton },
+        Refit: (() -> ())?,
     }
     
     -- Object type
@@ -11830,7 +13311,7 @@ __modules["Overlays/Dialog"] = function()
     			IconColor: Color3?,
     			Width: number,
     
-    			Root: Frame?,
+    			Root: (Frame | ScrollingFrame)?,
     			_layer: Frame?,
     			_overlayScreen: ScreenGui?,
     			_ownerScreen: ScreenGui?,
@@ -12440,7 +13921,7 @@ __modules["Overlays/Dialog"] = function()
     		return
     	end
     
-    	Root.Size = UDim2.fromOffset(self.Width, 0)
+    	if not Visuals.Refit then Root.Size = UDim2.fromOffset(self.Width, 0) end
     	Visuals.Title.Text = self.Title
     	Visuals.Description.Text = self.Description
     	Visuals.Description.Visible = self.Description ~= ""
@@ -12456,6 +13937,7 @@ __modules["Overlays/Dialog"] = function()
     	for _, Apply in ipairs(Visuals.ThemeBindings) do
     		Apply(self._palette)
     	end
+        if Visuals.Refit then Visuals.Refit() end
     end
     
     function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
@@ -12514,23 +13996,35 @@ __modules["Overlays/Dialog"] = function()
     	Offset.Value = 12
     	Offset.Parent = Layer
     
-    	local Root = UI.Create("Frame", {
+        local Responsive = Owner:GetAttribute("AstralFlowResponsive") == true
+        -- Responsive roots keep the same child paths and support vertical overflow.
+        -- Legacy/opt-out owners retain their original Frame and auto-height mode.
+    	local Root = UI.Create(if Responsive then "ScrollingFrame" else "Frame", {
     		Name = "Dialog",
     		AnchorPoint = Vector2.new(0.5, 0.5),
     		Size = UDim2.fromOffset(self.Width, 0),
-    		AutomaticSize = Enum.AutomaticSize.Y,
+    		AutomaticSize = if Responsive then Enum.AutomaticSize.None else Enum.AutomaticSize.Y,
     		BorderSizePixel = 0,
     		Active = true,
     		ZIndex = 2,
-    	}, Layer) :: Frame
+    	}, Layer) :: (Frame | ScrollingFrame)
+        if Root:IsA("ScrollingFrame") then
+            Root.CanvasSize = UDim2.fromOffset(0, 0)
+            Root.ScrollingDirection = Enum.ScrollingDirection.Y
+            Root.ScrollBarThickness = 0
+            Root.ScrollingEnabled = false
+            Root.ScrollBarImageColor3 = Palette.Muted
+            Root.ClipsDescendants = true
+        end
     	self.Root = Root
     	UI.Corner(Root, 10)
     	local Stroke = UI.Stroke(Root, Palette.Border)
     	UI.Padding(Root, 16, 16, 16, 16)
-    	UI.List(Root, { Padding = UDim.new(0, 12) })
+    	local RootLayout = UI.List(Root, { Padding = UDim.new(0, 12) })
     	Bind(function(P)
     		Root.BackgroundColor3 = P.Surface
     		Stroke.Color = P.Border
+            if Root:IsA("ScrollingFrame") then Root.ScrollBarImageColor3 = P.Muted end
     	end)
     
     	local Header = UI.Create("Frame", {
@@ -12778,10 +14272,11 @@ __modules["Overlays/Dialog"] = function()
     
     	-- Lots of custom actions stack rather than shrinking to unusable widths.
     	local Horizontal = #Buttons <= 3
-    	UI.List(Actions, {
+    	local ActionLayout = UI.List(Actions, {
     		FillDirection = if Horizontal then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical,
     		Padding = UDim.new(0, 8),
     	})
+        local ActionButtons: {TextButton} = {}
     	for Index, Button in ipairs(Buttons) do
     		local Count = #Buttons
     		local Action = UI.Create("TextButton", {
@@ -12795,6 +14290,7 @@ __modules["Overlays/Dialog"] = function()
     			Active = not Button.Disabled,
     			LayoutOrder = Index,
     		}, Actions) :: TextButton
+            table.insert(ActionButtons, Action)
     		if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then InputAction = Action end
     		table.insert(self._connections, Action.Activated:Connect(function()
     			self:_activateAction(Index)
@@ -12839,14 +14335,66 @@ __modules["Overlays/Dialog"] = function()
     		ThemeBindings = Bindings,
     		Backdrop = Backdrop, Offset = Offset,
     		Input = InputField, InputAction = InputAction, OptionRows = OptionRows,
+            Refit = nil,
     	}
     
     	local function Recenter()
     		if self._destroyed then return end
     		local Center = Owner.AbsolutePosition + Owner.AbsoluteSize / 2
     		- Layer.AbsolutePosition
+            if Responsive then
+                local Bounds = Layer.AbsoluteSize
+                local Half = Root.AbsoluteSize / 2
+                if Bounds.X > 0 and Bounds.Y > 0 then
+                    Center = Vector2.new(
+                        math.clamp(Center.X, math.min(Half.X, Bounds.X/2), math.max(Bounds.X-Half.X, Bounds.X/2)),
+                        math.clamp(Center.Y + Offset.Value, math.min(Half.Y, Bounds.Y/2), math.max(Bounds.Y-Half.Y, Bounds.Y/2))
+                    )
+                    Root.Position = UDim2.fromOffset(Center.X, Center.Y)
+                    return
+                end
+            end
     		Root.Position = UDim2.fromOffset(Center.X, Center.Y + Offset.Value)
     	end
+        local function Refit()
+            if self._destroyed or not Root:IsA("ScrollingFrame") then return end
+            local Bounds = Layer.AbsoluteSize
+            if Bounds.X <= 0 or Bounds.Y <= 0 then return end
+            local Compact = Owner:GetAttribute("AstralFlowCompact") == true or Bounds.X < 560
+            local Width = math.min(self.Width, math.max(1, Bounds.X - 16))
+            if Compact and Owner.AbsoluteSize.X > 0 then
+                Width = math.min(Width, math.max(1, Owner.AbsoluteSize.X - 16))
+            end
+            local HeaderHeight = if Compact then 44 else 28
+            Header.Size = UDim2.new(1, 0, 0, HeaderHeight)
+            Close.Size = UDim2.fromOffset(HeaderHeight, HeaderHeight)
+            local Left = if Icon.Visible then 34 else 0
+            local Right = if Config.ShowCloseButton then HeaderHeight + 4 else 0
+            Title.Position = UDim2.fromOffset(Left, if Compact then 8 else 0)
+            Title.Size = UDim2.new(1, -Left - Right, 0, 28)
+            Icon.Position = UDim2.fromOffset(0, if Compact then 10 else 2)
+            if InputField then InputField.Size = UDim2.new(1, 0, 0, if Compact then 44 else 36) end
+            for _, Row in OptionRows do
+                Row.Size = UDim2.new(1, 0, 0, if Compact then 44 else 32)
+            end
+            local Across = #Buttons <= 3 and (not Compact or Width >= 300 or #Buttons <= 2)
+            ActionLayout.FillDirection = if Across then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+            for _, Action in ActionButtons do
+                local Height = if Compact then 44 else 34
+                local Count = #Buttons
+                Action.Size = if Across then UDim2.new(1 / Count, -8 * (Count - 1) / Count, 0, Height)
+                    else UDim2.new(1, 0, 0, Height)
+            end
+            local FullHeight = RootLayout.AbsoluteContentSize.Y + 32
+            local Height = math.min(FullHeight, math.max(1, Bounds.Y - 16))
+            Root.Size = UDim2.fromOffset(Width, Height)
+            Root.CanvasSize = UDim2.fromOffset(0, FullHeight)
+            Root.ScrollingEnabled = FullHeight > Height
+            Root.ScrollBarThickness = if Root.ScrollingEnabled then 3 else 0
+            if not Root.ScrollingEnabled then Root.CanvasPosition = Vector2.zero end
+            Recenter()
+        end
+        if Responsive and self._visuals then self._visuals.Refit = Refit end
     	local function Track(Connection: RBXScriptConnection)
     		table.insert(self._connections, Connection)
     	end
@@ -12863,6 +14411,11 @@ __modules["Overlays/Dialog"] = function()
     				Field:ReleaseFocus()
     			end
     		end))
+    		TextEntry.Watch(Field,function()
+    			return TopDialog()==self and self._state=="Visible" and Field.TextEditable
+    		end,function()
+    			if Field:IsFocused() then Field:ReleaseFocus(false) end
+    		end,Track)
     		Track(Field.Destroying:Connect(function()
     			task.defer(function() self:Destroy() end)
     		end))
@@ -12880,8 +14433,14 @@ __modules["Overlays/Dialog"] = function()
     		end
     	end))
     	Track(Owner:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
-    	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+    	Track(Owner:GetPropertyChangedSignal("AbsoluteSize"):Connect(if Responsive then Refit else Recenter))
     	Track(Layer:GetPropertyChangedSignal("AbsolutePosition"):Connect(Recenter))
+        if Responsive then
+            Track(Owner:GetAttributeChangedSignal("AstralFlowCompact"):Connect(Refit))
+            Track(Layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(Refit))
+            Track(RootLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(Refit))
+            Track(Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(Recenter))
+        end
     	Track(Owner.Destroying:Connect(function()
     		self:Destroy()
     	end))
@@ -12947,7 +14506,7 @@ __modules["Overlays/Dialog"] = function()
     	local Focused = UserInputService:GetFocusedTextBox()
     	if Focused then Focused:ReleaseFocus() end
     	if not self._destroyed then
-    		Recenter()
+            if Responsive then Refit() else Recenter() end
     		self:_animate(false)
     	end
     end
@@ -15176,6 +16735,7 @@ __modules["Overlays/Popup"] = function()
     local Icons = __require("Utilities/Icons")
     local Animation = __require("Utilities/Tween")
     local Dialog = __require("Overlays/Dialog")
+    local InteractionManager = __require("Core/InteractionManager")
     
     local InputService = game:GetService("UserInputService")
     local TweenService = game:GetService("TweenService")
@@ -15253,7 +16813,6 @@ __modules["Overlays/Popup"] = function()
         Point: Vector2,
         Position: Vector2,
         Size: Vector2,
-        Pointer: InputObject?,
     }
     type PopupView = {
         Gui: ScreenGui,
@@ -15755,12 +17314,35 @@ __modules["Overlays/Popup"] = function()
     end
     
     local function Refit(Self: PopupObject, View: PopupView)
-        local Position = Self._settings.Position
-        if not Position then return end -- A not-yet-moved, centered popup stays centered.
         local Bounds = Viewport(View)
         if Bounds.X <= 0 or Bounds.Y <= 0 then return end
-        local Size = Self._settings.Size
-        Place(Self, View, ClampPosition(Position, Size, Bounds), Size)
+        local Settings = Self._settings
+        local Size = Vector2.new(math.min(Settings.Size.X, Bounds.X), math.min(Settings.Size.Y, Bounds.Y))
+        View.Panel.Size = UDim2.fromOffset(Size.X, Size.Y)
+        if Settings.Position then
+            local Position = ClampPosition(Settings.Position, Size, Bounds)
+            Settings.Position = Position
+            View.Panel.AnchorPoint = Vector2.zero
+            View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
+        else
+            View.Panel.AnchorPoint = Vector2.new(.5,.5)
+            View.Panel.Position = UDim2.fromScale(.5,.5)
+        end
+        local Compact = Bounds.X < 560
+        View.Close.Position = UDim2.new(1, if Compact then -44 else -40, 0, if Compact then 2 else 6)
+        View.Close.Size = if Compact then UDim2.fromOffset(40,40) else UDim2.fromOffset(32,32)
+        View.DragRegion.Size = UDim2.new(1, if Compact then -46 else -42, 1, 0)
+        View.Footer.Position = UDim2.new(0,14,1,if Compact then -58 else -46)
+        View.Footer.Size = UDim2.new(1,if Settings.Resizable then (if Compact then -56 else -42) else -28,0,if Compact then 52 else 40)
+        View.Body.Size = UDim2.new(1,-28,1,if #Settings.Buttons>0 then (if Compact then -115 else -103) else -61)
+        for _, Action in View.Actions do
+            Action.Button.Size = UDim2.fromOffset(132,if Compact then 44 else 32)
+            if Action.Icon then Action.Icon.Position = UDim2.fromOffset(9,if Compact then 15 else 9) end
+        end
+        if View.Grip then
+            View.Grip.Position = UDim2.new(1,if Compact then -34 else -22,1,if Compact then -34 else -20)
+            View.Grip.Size = if Compact then UDim2.fromOffset(32,32) else UDim2.fromOffset(19,17)
+        end
     end
     
     local function AnimateOpen(Self: PopupObject, View: PopupView)
@@ -15772,8 +17354,13 @@ __modules["Overlays/Popup"] = function()
         end
     end
     
-    local function ReleaseView(View: PopupView)
+    local function CancelGesture(Self: PopupObject, View: PopupView)
         View.Gesture = nil
+        InteractionManager.Release(Self)
+    end
+    
+    local function ReleaseView(Self: PopupObject, View: PopupView)
+        CancelGesture(Self, View)
         Untrack(View)
         Animation.Cancel(View.Scale)
         for _, Connection in ipairs(View.Connections) do Connection:Disconnect() end
@@ -15797,7 +17384,8 @@ __modules["Overlays/Popup"] = function()
         return true
     end
     
-    function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: InputObject?): boolean
+    -- nil is the legacy mouse gesture seam; a non-nil pointer identifies a touch.
+    function Popup._beginGesture(self: PopupObject, Kind: GestureKind, Point: Vector2, Pointer: any?): boolean
         local View = self._view
         if not View or View.Gesture or not CanInteract(self, View) then return false end
         local Settings = self._settings
@@ -15811,17 +17399,21 @@ __modules["Overlays/Popup"] = function()
     
         local Bounds = Viewport(View)
         if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
+        if not InteractionManager.Claim(self, Pointer or self, Pointer ~= nil,
+            function() CancelGesture(self, View) end,
+            function() return CanInteract(self, View) end) then
+            return false
+        end
         Animation.Cancel(View.Scale)
         View.Scale.Scale = 1
         Raise(View)
-        local Size = Settings.Size
+        local Size = Vector2.new(View.Panel.Size.X.Offset, View.Panel.Size.Y.Offset)
         local BasePosition = Settings.Position or (Bounds - Size) / 2
         View.Gesture = {
             Kind = Kind,
             Point = Point,
             Position = BasePosition,
             Size = Size,
-            Pointer = Pointer,
         }
         return true
     end
@@ -15830,27 +17422,30 @@ __modules["Overlays/Popup"] = function()
         local View = self._view
         local Gesture = if View then View.Gesture else nil
         if not View or not Gesture then return false end
-        if not CanInteract(self, View) then
-            View.Gesture = nil
+        if not CanInteract(self, View) or not InteractionManager.IsOwner(self) then
+            CancelGesture(self, View)
             return false
         end
         local Bounds = Viewport(View)
         if Bounds.X <= 0 or Bounds.Y <= 0 then return false end
         local Delta = Point - Gesture.Point
         if Gesture.Kind == "Drag" then
-            Place(self, View, ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds), Gesture.Size)
+            local Position = ClampPosition(Gesture.Position + Delta, Gesture.Size, Bounds)
+            self._settings.Position = Position
+            View.Panel.AnchorPoint = Vector2.zero
+            View.Panel.Position = UDim2.fromOffset(Position.X, Position.Y)
         else
             local Minimum = self._settings.MinSize
             local Maximum = self._settings.MaxSize
             local Position = ClampPosition(Gesture.Position, Minimum, Bounds)
             local Available = Bounds - Position
             local Limit = Vector2.new(
-                math.max(Minimum.X, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
-                math.max(Minimum.Y, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
+                math.max(1, math.min(Available.X, if Maximum then Maximum.X else math.huge)),
+                math.max(1, math.min(Available.Y, if Maximum then Maximum.Y else math.huge))
             )
             local Size = Vector2.new(
-                math.clamp(Gesture.Size.X + Delta.X, Minimum.X, Limit.X),
-                math.clamp(Gesture.Size.Y + Delta.Y, Minimum.Y, Limit.Y)
+                math.clamp(Gesture.Size.X + Delta.X, math.min(Minimum.X, Limit.X), Limit.X),
+                math.clamp(Gesture.Size.Y + Delta.Y, math.min(Minimum.Y, Limit.Y), Limit.Y)
             )
             Place(self, View, Position, Size)
         end
@@ -15859,7 +17454,23 @@ __modules["Overlays/Popup"] = function()
     
     function Popup._endGesture(self: PopupObject)
         local View = self._view
-        if View then View.Gesture = nil end
+        if View then CancelGesture(self, View) end
+    end
+    
+    -- Real input and deterministic tests share the same ownership routing.
+    function Popup._movePointerGesture(self: PopupObject, Pointer: any, MouseMovement: boolean, Point: Vector2): boolean
+        if not InteractionManager.MatchesMove(self, Pointer, MouseMovement) then return false end
+        return self:_updateGesture(Point)
+    end
+    
+    function Popup._endPointerGesture(self: PopupObject, Pointer: any, MouseRelease: boolean): boolean
+        if not InteractionManager.MatchesEnd(self, Pointer, MouseRelease) then return false end
+        self:_endGesture()
+        return true
+    end
+    
+    function Popup._isGesturing(self: PopupObject): boolean
+        return InteractionManager.IsOwner(self)
     end
     
     local function InputPoint(Input: InputObject): Vector2
@@ -15877,7 +17488,9 @@ __modules["Overlays/Popup"] = function()
             table.insert(Wired, Signal:Connect(Callback))
         end
         local function FocusOnPress(Input: InputObject)
-            if IsPress(Input) then Self:BringToFront() end
+            if IsPress(Input) and (not InteractionManager.IsBusy() or InteractionManager.IsOwner(Self)) then
+                Self:BringToFront()
+            end
         end
         Connect(View.Panel.InputBegan, FocusOnPress)
         Connect(View.Header.InputBegan, FocusOnPress)
@@ -15885,7 +17498,6 @@ __modules["Overlays/Popup"] = function()
         Connect(View.Footer.InputBegan, FocusOnPress)
         Connect(View.DragRegion.InputBegan, function(Input: InputObject)
             if not IsPress(Input) then return end
-            Self:BringToFront()
             local Point = InputPoint(Input)
             local Pointer = if Input.UserInputType == Enum.UserInputType.Touch then Input else nil
             Self:_beginGesture("Drag", Point, Pointer)
@@ -15899,25 +17511,13 @@ __modules["Overlays/Popup"] = function()
             end)
         end
         Connect(InputService.InputChanged, function(Input: InputObject)
-            local Gesture = View.Gesture
-            if not Gesture then return end
-            if Gesture.Pointer then
-                if Input ~= Gesture.Pointer then return end
-            elseif Input.UserInputType ~= Enum.UserInputType.MouseMovement then
-                return
+            local Kind = Input.UserInputType
+            if Kind == Enum.UserInputType.Touch or Kind == Enum.UserInputType.MouseMovement then
+                Self:_movePointerGesture(Input, Kind == Enum.UserInputType.MouseMovement, InputPoint(Input))
             end
-            Self:_updateGesture(InputPoint(Input))
         end)
         Connect(InputService.InputEnded, function(Input: InputObject)
-            local Gesture = View.Gesture
-            if not Gesture then return end
-            if (Gesture.Pointer and Input == Gesture.Pointer)
-                or (not Gesture.Pointer and Input.UserInputType == Enum.UserInputType.MouseButton1) then
-                Self:_endGesture()
-            end
-        end)
-        Connect(InputService.WindowFocusReleased, function()
-            Self:_endGesture()
+            Self:_endPointerGesture(Input, Input.UserInputType == Enum.UserInputType.MouseButton1)
         end)
         Connect(View.Gui:GetPropertyChangedSignal("AbsoluteSize"), function()
             Self:_endGesture()
@@ -15931,7 +17531,7 @@ __modules["Overlays/Popup"] = function()
         if not View or not CanInteract(self, View) then return false end
         if not self._settings.Animations then return self:Close() end
     
-        View.Gesture = nil
+        CancelGesture(self, View)
         View.Closing = true
         Animation.Cancel(View.Scale)
         local Tween = TweenService:Create(View.Scale, Animation.Presets.Fast, {Scale = 0.96})
@@ -16014,7 +17614,7 @@ __modules["Overlays/Popup"] = function()
                 if self._view == View then
                     -- The engine is already destroying this GUI.
                     self._view = nil
-                    ReleaseView(View)
+                    ReleaseView(self, View)
                     self:Destroy()
                 end
             end))
@@ -16030,7 +17630,7 @@ __modules["Overlays/Popup"] = function()
         if not Ok then
             local View = self._view
             self._view = nil
-            if View then ReleaseView(View) end
+            if View then ReleaseView(self, View) end
             Gui:Destroy()
             error(Error, 2)
         end
@@ -16180,7 +17780,7 @@ __modules["Overlays/Popup"] = function()
         end
         self._state = "Hidden"
         if View then
-            View.Gesture = nil
+            CancelGesture(self, View)
             Untrack(View)
             Animation.Cancel(View.Scale)
             View.Scale.Scale = 1
@@ -16217,7 +17817,7 @@ __modules["Overlays/Popup"] = function()
         local View = Self._view
         Self._view = nil
         if View then
-            ReleaseView(View)
+            ReleaseView(Self, View)
             View.Gui:Destroy()
         end
     
@@ -16498,8 +18098,66 @@ __modules["Utilities/Instance"] = function()
     		Parent
     	) :: UIListLayout
     end
+    -- Component layout follows the owning tab's compact attribute.
+    -- Standalone components without a tab retain legacy dimensions.
+    function UI.CompactHost(Parent: Instance): Instance?
+        local Current: Instance? = Parent
+        while Current do
+            if Current:GetAttribute("AstralFlowCompact") ~= nil then return Current end
+            Current = Current.Parent
+        end
+        return nil
+    end
     
     return UI
+end
+
+-- Module: Utilities/TextEntry
+__modules["Utilities/TextEntry"] = function()
+    
+    -- Native keyboard completion and focus lifecycle shared by editable fields.
+    local UserInputService=game:GetService("UserInputService")
+    local InteractionManager=__require("Core/InteractionManager")
+    local TextEntry={}
+    
+    -- Route native keyboard Return through FocusLost's normal submission path.
+    -- The focus guard prevents a second submission if focus has already ended.
+    function TextEntry.ReturnPressed(Field: TextBox, Eligible: () -> boolean, Cancel: () -> ()): boolean
+        if not Field:IsFocused() then return false end
+        if not Eligible() then Cancel(); return false end
+        Field:ReleaseFocus(true)
+        return true
+    end
+    
+    function TextEntry.Watch(Field: TextBox, Eligible: () -> boolean, Cancel: () -> (), Track: (RBXScriptConnection) -> ())
+        local function Check()
+            if Field:IsFocused() and not Eligible() then Cancel() end
+        end
+        Track(Field.ReturnPressedFromOnScreenKeyboard:Connect(function()
+            TextEntry.ReturnPressed(Field,Eligible,Cancel)
+        end))
+        Track(Field.Focused:Connect(function()
+            if not Field:IsFocused() then return end
+            if not Eligible() then Cancel(); return end
+            -- Editing text must not leave a concurrent pointer gesture or scroll lock.
+            InteractionManager.CancelAll()
+        end))
+        Track(UserInputService.WindowFocusReleased:Connect(function()
+            if Field:IsFocused() then Cancel() end
+        end))
+        Track(Field.AncestryChanged:Connect(Check))
+        local Ancestor: Instance?=Field
+        while Ancestor do
+            if Ancestor:IsA("GuiObject") then
+                Track(Ancestor:GetPropertyChangedSignal("Visible"):Connect(Check))
+            elseif Ancestor:IsA("ScreenGui") then
+                Track(Ancestor:GetPropertyChangedSignal("Enabled"):Connect(Check))
+            end
+            Ancestor=Ancestor.Parent
+        end
+    end
+    
+    return TextEntry
 end
 
 -- Module: Utilities/Tween
@@ -18063,6 +19721,9 @@ __modules["init"] = function()
     
     export type WindowConfig = Window.Config
     export type WindowObject = Window.WindowObject
+    export type FloatingToggleConfig = Window.FloatingToggleConfig
+    export type FloatingToggleOptions = Window.FloatingToggleOptions
+    export type FloatingToggleSettings = Window.FloatingToggleSettings
     export type Palette = Theme.Palette
     export type DialogConfig = Window.DialogConfig
     export type DialogObject = Window.DialogObject
