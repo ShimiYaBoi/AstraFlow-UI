@@ -8504,6 +8504,7 @@ __modules["Core/HomeTab"] = function()
     
     local Navigation = __require("Core/Navigation")
     local Dashboard = __require("Home/Dashboard")
+    local PageManager = __require("Home/PageManager")
     local Configuration = __require("Home/Configuration")
     local ProviderManager = __require("Home/ProviderManager")
     local Environment = __require("Home/Providers/Environment")
@@ -8532,6 +8533,7 @@ __modules["Core/HomeTab"] = function()
         _dashboard: Dashboard.DashboardObject?,
         _settings: Settings?,
         _providers: ProviderManager.ManagerObject?,
+        _pageManager: PageManager.ManagerObject?,
     }, HomeTab))
     
     -- Called before the window allocates any GUI or changes shared registries.
@@ -8544,6 +8546,7 @@ __modules["Core/HomeTab"] = function()
         local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
         Object:_setDescription(Settings.Desc)
         local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
+        local Pages = if #Settings.Pages > 0 then PageManager.new(Object, Settings.Pages, Object._palette) else nil
         -- Identity is a separate banner provider, not a statistics card.
         local Keys: {string} = {}
         for _, Key in Settings.Stats do table.insert(Keys, Key) end
@@ -8554,6 +8557,7 @@ __modules["Core/HomeTab"] = function()
             _dashboard = Layout :: Dashboard.DashboardObject?,
             _settings = Settings :: Settings?,
             _providers = Providers :: ProviderManager.ManagerObject?,
+            _pageManager = Pages :: PageManager.ManagerObject?,
         }, HomeTab)
     
         -- Removing or clearing an existing statistics card stops its provider.
@@ -8570,13 +8574,16 @@ __modules["Core/HomeTab"] = function()
         -- cleared during bulk teardown. Runs even for direct Tab:Destroy().
         Object._onThemeChanged = function(Palette)
             Layout:_applyTheme(Palette)
+            if Pages then Pages:_applyTheme(Palette) end
         end
         Object._onDispose = function()
             Self._tab = nil
             Self._dashboard = nil
             Self._settings = nil
             Self._providers = nil
+            Self._pageManager = nil
             Providers:Destroy()
+            if Pages then Pages:Destroy() end
             Layout:Destroy()
         end
     
@@ -11268,6 +11275,7 @@ __modules["Core/Tab"] = function()
         _onDestroyed: (() -> ())?,
         _onDispose: (() -> ())?,
         _onThemeChanged: ((Theme.Palette) -> ())?,
+        _onSelectionChanged: ((boolean) -> ())?,
     }, Tab))
     
     function Tab.new(
@@ -11415,6 +11423,7 @@ __modules["Core/Tab"] = function()
             _onDestroyed = nil :: (() -> ())?,
             _onDispose = nil :: (() -> ())?,
             _onThemeChanged = nil :: ((Theme.Palette) -> ())?,
+            _onSelectionChanged = nil :: ((boolean) -> ())?,
         }, Tab)
     
         table.insert(
@@ -11600,7 +11609,8 @@ __modules["Core/Tab"] = function()
         if self._destroyed then return end
     
         self.IsSelected = Selected
-        self.Page.Visible = Selected
+        local OnSelectionChanged = self._onSelectionChanged
+        if OnSelectionChanged then OnSelectionChanged(Selected) else self.Page.Visible = Selected end
         self._palette = Palette
     
         self:_updateVisual(true)
@@ -11739,6 +11749,7 @@ __modules["Core/Tab"] = function()
         local OnDispose = self._onDispose
         self._onDispose = nil
         self._onThemeChanged = nil
+        self._onSelectionChanged = nil
         if OnDispose then OnDispose() end
     
         for _, Connection in self._connections do
@@ -13436,6 +13447,210 @@ __modules["Core/Window"] = function()
     return Window
 end
 
+-- Module: Home/ChangelogPage
+__modules["Home/ChangelogPage"] = function()
+    
+    -- AstralFlow UI | Home/ChangelogPage.lua
+    -- Presentation-only release notes, in the exact order supplied by Home.Pages.
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Configuration = __require("Home/Configuration")
+    
+    local ChangelogPage = {}
+    ChangelogPage.__index = ChangelogPage
+    
+    type Bullet = {Root: Frame, Dot: Frame, Label: TextLabel}
+    type Card = {
+        Root: Frame, Stroke: UIStroke, Title: TextLabel,
+        Tag: TextLabel?, Date: TextLabel?, Body: TextLabel?, Bullets: {Bullet},
+    }
+    export type RendererObject = typeof(setmetatable({} :: {
+        Root: Frame, _cards: {Card}, _empty: TextLabel?, _palette: Theme.Palette,
+        _compact: boolean, _destroyed: boolean, _width: number,
+        _connection: RBXScriptConnection?,
+    }, ChangelogPage))
+    
+    local function Present(Value: string?): boolean
+        return Value ~= nil and string.find(Value, "%S") ~= nil
+    end
+    
+    local function Label(Parent: Instance, Name: string, Value: string, Font: Enum.Font, Color: Color3): TextLabel
+        return UI.Create("TextLabel", {
+            Name = Name, Text = Value, TextColor3 = Color, Font = Font, TextSize = 13,
+            TextWrapped = true, RichText = false, TextTruncate = Enum.TextTruncate.None,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Parent) :: TextLabel
+    end
+    
+    local function Measure(Value: string, Size: number, Font: Enum.Font, Width: number): Vector2
+        return TextService:GetTextSize(Value, Size, Font, Vector2.new(math.max(1, Width), 1000000))
+    end
+    
+    -- Measure only at a known width. Use a little room for font rounding so
+    -- wrapped text never needs to be truncated to fit a fixed-height row.
+    local function Place(Text: TextLabel, X: number, Y: number, Width: number, Size: number, Inset: number?): number
+        local Pad = Inset or 0
+        Width = math.max(1, Width)
+        Text.TextSize = Size
+        local Bounds = Measure(Text.Text, Size, Text.Font, Width - Pad * 2)
+        local Height = math.max(Size + 4, math.ceil(Bounds.Y) + 4) + Pad * 2
+        Text.Position = UDim2.fromOffset(X, Y)
+        Text.Size = UDim2.fromOffset(Width, Height)
+        return Height
+    end
+    
+    local function MakeCard(Parent: Frame, Entry: Configuration.Entry, Index: number, P: Theme.Palette): Card
+        local Root = UI.Create("Frame", {
+            Name = "ChangelogEntry" .. Index, LayoutOrder = Index, Size = UDim2.new(1, 0, 0, 0),
+            BackgroundColor3 = P.Input, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.Corner(Root, 8)
+        local Stroke = UI.Stroke(Root, P.Border, 1, 0.35)
+        local Title = Label(Root, "Title", Entry.Title, Enum.Font.GothamBold, P.Text)
+        local Tag: TextLabel? = nil
+        if Present(Entry.Tag) then
+            Tag = Label(Root, "Tag", Entry.Tag :: string, Enum.Font.GothamMedium, P.Accent)
+            Tag.BackgroundTransparency = 0
+            Tag.TextXAlignment = Enum.TextXAlignment.Center
+            Tag.TextYAlignment = Enum.TextYAlignment.Center
+            UI.Corner(Tag, 5)
+            UI.Padding(Tag, 5, 5, 5, 5)
+        end
+        local Date: TextLabel? = nil
+        if Present(Entry.Date) then Date = Label(Root, "Date", Entry.Date :: string, Enum.Font.Gotham, P.Muted) end
+        local Body: TextLabel? = nil
+        if Present(Entry.Content) then Body = Label(Root, "Body", Entry.Content :: string, Enum.Font.Gotham, P.Text) end
+        local Bullets: {Bullet} = {}
+        for I, Change in Entry.Changes or {} do
+            local Row = UI.Create("Frame", {
+                Name = "Change" .. I, BackgroundTransparency = 1, BorderSizePixel = 0,
+            }, Root) :: Frame
+            local Dot = UI.Create("Frame", {
+                Name = "Bullet", Position = UDim2.fromOffset(1, 7), Size = UDim2.fromOffset(5, 5),
+                BackgroundColor3 = P.Accent, BorderSizePixel = 0,
+            }, Row) :: Frame
+            UI.Corner(Dot, 3)
+            table.insert(Bullets, {Root = Row, Dot = Dot, Label = Label(Row, "Text", Change, Enum.Font.Gotham, P.Text)})
+        end
+        return {Root = Root, Stroke = Stroke, Title = Title, Tag = Tag, Date = Date, Body = Body, Bullets = Bullets}
+    end
+    
+    function ChangelogPage:_layout()
+        if self._destroyed then return end
+        local Width = math.floor(self.Root.AbsoluteSize.X)
+        if Width <= 0 then Width = 240 end -- first layout before the page is mounted
+        self._width = Width
+        local Compact = self._compact
+        local Pad = if Compact then 10 else 14
+        local Inner = math.max(1, Width - Pad * 2)
+        local Gap = if Compact then 8 else 10
+        local Y = 0
+        local List = self.Root:FindFirstChildOfClass("UIListLayout")
+        if List then List.Padding = UDim.new(0, Gap) end
+        for I, C in self._cards do
+            local Top = Pad
+            Top += Place(C.Title, Pad, Top, Inner, if Compact then 14 else 15)
+            local Tag, Date = C.Tag, C.Date
+            if Tag or Date then
+                Top += 5
+                local TagHeight, DateHeight, TagWidth = 0, 0, 0
+                if Tag then
+                    local Needed = math.ceil(Measure(Tag.Text, 11, Tag.Font, 100000).X) + 16
+                    -- Long tags wrap instead of forcing the date or card offscreen.
+                    local MaxWidth = if Date then math.max(1, math.floor(Inner * 0.55)) else Inner
+                    TagWidth = math.min(math.max(36, Needed), MaxWidth)
+                    TagHeight = Place(Tag, Pad, Top, TagWidth, 11, 5)
+                end
+                if Date then
+                    local Offset = if Tag then TagWidth + 8 else 0
+                    Date.TextXAlignment = if Tag then Enum.TextXAlignment.Right else Enum.TextXAlignment.Left
+                    DateHeight = Place(Date, Pad + Offset, Top, math.max(1, Inner - Offset), 12)
+                end
+                Top += math.max(TagHeight, DateHeight)
+            end
+            if C.Body then
+                Top += 8
+                Top += Place(C.Body, Pad, Top, Inner, 13)
+            elseif #C.Bullets > 0 then
+                Top += 8
+                for J, B in C.Bullets do
+                    local Height = Place(B.Label, 14, 0, math.max(1, Inner - 14), 13)
+                    B.Root.Position = UDim2.fromOffset(Pad, Top)
+                    B.Root.Size = UDim2.fromOffset(Inner, Height)
+                    Top += Height
+                    if J < #C.Bullets then Top += 4 end
+                end
+            end
+            local Height = Top + Pad
+            C.Root.Size = UDim2.new(1, 0, 0, Height)
+            Y += Height
+            if I < #self._cards then Y += Gap end
+        end
+        if self._empty then Y = Place(self._empty, 0, 0, Width, 13) end
+        self.Root.Size = UDim2.new(1, 0, 0, Y)
+    end
+    
+    function ChangelogPage:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self:_layout()
+    end
+    
+    function ChangelogPage:_applyTheme(P: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = P
+        if self._empty then self._empty.TextColor3 = P.Muted end
+        for _, C in self._cards do
+            C.Root.BackgroundColor3 = P.Input
+            C.Stroke.Color = P.Border
+            C.Title.TextColor3 = P.Text
+            if C.Tag then
+                C.Tag.TextColor3 = P.Accent
+                C.Tag.BackgroundColor3 = P.Input:Lerp(P.Accent, 0.13)
+            end
+            if C.Date then C.Date.TextColor3 = P.Muted end
+            if C.Body then C.Body.TextColor3 = P.Text end
+            for _, B in C.Bullets do B.Dot.BackgroundColor3 = P.Accent; B.Label.TextColor3 = P.Text end
+        end
+    end
+    
+    function ChangelogPage.new(Parent: Frame, Entries: {Configuration.Entry}, P: Theme.Palette): RendererObject
+        local Root = UI.Create("Frame", {
+            Name = "ChangelogPage", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.List(Root, {Padding = UDim.new(0, 10)})
+        local Self = setmetatable({
+            Root = Root, _cards = {} :: {Card}, _empty = nil :: TextLabel?, _palette = P,
+            _compact = false, _destroyed = false, _width = -1, _connection = nil :: RBXScriptConnection?,
+        }, ChangelogPage)
+        for I, Entry in Entries do table.insert(Self._cards, MakeCard(Root, Entry, I, P)) end
+        if #Entries == 0 then Self._empty = Label(Root, "EmptyState", "No changelog entries yet.", Enum.Font.Gotham, P.Muted) end
+        Self:_applyTheme(P)
+        Self:_layout()
+        Self._connection = Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local Width = math.floor(Root.AbsoluteSize.X)
+            if Width > 0 and Width ~= Self._width then Self:_layout() end
+        end)
+        return Self
+    end
+    
+    function ChangelogPage:IsDestroyed(): boolean return self._destroyed end
+    
+    function ChangelogPage:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        if self._connection then self._connection:Disconnect(); self._connection = nil end
+        table.clear(self._cards)
+        self._empty = nil
+        self.Root:Destroy()
+    end
+    
+    return ChangelogPage
+end
+
 -- Module: Home/Configuration
 __modules["Home/Configuration"] = function()
     
@@ -13692,6 +13907,137 @@ __modules["Home/Configuration"] = function()
     end
     
     return Configuration
+end
+
+-- Module: Home/CustomPage
+__modules["Home/CustomPage"] = function()
+    
+    -- AstralFlow UI | Home/CustomPage.lua
+    -- Lazy, once-per-page Build execution. User GUI stays inside a dedicated host.
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    
+    local CustomPage = {}
+    CustomPage.__index = CustomPage
+    
+    export type State = "Pending" | "Scheduled" | "Building" | "Ready" | "Failed" | "Destroyed"
+    export type RendererObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        Host: Frame,
+        _status: TextLabel,
+        _name: string,
+        _build: ((Frame) -> ())?,
+        _state: State,
+        _thread: thread?,
+        _palette: Theme.Palette,
+        _compact: boolean,
+        _destroyed: boolean,
+    }, CustomPage))
+    
+    function CustomPage:GetState(): State return self._state end
+    function CustomPage:IsDestroyed(): boolean return self._destroyed end
+    
+    function CustomPage:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self._status.TextColor3 = if self._state == "Failed" then Palette.Error else Palette.Muted
+        -- Never overwrite colors/fonts/layout of user-created descendants.
+    end
+    
+    function CustomPage:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self.Root:SetAttribute("AstralFlowCompact", Compact)
+        if not self._destroyed and self.Host.Parent == self.Root then self.Host:SetAttribute("AstralFlowCompact", Compact) end
+    end
+    
+    function CustomPage:_fail(Reason: any)
+        if self._destroyed then return end
+        self._state = "Failed"
+        -- Remove partial output, including its instance-owned connections.
+        self.Host:Destroy()
+        -- A user Destroying listener may close the whole window.
+        if self._destroyed then return end
+        self._status.Text = "Unable to load custom content."
+        self._status.Visible = true
+        self:_applyTheme(self._palette)
+        warn("[AstralFlow] Home custom page '" .. self._name .. "' Build failed: " .. tostring(Reason))
+    end
+    
+    -- Schedule once, only when this internal page is first selected within Home.
+    -- Defer user work so CreateWindow, page navigation and sibling pages never wait
+    -- on the callback. A yielding callback owns the same host until teardown.
+    function CustomPage:Start(): boolean
+        if self._destroyed or self._state ~= "Pending" then return false end
+        self._state = "Scheduled"
+        local Build = self._build
+        self._build = nil
+        self._thread = task.defer(function()
+            if self._destroyed then return end
+            self._state = "Building"
+            local Ok, Err = pcall(function()
+                assert(Build ~= nil, "Missing custom Build callback")
+                Build(self.Host)
+            end)
+            self._thread = nil
+            if self._destroyed then return end
+            if not Ok then
+                self:_fail(Err)
+            elseif self.Host.Parent ~= self.Root then
+                self:_fail("Build removed its supplied frame")
+            else
+                self._state = "Ready"
+                self._status.Visible = false
+            end
+        end)
+        return true
+    end
+    
+    function CustomPage.new(Parent: Frame, Name: string, Build: (Frame) -> (), Palette: Theme.Palette): RendererObject
+        local Root = UI.Create("Frame", {
+            Name = "CustomPage", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.List(Root, {Padding = UDim.new(0, 8)})
+        Root:SetAttribute("AstralFlowCompact", false)
+        local Status = UI.Create("TextLabel", {
+            Name = "Status", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 36),
+            Text = "Loading custom content...", TextColor3 = Palette.Muted,
+            Font = Enum.Font.Gotham, TextSize = 13, RichText = false, TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Root) :: TextLabel
+        -- The caller owns this frame's internal layout. Offset-sized children or
+        -- their own layout can grow it; callers may also set an explicit height.
+        local Host = UI.Create("Frame", {
+            Name = "BuildHost", LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Root) :: Frame
+        Host:SetAttribute("AstralFlowCompact", false)
+        return setmetatable({
+            Root = Root, Host = Host, _status = Status, _name = Name,
+            _build = Build :: ((Frame) -> ())?, _state = "Pending" :: State,
+            _thread = nil :: thread?, _palette = Palette, _compact = false, _destroyed = false,
+        }, CustomPage)
+    end
+    
+    function CustomPage:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._state = "Destroyed"
+        self._build = nil
+        local Running = self._thread
+        self._thread = nil
+        -- Cancel deferred or suspended Build work, but a callback can destroy
+        -- its own window. Never cancel the currently executing coroutine.
+        if Running and Running ~= coroutine.running() and coroutine.status(Running) ~= "dead" then
+            pcall(task.cancel, Running)
+        end
+        self.Host:Destroy()
+        self.Root:Destroy()
+    end
+    
+    return CustomPage
 end
 
 -- Module: Home/Dashboard
@@ -14199,6 +14545,568 @@ __modules["Home/InformationCard"] = function()
     end
     
     return InformationCard
+end
+
+-- Module: Home/InformationPage
+__modules["Home/InformationPage"] = function()
+    
+    -- AstralFlow UI | Home/InformationPage.lua
+    -- Presentation-only page for literal, wrapped information text.
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    
+    local InformationPage = {}
+    InformationPage.__index = InformationPage
+    
+    export type RendererObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _body: TextLabel,
+        _stroke: UIStroke,
+        _empty: boolean,
+        _palette: Theme.Palette,
+        _compact: boolean,
+        _destroyed: boolean,
+        _width: number,
+        _connection: RBXScriptConnection?,
+    }, InformationPage))
+    
+    function InformationPage:_layout()
+        if self._destroyed then return end
+        local Width = math.floor(self.Root.AbsoluteSize.X)
+        if Width <= 0 then Width = 240 end
+        self._width = Width
+        local Pad = if self._compact then 10 else 14
+        local Inner = math.max(1, Width - Pad * 2)
+        local Body = self._body
+        local Bounds = TextService:GetTextSize(Body.Text, Body.TextSize, Body.Font, Vector2.new(Inner, 1000000))
+        local Height = math.max(Body.TextSize + 4, math.ceil(Bounds.Y) + 4)
+        Body.Position = UDim2.fromOffset(Pad, Pad)
+        Body.Size = UDim2.fromOffset(Inner, Height)
+        self.Root.Size = UDim2.new(1, 0, 0, Height + Pad * 2)
+    end
+    
+    function InformationPage:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self:_layout()
+    end
+    
+    function InformationPage:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.BackgroundColor3 = Palette.Input
+        self._stroke.Color = Palette.Border
+        self._body.TextColor3 = if self._empty then Palette.Muted else Palette.Text
+    end
+    
+    function InformationPage.new(Parent: Frame, Content: string, Palette: Theme.Palette): RendererObject
+        -- The Home configuration has already validated Content. Blank content
+        -- displays a quiet empty state instead of leaving a blank padded card.
+        local Empty = string.find(Content, "%S") == nil
+        local Root = UI.Create("Frame", {
+            Name = "InformationPage", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            BackgroundColor3 = Palette.Input, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.Corner(Root, 8)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.35)
+        local Body = UI.Create("TextLabel", {
+            Name = "Body", BackgroundTransparency = 1, BorderSizePixel = 0,
+            Text = if Empty then "No information provided." else Content,
+            TextColor3 = if Empty then Palette.Muted else Palette.Text,
+            Font = Enum.Font.Gotham, TextSize = 13, TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.None, RichText = false,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+        }, Root) :: TextLabel
+        local Self = setmetatable({
+            Root = Root, _body = Body, _stroke = Stroke, _empty = Empty,
+            _palette = Palette, _compact = false, _destroyed = false, _width = -1,
+            _connection = nil :: RBXScriptConnection?,
+        }, InformationPage)
+        Self:_applyTheme(Palette)
+        Self:_layout()
+        Self._connection = Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local Width = math.floor(Root.AbsoluteSize.X)
+            if Width > 0 and Width ~= Self._width then Self:_layout() end
+        end)
+        return Self
+    end
+    
+    function InformationPage:IsDestroyed(): boolean return self._destroyed end
+    
+    function InformationPage:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        if self._connection then self._connection:Disconnect(); self._connection = nil end
+        self.Root:Destroy()
+    end
+    
+    return InformationPage
+end
+
+-- Module: Home/PageManager
+__modules["Home/PageManager"] = function()
+    
+    -- AstralFlow UI | Home/PageManager.lua
+    -- Owns Home-only navigation and independently scrolling page shells.
+    local UserInputService = game:GetService("UserInputService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Tab = __require("Core/Tab")
+    local InteractionManager = __require("Core/InteractionManager")
+    local Dialog = __require("Overlays/Dialog")
+    local Configuration = __require("Home/Configuration")
+    local PageNavigation = __require("Home/PageNavigation")
+    local ChangelogPage = __require("Home/ChangelogPage")
+    local InformationPage = __require("Home/InformationPage")
+    local CustomPage = __require("Home/CustomPage")
+    
+    local PageManager = {}
+    PageManager.__index = PageManager
+    
+    export type Kind = "Overview" | "Changelog" | "Information" | "Custom"
+    export type Entry = {
+        Index: number, Name: string, Icon: string?, Kind: Kind,
+        Config: Configuration.Page?, Scroll: ScrollingFrame,
+        Content: Frame?, Placeholder: TextLabel?, Changelog: ChangelogPage.RendererObject?,
+        Information: InformationPage.RendererObject?, Custom: CustomPage.RendererObject?,
+    }
+    export type ManagerObject = typeof(setmetatable({} :: {
+        _tab: Tab.TabObject,
+        _pages: {Entry},
+        _navigation: PageNavigation.NavigationObject?,
+        _active: number,
+        _palette: Theme.Palette,
+        _connections: {RBXScriptConnection},
+        _selectionCallback: ((boolean) -> ())?,
+        _previousPosition: UDim2,
+        _previousSize: UDim2,
+        _destroyed: boolean,
+    }, PageManager))
+    
+    local function KindOf(Config: Configuration.Page): Kind
+        if Config.Entries ~= nil then return "Changelog" end
+        if Config.Content ~= nil then return "Information" end
+        return "Custom"
+    end
+    
+    local function MakePage(Parent: Instance, Config: Configuration.Page, Index: number, Palette: Theme.Palette): Entry
+        local Scroll = UI.Create("ScrollingFrame", {
+            Name = "HomeInternalPage" .. tostring(Index), BackgroundTransparency = 1, BorderSizePixel = 0,
+            Position = UDim2.fromOffset(0, 50), Size = UDim2.new(1, 0, 1, -50),
+            CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = true,
+            ScrollBarThickness = 3, ScrollBarImageColor3 = Palette.Accent, ScrollBarImageTransparency = 0.15,
+            VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar, ClipsDescendants = true, Visible = false,
+        }, Parent) :: ScrollingFrame
+        Scroll:SetAttribute("AstralFlowCompact", false)
+        UI.Padding(Scroll, 14, 14, 14, 14)
+        UI.List(Scroll, {Padding = UDim.new(0, 12)})
+        local Content = UI.Create("Frame", {
+            Name = "Content", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Scroll) :: Frame
+        UI.List(Content, {Padding = UDim.new(0, 8)})
+        local Changelog: ChangelogPage.RendererObject? = nil
+        local Information: InformationPage.RendererObject? = nil
+        local Custom: CustomPage.RendererObject? = nil
+        local Kind = KindOf(Config)
+        if Config.Entries ~= nil then
+            Changelog = ChangelogPage.new(Content, Config.Entries, Palette)
+        elseif Config.Content ~= nil then
+            Information = InformationPage.new(Content, Config.Content, Palette)
+        else
+            Custom = CustomPage.new(Content, Config.Name, assert(Config.Build), Palette)
+        end
+        return {Index = Index, Name = Config.Name, Icon = Config.Icon, Kind = Kind,
+            Config = Config, Scroll = Scroll, Content = Content, Placeholder = nil, Changelog = Changelog, Information = Information, Custom = Custom}
+    end
+    
+    local function EffectivelyVisible(Root: Instance): boolean
+        local Current: Instance? = Root
+        while Current do
+            if Current:IsA("GuiObject") and not Current.Visible then return false end
+            if Current:IsA("ScreenGui") and not Current.Enabled then return false end
+            Current = Current.Parent
+        end
+        return Root:IsDescendantOf(game)
+    end
+    
+    local function CancelWithin(Page: ScrollingFrame)
+        InteractionManager.CancelWithin(Page)
+        local Focused = UserInputService:GetFocusedTextBox()
+        if Focused and Focused:IsDescendantOf(Page) then Focused:ReleaseFocus() end
+    end
+    
+    function PageManager:_layout()
+        if self._destroyed then return end
+        local Nav = self._navigation
+        if not Nav then return end
+        local Compact = self._tab.Page:GetAttribute("AstralFlowCompact") == true
+        Nav:SetCompact(Compact)
+        local Top = Nav:GetInset()
+        for _, Entry in self._pages do
+            local Page = Entry.Scroll
+            Page.Position = UDim2.fromOffset(0, Top)
+            Page.Size = UDim2.new(1, 0, 1, -Top)
+            if Entry.Kind ~= "Overview" then
+                Page:SetAttribute("AstralFlowCompact", Compact)
+                if Entry.Changelog then Entry.Changelog:_setCompact(Compact) end
+                if Entry.Information then Entry.Information:_setCompact(Compact) end
+                if Entry.Custom then Entry.Custom:_setCompact(Compact) end
+                if self._destroyed then return end
+                local Padding = Page:FindFirstChildOfClass("UIPadding")
+                if Padding then
+                    local Inset = UDim.new(0, if Compact then 10 else 14)
+                    Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
+                    Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
+                end
+            end
+        end
+    end
+    
+    function PageManager:_syncVisibility()
+        if self._destroyed then return end
+        local Selected, ActiveIndex = self._tab.IsSelected, self._active
+        local function Current(): boolean
+            return not self._destroyed and self._tab.IsSelected == Selected and self._active == ActiveIndex
+        end
+        for Index, Entry in self._pages do
+            Entry.Scroll.Visible = Selected and Index == ActiveIndex
+            -- Visibility listeners may reenter selection or dispose the window.
+            if not Current() then return end
+        end
+        local Nav = self._navigation
+        if Nav then Nav:SetVisible(Selected) end
+        if Selected and Current() then
+            local Active = self._pages[ActiveIndex]
+            if Active and Active.Custom then Active.Custom:Start() end
+        end
+    end
+    
+    function PageManager:_setTabSelected(Selected: boolean)
+        if self._destroyed then return end
+        self:_syncVisibility()
+        if not self._destroyed and not Selected and not self._tab.IsSelected then
+            local Entry = self._pages[self._active]
+            if Entry then CancelWithin(Entry.Scroll) end
+        end
+    end
+    
+    function PageManager:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        local Nav = self._navigation
+        if Nav then Nav:_applyTheme(Palette) end
+        for _, Entry in self._pages do
+            if Entry.Kind ~= "Overview" then Entry.Scroll.ScrollBarImageColor3 = Palette.Accent end
+            if Entry.Placeholder then Entry.Placeholder.TextColor3 = Palette.Muted end
+            if Entry.Changelog then Entry.Changelog:_applyTheme(Palette) end
+            if Entry.Information then Entry.Information:_applyTheme(Palette) end
+            if Entry.Custom then Entry.Custom:_applyTheme(Palette) end
+        end
+    end
+    
+    function PageManager:GetPage(Index: number): Entry?
+        if self._destroyed or type(Index) ~= "number" or Index % 1 ~= 0 then return nil end
+        return self._pages[Index]
+    end
+    
+    function PageManager:GetPages(): {Entry}
+        return table.clone(self._pages)
+    end
+    
+    function PageManager:GetActivePage(): Entry?
+        return self:GetPage(self._active)
+    end
+    
+    function PageManager:GetActiveIndex(): number?
+        return if self._destroyed then nil else self._active
+    end
+    
+    -- Internal programmatic selection: valid even while Home is not the active tab.
+    -- Gesture-facing activation has a separate effective-visibility/modal guard.
+    function PageManager:Select(Index: number): boolean
+        local Target = self:GetPage(Index)
+        if not Target then return false end
+        if self._active == Index then return true end
+        local Previous = self._pages[self._active]
+        self._active = Index
+        self:_syncVisibility()
+        if self._destroyed then return false end
+        local Nav = self._navigation
+        if Nav and self._active == Index then Nav:SetSelected(Index) end
+        -- Never cancel a restored page if a visibility listener reentered selection.
+        if Previous and self._active ~= Previous.Index then CancelWithin(Previous.Scroll) end
+        return not self._destroyed and self._active == Index
+    end
+    
+    function PageManager:_activate(Index: number): boolean
+        local Nav = self._navigation
+        if self._destroyed or not self._tab.IsSelected or not Nav
+            or not EffectivelyVisible(Nav.Root) or Dialog._hasMountedModal() then return false end
+        return self:Select(Index)
+    end
+    
+    function PageManager.new(Object: Tab.TabObject, Pages: {Configuration.Page}, Palette: Theme.Palette): ManagerObject
+        assert(#Pages > 0 and not Object:IsDestroyed(), "[AstralFlow] Home page manager requires an active tab and pages")
+        local Parent = assert(Object.Page.Parent, "[AstralFlow] Home tab page is not mounted")
+        local Self = setmetatable({
+            _tab = Object, _pages = {} :: {Entry}, _navigation = nil :: PageNavigation.NavigationObject?,
+            _active = 1, _palette = Palette, _connections = {} :: {RBXScriptConnection},
+            _selectionCallback = nil :: ((boolean) -> ())?, _previousPosition = Object.Page.Position,
+            _previousSize = Object.Page.Size, _destroyed = false,
+        }, PageManager)
+        -- Index, not user-visible title, is the internal identity. A configured
+        -- page named Overview cannot replace the built-in dashboard.
+        table.insert(Self._pages, {Index = 1, Name = "Overview", Icon = "house", Kind = "Overview",
+            Config = nil, Scroll = Object.Page, Content = nil, Placeholder = nil, Changelog = nil, Information = nil, Custom = nil})
+        local Items: {PageNavigation.Item} = {{Name = "Overview", Icon = "house"}}
+        for _, Config in Pages do
+            local Entry = MakePage(Parent, Config, #Self._pages + 1, Palette)
+            table.insert(Self._pages, Entry)
+            table.insert(Items, {Name = Entry.Name, Icon = Entry.Icon})
+        end
+        Self._navigation = PageNavigation.new(Parent, Items, Palette, function(Index) return Self:_activate(Index) end)
+        local function Selected(Active: boolean) Self:_setTabSelected(Active) end
+        Self._selectionCallback = Selected
+        Object._onSelectionChanged = Selected
+        table.insert(Self._connections, Object.Page:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function() Self:_layout() end))
+        Self:_layout()
+        Self:_syncVisibility()
+        return Self
+    end
+    
+    function PageManager:IsDestroyed(): boolean return self._destroyed end
+    
+    function PageManager:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        local Object = self._tab
+        if Object._onSelectionChanged == self._selectionCallback then Object._onSelectionChanged = nil end
+        self._selectionCallback = nil
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections)
+        local Nav = self._navigation
+        self._navigation = nil
+        if Nav then Nav:Destroy() end
+        local Pages = self._pages
+        self._pages = {}
+        for _, Entry in Pages do
+            if Entry.Kind ~= "Overview" then
+                Entry.Scroll.Visible = false
+                CancelWithin(Entry.Scroll)
+                if Entry.Changelog then Entry.Changelog:Destroy() end
+                if Entry.Information then Entry.Information:Destroy() end
+                if Entry.Custom then Entry.Custom:Destroy() end
+                Entry.Scroll:Destroy()
+            end
+        end
+        if not Object:IsDestroyed() then
+            Object.Page.Position = self._previousPosition
+            Object.Page.Size = self._previousSize
+            Object.Page.Visible = Object.IsSelected
+        end
+    end
+    
+    return PageManager
+end
+
+-- Module: Home/PageNavigation
+__modules["Home/PageNavigation"] = function()
+    
+    -- AstralFlow UI | Home/PageNavigation.lua
+    -- Fixed horizontal navigation strip; no changes to the main tab registry.
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Theme = __require("Core/Theme")
+    
+    local PageNavigation = {}
+    PageNavigation.__index = PageNavigation
+    
+    export type Item = {Name: string, Icon: string?}
+    type ButtonEntry = {
+        Root: TextButton, Label: TextLabel, Icon: ImageLabel, Indicator: Frame,
+        HasIcon: boolean, Hovered: boolean, Width: number, Left: number,
+    }
+    export type NavigationObject = typeof(setmetatable({} :: {
+        Root: ScrollingFrame,
+        _items: {ButtonEntry},
+        _palette: Theme.Palette,
+        _active: number,
+        _compact: boolean,
+        _destroyed: boolean,
+        _connections: {RBXScriptConnection},
+        _onSelect: ((number) -> boolean)?,
+    }, PageNavigation))
+    
+    local GAP = 5
+    local function ValidIndex(Index: number): boolean
+        return type(Index) == "number" and Index % 1 == 0 and Index >= 1
+    end
+    local function Measure(Name: string, HasIcon: boolean): number
+        local Ok, Bounds = pcall(function()
+            return TextService:GetTextSize(Name, 13, Enum.Font.GothamMedium, Vector2.new(10000, 40))
+        end)
+        local Width = if Ok then Bounds.X else 100
+        return math.clamp(math.ceil(Width + (if HasIcon then 46 else 24)), 96, 190)
+    end
+    
+    function PageNavigation:_paint(Index: number)
+        local Item = self._items[Index]
+        if not Item then return end
+        local P = self._palette
+        local Selected = self._active == Index
+        Item.Root.BackgroundColor3 = if Selected then P.Hover:Lerp(P.Accent, 0.08) else P.Hover
+        Item.Root.BackgroundTransparency = if Selected then 0 elseif Item.Hovered then 0.35 else 1
+        Item.Label.TextColor3 = if Selected or Item.Hovered then P.Text else P.Muted
+        Item.Icon.ImageColor3 = if Selected then P.Accent elseif Item.Hovered then P.Text else P.Muted
+        Item.Indicator.BackgroundColor3 = P.Accent
+        Item.Indicator.Visible = Selected
+    end
+    
+    function PageNavigation:_reveal()
+        if self._destroyed then return end
+        local Item = self._items[self._active]
+        local Width = self.Root.AbsoluteWindowSize.X
+        if not Item or Width <= 0 then return end
+        local X = self.Root.CanvasPosition.X
+        if Item.Left < X or Width < Item.Width then X = Item.Left
+        elseif Item.Left + Item.Width > X + Width then X = Item.Left + Item.Width - Width end
+        local Max = math.max(0, self.Root.CanvasSize.X.Offset - Width)
+        self.Root.CanvasPosition = Vector2.new(math.clamp(X, 0, Max), 0)
+    end
+    
+    function PageNavigation:GetInset(): number
+        return if self._compact then 56 else 50
+    end
+    
+    function PageNavigation:SetCompact(Compact: boolean)
+        if self._destroyed then return end
+        self._compact = Compact
+        local Inset = if Compact then 10 else 14
+        local Height = if Compact then 44 else 38
+        self.Root.Position = UDim2.fromOffset(Inset, 6)
+        self.Root.Size = UDim2.new(1, -Inset * 2, 0, Height)
+        local X = 0
+        for _, Item in self._items do
+            Item.Left = X
+            Item.Root.Position = UDim2.fromOffset(X, 0)
+            Item.Root.Size = UDim2.fromOffset(Item.Width, Height - 4)
+            X += Item.Width + GAP
+        end
+        self.Root.CanvasSize = UDim2.fromOffset(math.max(0, X - GAP), 0)
+        self:_reveal()
+    end
+    
+    function PageNavigation:SetSelected(Index: number)
+        if self._destroyed or not ValidIndex(Index) or not self._items[Index] then return end
+        self._active = Index
+        for I in self._items do self:_paint(I) end
+        self:_reveal()
+    end
+    
+    function PageNavigation:SetVisible(Visible: boolean)
+        if self._destroyed then return end
+        self.Root.Visible = Visible
+        if not Visible then
+            for I, Item in self._items do Item.Hovered = false; self:_paint(I) end
+        else self:_reveal() end
+    end
+    
+    function PageNavigation:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.ScrollBarImageColor3 = Palette.Accent
+        for I in self._items do self:_paint(I) end
+    end
+    
+    function PageNavigation:GetButton(Index: number): TextButton?
+        if self._destroyed or not ValidIndex(Index) then return nil end
+        local Item = self._items[Index]
+        return if Item then Item.Root else nil
+    end
+    
+    function PageNavigation:_activate(Index: number): boolean
+        if self._destroyed or not self.Root.Visible or not ValidIndex(Index) or not self._items[Index] then return false end
+        local Select = self._onSelect
+        return if Select then Select(Index) else false
+    end
+    
+    function PageNavigation.new(Parent: Instance, Items: {Item}, Palette: Theme.Palette, Select: (number) -> boolean): NavigationObject
+        local Root = UI.Create("ScrollingFrame", {
+            Name = "HomePageNavigation", BackgroundTransparency = 1, BorderSizePixel = 0,
+            Position = UDim2.fromOffset(14, 6), Size = UDim2.new(1, -28, 0, 38),
+            CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.None,
+            ScrollingDirection = Enum.ScrollingDirection.X, ScrollingEnabled = true,
+            ScrollBarThickness = 3, ScrollBarImageColor3 = Palette.Accent, ScrollBarImageTransparency = 0.15,
+            HorizontalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+            ClipsDescendants = true, Visible = false,
+        }, Parent) :: ScrollingFrame
+        local Self = setmetatable({
+            Root = Root, _items = {} :: {ButtonEntry}, _palette = Palette, _active = 1,
+            _compact = false, _destroyed = false, _connections = {} :: {RBXScriptConnection},
+            _onSelect = Select :: ((number) -> boolean)?,
+        }, PageNavigation)
+        for Index, Config in Items do
+            local Data = Icons.Get(Config.Icon)
+            local HasIcon = Data ~= nil
+            local Button = UI.Create("TextButton", {
+                Name = "PageButton" .. tostring(Index), Text = "", AutoButtonColor = false,
+                BorderSizePixel = 0, BackgroundColor3 = Palette.Hover, BackgroundTransparency = 1,
+            }, Root) :: TextButton
+            UI.Corner(Button, 6)
+            local Icon = UI.Create("ImageLabel", {
+                Name = "Icon", Position = UDim2.new(0, 10, 0.5, -8), Size = UDim2.fromOffset(16, 16),
+                BackgroundTransparency = 1, Image = if Data then Data.Image else "",
+                ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero,
+                ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero,
+                ImageColor3 = Palette.Muted, ScaleType = Enum.ScaleType.Fit, Visible = HasIcon,
+            }, Button) :: ImageLabel
+            local Left = if HasIcon then 33 else 12
+            local Label = UI.Create("TextLabel", {
+                Name = "Label", Text = Config.Name, Position = UDim2.fromOffset(Left, 0),
+                Size = UDim2.new(1, -Left - 10, 1, 0), BackgroundTransparency = 1,
+                TextColor3 = Palette.Muted, TextSize = 13, Font = Enum.Font.GothamMedium,
+                TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+            }, Button) :: TextLabel
+            local Indicator = UI.Create("Frame", {
+                Name = "ActiveIndicator", AnchorPoint = Vector2.new(0.5, 1),
+                Position = UDim2.new(0.5, 0, 1, -2), Size = UDim2.fromOffset(22, 2),
+                BackgroundColor3 = Palette.Accent, BorderSizePixel = 0, Visible = false,
+            }, Button) :: Frame
+            UI.Corner(Indicator, 1)
+            local Entry: ButtonEntry = {Root = Button, Label = Label, Icon = Icon, Indicator = Indicator,
+                HasIcon = HasIcon, Hovered = false, Width = Measure(Config.Name, HasIcon), Left = 0}
+            table.insert(Self._items, Entry)
+            table.insert(Self._connections, Button.Activated:Connect(function() Self:_activate(Index) end))
+            table.insert(Self._connections, Button.MouseEnter:Connect(function()
+                if Self._destroyed then return end
+                Entry.Hovered = true; Self:_paint(Index)
+            end))
+            table.insert(Self._connections, Button.MouseLeave:Connect(function()
+                if Self._destroyed then return end
+                Entry.Hovered = false; Self:_paint(Index)
+            end))
+        end
+        table.insert(Self._connections, Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() Self:_reveal() end))
+        Self:SetCompact(false); Self:SetSelected(1)
+        return Self
+    end
+    
+    function PageNavigation:IsDestroyed(): boolean return self._destroyed end
+    
+    function PageNavigation:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._onSelect = nil
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections); table.clear(self._items)
+        self.Root:Destroy()
+    end
+    
+    return PageNavigation
 end
 
 -- Module: Home/ProviderManager
