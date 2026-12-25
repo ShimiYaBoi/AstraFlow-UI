@@ -299,6 +299,6 @@ return function(Context)
         assert(A:IsDestroyed() and B:IsDestroyed() and S.Cleanups == 1 and T.Cleanups == 1)
         assert(not S.Context.Publish("Late") and not T.Context.Publish("Late") and L:GetWindowCount() == 0)
         local Y = Window(true); local C = Manager(Y)
-        assert(C ~= A and C ~= B and C:IsRunning() and C:GetProviderCount() == 5)
+        assert(C ~= A and C ~= B and C:IsRunning() and C:GetProviderCount() == 9)
     end)
 end

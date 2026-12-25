@@ -5,6 +5,8 @@
 
 local Configuration = {}
 
+export type RegionMode = "Player" | "Server" | "Auto"
+
 export type Stat = "FPS" | "Ping" | "Executor" | "Game" | "Region" | "Time" | "Players" | "Uptime"
 
 export type Entry = {
@@ -29,6 +31,7 @@ export type Options = {
     Icon: string?,
     ShowAvatar: boolean?,
     Anonymous: boolean?,
+    RegionMode: RegionMode?,
     Welcome: string?,
     Greeting: string?,
     SectionName: string?,
@@ -45,6 +48,7 @@ export type Settings = {
     Icon: string,
     ShowAvatar: boolean,
     Anonymous: boolean,
+    RegionMode: RegionMode,
     Welcome: string,
     Greeting: string,
     SectionName: string,
@@ -59,7 +63,7 @@ local ALLOWED_STATS: {[string]: boolean} = {
     FPS = true, Ping = true, Executor = true, Game = true, Region = true, Time = true, Players = true, Uptime = true,
 }
 table.freeze(ALLOWED_STATS)
-local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, Welcome = true, Greeting = true,
+local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, RegionMode = true, Welcome = true, Greeting = true,
     SectionName = true, Stats = true, TimeFormat = true, Pages = true}
 local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
 local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, Changes = true, Content = true}
@@ -202,12 +206,17 @@ function Configuration.Resolve(Home: Config?, Legacy: Config?): Settings?
     OptionalString(Options.Welcome, "HomeTab Welcome")
     OptionalString(Options.Greeting, "HomeTab Greeting")
 
+    local Mode = Options.RegionMode
+    assert(Mode == nil or Mode == "Player" or Mode == "Server" or Mode == "Auto",
+        "[AstralFlow] HomeTab RegionMode must be Player, Server, or Auto")
+
     return {
         Name = Options.Name or "Home",
         Desc = Options.Desc or "Session",
         Icon = Options.Icon or "house",
         ShowAvatar = if Options.ShowAvatar == nil then true else Options.ShowAvatar,
         Anonymous = Options.Anonymous == true,
+        RegionMode = Mode or "Player",
         Welcome = Options.Welcome or "Hello, ",
         Greeting = Options.Greeting or "Good to see you.",
         SectionName = Options.SectionName or "System info",

@@ -11,6 +11,10 @@ local Game = require(script.Parent.Parent.Home.Providers.Game)
 local Identity = require(script.Parent.Parent.Home.Providers.Identity)
 local FPS = require(script.Parent.Parent.Home.Providers.FPS)
 local Ping = require(script.Parent.Parent.Home.Providers.Ping)
+local Region = require(script.Parent.Parent.Home.Providers.Region)
+local Time = require(script.Parent.Parent.Home.Providers.Time)
+local Players = require(script.Parent.Parent.Home.Providers.Players)
+local Uptime = require(script.Parent.Parent.Home.Providers.Uptime)
 
 local HomeTab = {}
 HomeTab.__index = HomeTab
@@ -19,6 +23,7 @@ export type Options = Configuration.Options
 export type Config = Configuration.Config
 export type Settings = Configuration.Settings
 export type Stat = Configuration.Stat
+export type RegionMode = Configuration.RegionMode
 export type Page = Configuration.Page
 export type Entry = Configuration.Entry
 
@@ -95,6 +100,50 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
             if PingCard:IsDestroyed() then return end
             local Text, Tone = Ping.Describe(Value)
             PingCard:_setMeasurement(Text, Tone)
+        end)
+    end
+    local RegionCard = Layout:GetCard("Region")
+    if RegionCard then
+        local Mode = Settings.RegionMode
+        local Title = Region.DescribeResult(nil, Mode)
+        RegionCard:SetTitle(Title)
+        Providers:Register("Region", function(Context)
+            -- Anonymous intentionally affects identity only; explicit user
+            -- preference keeps country-level region information visible.
+            Region.Start(Context, Mode)
+        end, function(Value)
+            if RegionCard:IsDestroyed() then return end
+            local Label, Name, Detail = Region.DescribeResult(Value, Mode)
+            if RegionCard:GetTitle() ~= Label then RegionCard:SetTitle(Label) end
+            RegionCard:_setMeasurement(Name, "Default")
+            if RegionCard:GetDetail() ~= Detail then RegionCard:SetDetail(Detail) end
+        end)
+    end
+    local TimeCard = Layout:GetCard("Time")
+    if TimeCard then
+        Providers:Register("Time", function(Context)
+            Time.Start(Context)
+        end, function(Value)
+            if TimeCard:IsDestroyed() then return end
+            TimeCard:_setMeasurement(Time.Format(Value, Settings.TimeFormat), "Default")
+        end)
+    end
+    local PlayersCard = Layout:GetCard("Players")
+    if PlayersCard then
+        Providers:Register("Players", function(Context)
+            Players.Start(Context)
+        end, function(Value)
+            if PlayersCard:IsDestroyed() then return end
+            PlayersCard:_setMeasurement(Players.Describe(Value), "Default")
+        end)
+    end
+    local UptimeCard = Layout:GetCard("Uptime")
+    if UptimeCard then
+        Providers:Register("Uptime", function(Context)
+            Uptime.Start(Context)
+        end, function(Value)
+            if UptimeCard:IsDestroyed() then return end
+            UptimeCard:_setMeasurement(Uptime.Format(Value), "Default")
         end)
     end
     local ExecutorCard = Layout:GetCard("Executor")

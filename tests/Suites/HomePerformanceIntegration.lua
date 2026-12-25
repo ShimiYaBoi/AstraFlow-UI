@@ -123,12 +123,12 @@ return function(Context)
         Wait(function() return Ping.GetSubscriberCount()==1 end)
         assert(M:GetState("FPS")==nil and D:GetCard("FPS")==nil and not FPS.IsRunning())
     end)
-    Test("05 | Default configured order and future placeholders",function()
+    Test("05 | Default configured order and all live providers",function()
         local _,M,D=New(nil,{Home={Anonymous=true}})
         local Keys={"FPS","Ping","Executor","Game","Region","Time","Players","Uptime"}
-        assert(#D:GetCards()==#Keys and M:GetProviderCount()==4)
+        assert(#D:GetCards()==#Keys and M:GetProviderCount()==8 and M:GetState("Uptime")~=nil and M:GetState("Players")~=nil and M:GetState("Time")~=nil and M:GetState("Region")~=nil)
         for I,K in Keys do assert(D:GetCards()[I]==D:GetCard(K)) end
-        for _,K in {"Region","Time","Players","Uptime"} do assert(D:GetCard(K):GetValue()==nil and M:GetState(K)==nil) end
+        for _,K in Keys do assert(M:GetState(K)~=nil) end
     end)
     Test("06 | Reordered subset routes values to correct card",function()
         local W,_,D,X=Mock({"Ping","FPS"}); Ready(X,1,1)

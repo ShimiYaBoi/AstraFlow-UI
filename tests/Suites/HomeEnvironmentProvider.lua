@@ -194,12 +194,10 @@ return function(Context)
     Test("26 | Default Home registers all implemented providers", function()
         local W, M, D = Fixture(true)
         Wait(function() return D:GetCard("Executor"):GetValue() == "Roblox Studio" end)
-        assert(M:GetProviderCount() == 5 and M:GetState("Ping") ~= nil and M:GetState("FPS") ~= nil and M:GetState("Game") ~= nil and M:GetState("Identity") ~= nil and #D:GetCards() == 8)
-        for _, Key in {"Region", "Time", "Players", "Uptime"} do
-            local Card = D:GetCard(Key)
-            assert(Card:GetValue() == nil and Card.Root.Value.Text == "Unavailable"
-                and Card.Root.Value.TextColor3 == W:GetPalette().Muted)
-        end
+        assert(M:GetProviderCount() == 9 and M:GetState("Uptime") ~= nil and M:GetState("Players") ~= nil and M:GetState("Time") ~= nil and M:GetState("Region") ~= nil and M:GetState("Ping") ~= nil and M:GetState("FPS") ~= nil and M:GetState("Game") ~= nil and M:GetState("Identity") ~= nil and #D:GetCards() == 8)
+        local Card = D:GetCard("Uptime")
+        Wait(function() return Card:GetValue() ~= nil end)
+        assert(string.match(Card:GetValue(), "^%d+:%d%d:%d%d$") and Card.Root.Value.TextColor3 == W:GetPalette().Text)
     end)
     Test("27 | Initial asynchronous result preserves card instance and height", function()
         local _, M, D = Fixture({Stats = {"Executor"}, Anonymous = true})
