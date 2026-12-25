@@ -8507,6 +8507,8 @@ __modules["Core/HomeTab"] = function()
     local Configuration = __require("Home/Configuration")
     local ProviderManager = __require("Home/ProviderManager")
     local Environment = __require("Home/Providers/Environment")
+    local Game = __require("Home/Providers/Game")
+    local Identity = __require("Home/Providers/Identity")
     
     local HomeTab = {}
     HomeTab.__index = HomeTab
@@ -8538,7 +8540,7 @@ __modules["Core/HomeTab"] = function()
         -- Identity is a separate banner provider, not a statistics card.
         local Keys: {string} = {}
         for _, Key in Settings.Stats do table.insert(Keys, Key) end
-        table.insert(Keys, "Identity")
+        if Settings.ShowAvatar and not Settings.Anonymous then table.insert(Keys, "Identity") end
         local Providers = ProviderManager.new(Keys)
         local Self = setmetatable({
             _tab = Object :: Navigation.TabObject?,
@@ -8546,6 +8548,16 @@ __modules["Core/HomeTab"] = function()
             _settings = Settings :: Settings?,
             _providers = Providers :: ProviderManager.ManagerObject?,
         }, HomeTab)
+    
+        -- Removing or clearing an existing statistics card stops its provider.
+        -- Visibility is intentionally not a lifecycle boundary: one-shot results
+        -- may finish while Home is hidden and are ready when it becomes visible.
+        Layout._onCardRemoved = function(Id)
+            if table.find(Settings.Stats, Id) then Providers:Remove(Id) end
+        end
+        Layout._onDispose = function()
+            Providers:Destroy()
+        end
     
         -- Separate from Navigation's detach callback, which is deliberately
         -- cleared during bulk teardown. Runs even for direct Tab:Destroy().
@@ -8571,6 +8583,25 @@ __modules["Core/HomeTab"] = function()
                 if ExecutorCard:IsDestroyed() then return end
                 ExecutorCard:SetValue(Result.Name)
                 ExecutorCard:SetDetail(if Result.Name and Result.Version then "Version: " .. Result.Version else nil)
+            end)
+        end
+        local GameCard = Layout:GetCard("Game")
+        if GameCard then
+            Providers:Register("Game", function(Context)
+                Game.Start(Context)
+            end, function(Result: Game.Result)
+                if GameCard:IsDestroyed() then return end
+                GameCard:SetValue(Result.Name)
+                GameCard:SetDetail(if Result.PlaceId then "Place ID: " .. string.format("%.0f", Result.PlaceId) else nil)
+            end)
+        end
+        -- Privacy is decided before any thumbnail work is registered. The banner
+        -- already displays its resolved name and placeholder synchronously.
+        if Settings.ShowAvatar and not Settings.Anonymous then
+            Providers:Register("Identity", function(Context)
+                Identity.Start(Context, Settings.Anonymous, Settings.ShowAvatar)
+            end, function(Image)
+                Layout._welcome:_setAvatar(Image)
             end)
         end
         Providers:Start()
@@ -13365,6 +13396,8 @@ __modules["Home/Configuration"] = function()
         Name: string?,
         Desc: string?,
         Icon: string?,
+        ShowAvatar: boolean?,
+        Anonymous: boolean?,
         Welcome: string?,
         Greeting: string?,
         SectionName: string?,
@@ -13379,6 +13412,8 @@ __modules["Home/Configuration"] = function()
         Name: string,
         Desc: string,
         Icon: string,
+        ShowAvatar: boolean,
+        Anonymous: boolean,
         Welcome: string,
         Greeting: string,
         SectionName: string,
@@ -13393,7 +13428,7 @@ __modules["Home/Configuration"] = function()
         FPS = true, Ping = true, Executor = true, Game = true, Region = true, Time = true, Players = true, Uptime = true,
     }
     table.freeze(ALLOWED_STATS)
-    local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, Welcome = true, Greeting = true,
+    local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, Welcome = true, Greeting = true,
         SectionName = true, Stats = true, TimeFormat = true, Pages = true}
     local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
     local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, Changes = true, Content = true}
@@ -13529,6 +13564,10 @@ __modules["Home/Configuration"] = function()
         assert(Options.SectionName == nil or NonBlank(Options.SectionName), "[AstralFlow] HomeTab SectionName must be a non-blank string")
         OptionalString(Options.Desc, "HomeTab Desc")
         OptionalString(Options.Icon, "HomeTab Icon")
+        assert(Options.ShowAvatar == nil or type(Options.ShowAvatar) == "boolean",
+            "[AstralFlow] HomeTab ShowAvatar must be a boolean")
+        assert(Options.Anonymous == nil or type(Options.Anonymous) == "boolean",
+            "[AstralFlow] HomeTab Anonymous must be a boolean")
         OptionalString(Options.Welcome, "HomeTab Welcome")
         OptionalString(Options.Greeting, "HomeTab Greeting")
     
@@ -13536,6 +13575,8 @@ __modules["Home/Configuration"] = function()
             Name = Options.Name or "Home",
             Desc = Options.Desc or "Session",
             Icon = Options.Icon or "house",
+            ShowAvatar = if Options.ShowAvatar == nil then true else Options.ShowAvatar,
+            Anonymous = Options.Anonymous == true,
             Welcome = Options.Welcome or "Hello, ",
             Greeting = Options.Greeting or "Good to see you.",
             SectionName = Options.SectionName or "System info",
@@ -13611,6 +13652,8 @@ __modules["Home/Dashboard"] = function()
         _columns: number,
         _layingOut: boolean,
         _queued: boolean,
+        _onCardRemoved: ((Id: string) -> ())?,
+        _onDispose: (() -> ())?,
     }, Dashboard))
     
     local GAP = 10
@@ -13699,6 +13742,8 @@ __modules["Home/Dashboard"] = function()
             _columns = 1,
             _layingOut = false,
             _queued = false,
+            _onCardRemoved = nil :: ((Id: string) -> ())?,
+            _onDispose = nil :: (() -> ())?,
         }, Dashboard)
     
         for _, Key in Settings.Stats do
@@ -13745,6 +13790,8 @@ __modules["Home/Dashboard"] = function()
             self._cardsById[Id] = nil
             local Index = table.find(self._cards, Entry)
             if Index then table.remove(self._cards, Index) end
+            local OnCardRemoved = self._onCardRemoved
+            if OnCardRemoved then OnCardRemoved(Id) end
             self:_scheduleReflow()
         end
         self:_scheduleReflow()
@@ -13788,6 +13835,12 @@ __modules["Home/Dashboard"] = function()
         if self._destroyed then return end
         self._destroyed = true
         self._queued = false
+        -- Invalidate providers before removing their result targets, including
+        -- direct internal dashboard destruction. Drop lifecycle hooks first.
+        local OnDispose = self._onDispose
+        self._onDispose = nil
+        self._onCardRemoved = nil
+        if OnDispose then OnDispose() end
         for _, Connection in self._connections do Connection:Disconnect() end
         table.clear(self._connections)
         self:ClearCards()
@@ -14362,6 +14415,207 @@ __modules["Home/Providers/Environment"] = function()
     return Environment
 end
 
+-- Module: Home/Providers/Game
+__modules["Home/Providers/Game"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Game.lua
+    -- One-shot place metadata. Shared successful lookup; no polling.
+    local ProviderManager = __require("Home/ProviderManager")
+    local SharedLookup = __require("Home/Providers/SharedLookup")
+    local Game = {}
+    
+    export type Result = {Name: string?, PlaceId: number?}
+    export type Dependencies = {
+        ReadPlaceId: () -> number?,
+        LookupName: (PlaceId: number) -> string?,
+    }
+    local function ValidName(Value: any): string?
+        if type(Value) ~= "string" then return nil end
+        local Name = string.match(Value, "^%s*(.-)%s*$")
+        if not Name or Name == "" or #Name > 512 or string.find(Name, "%c") then return nil end
+        local Ok, Length = pcall(utf8.len, Name)
+        if not Ok or Length == nil then return nil end
+        return Name
+    end
+    
+    -- Cache only the most recent successful lookup; concurrent callers share
+    -- one request per ID. A failed lookup is not cached across later starts.
+    function Game.NewLookup(Fetch: (number) -> any): (number) -> string?
+        return SharedLookup.new(function(Id): string?
+            local Info = Fetch(Id)
+            if type(Info) ~= "table" then return nil end
+            if Info.AssetId ~= nil and Info.AssetId ~= Id then return nil end
+            if Info.AssetTypeId ~= nil and Info.AssetTypeId ~= Enum.AssetType.Place.Value then return nil end
+            return ValidName(Info.Name)
+        end)
+    end
+    
+    local LookupName = Game.NewLookup(function(Id)
+        return game:GetService("MarketplaceService"):GetProductInfoAsync(Id, Enum.InfoType.Asset)
+    end)
+    
+    local function Defaults(): Dependencies
+        return {
+            ReadPlaceId = function()
+                -- An unpublished Studio document may expose a template PlaceId.
+                if game:GetService("RunService"):IsStudio() and game.PlaceVersion == 0 then return nil end
+                return game.PlaceId
+            end,
+            LookupName = LookupName,
+        }
+    end
+    
+    function Game.Start(Context: ProviderManager.Context, Deps: Dependencies?)
+        if not Context.IsActive() then return end
+        local Source = Deps or Defaults()
+        local Ok, Id = pcall(Source.ReadPlaceId)
+        if not Context.IsActive() then return end
+        if not Ok or Id == nil or not SharedLookup.IsValidId(Id) then
+            Context.Publish({})
+            return
+        end
+        -- Surface the known ID immediately, without waiting for MarketplaceService.
+        Context.Publish({PlaceId = Id})
+        if not Context.IsActive() then return end
+        local Found, Raw = pcall(Source.LookupName, Id)
+        if not Context.IsActive() then return end
+        local Name = if Found then ValidName(Raw) else nil
+        if Name then Context.Publish({Name = Name, PlaceId = Id}) end
+    end
+    
+    return Game
+end
+
+-- Module: Home/Providers/Identity
+__modules["Home/Providers/Identity"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Identity.lua
+    -- Local identity and optional Roblox headshot. Anonymous mode does not read
+    -- the local player or request a thumbnail. No third-party requests.
+    local ProviderManager = __require("Home/ProviderManager")
+    
+    local Identity = {}
+    
+    export type Dependencies = {
+        GetPlayer: () -> any,
+        GetThumbnail: (UserId: number) -> (string?, boolean),
+    }
+    
+    local function Defaults(): Dependencies
+        return {
+            GetPlayer = function()
+                return game:GetService("Players").LocalPlayer
+            end,
+            GetThumbnail = function(UserId)
+                return game:GetService("Players"):GetUserThumbnailAsync(
+                    UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
+                )
+            end,
+        }
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    -- Resolve synchronously before any GUI can display a name. In anonymous
+    -- mode, never consult the dependency (including when a thumbnail is hidden).
+    function Identity.GetName(Anonymous: boolean, Deps: Dependencies?): string
+        if Anonymous then return "Anonymous" end
+        local Source = Deps or Defaults()
+        local Ok, Name = pcall(function()
+            local Player = Source.GetPlayer()
+            if Player then
+                if NonBlank(Player.DisplayName) then return Player.DisplayName end
+                if NonBlank(Player.Name) then return Player.Name end
+            end
+            return "Player"
+        end)
+        return if Ok and type(Name) == "string" then Name else "Player"
+    end
+    
+    function Identity.IsImage(Value: any): boolean
+        -- Roblox returns a content URL; keep the check independent of its
+        -- particular CDN URL format. Never accept empty/invalid/control text.
+        if type(Value) ~= "string" or #Value > 2048
+            or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
+        local Ok, Length = pcall(utf8.len, Value)
+        return Ok and Length ~= nil
+    end
+    
+    -- Only normal, avatar-enabled Home panels start this provider. Recheck the
+    -- privacy and lifecycle gates before reading the player, then before and
+    -- after the yielding thumbnail call. Publishing nil retains the placeholder.
+    function Identity.Start(Context: ProviderManager.Context, Anonymous: boolean, ShowAvatar: boolean, Deps: Dependencies?)
+        if Anonymous or not ShowAvatar or not Context.IsActive() then return end
+        local Source = Deps or Defaults()
+        local Ok, UserId = pcall(function()
+            local Player = Source.GetPlayer()
+            return if Player then Player.UserId else nil
+        end)
+        if not Context.IsActive() then return end
+        if not Ok or type(UserId) ~= "number" or UserId <= 0 or UserId % 1 ~= 0 or UserId == math.huge then
+            Context.Publish(nil)
+            return
+        end
+        local Ready, Image, IsReady = pcall(Source.GetThumbnail, UserId)
+        if not Context.IsActive() then return end
+        Context.Publish(if Ready and IsReady == true and Identity.IsImage(Image) then Image else nil)
+    end
+    
+    return Identity
+end
+
+-- Module: Home/Providers/SharedLookup
+__modules["Home/Providers/SharedLookup"] = function()
+    
+    -- AstralFlow UI | Home/Providers/SharedLookup.lua
+    -- Private one-shot lookup coordinator. One successful result per resolver,
+    -- with in-flight requests shared by ID. Callers validate their own payloads.
+    local SharedLookup = {}
+    
+    type Pending = {Signal: BindableEvent, Waiters: number, Value: string?}
+    
+    function SharedLookup.IsValidId(Value: any): boolean
+        return type(Value) == "number" and Value > 0 and Value <= 9007199254740991 and Value % 1 == 0
+    end
+    
+    function SharedLookup.new(Fetch: (number) -> string?): (number) -> string?
+        local CachedId: number? = nil
+        local CachedValue: string? = nil
+        local InFlight: {[number]: Pending} = {}
+        return function(Id: number): string?
+            if not SharedLookup.IsValidId(Id) then return nil end
+            if CachedId == Id then return CachedValue end
+            local Existing = InFlight[Id]
+            if Existing then
+                Existing.Waiters += 1
+                Existing.Signal.Event:Wait()
+                Existing.Waiters -= 1
+                if Existing.Waiters == 0 then Existing.Signal:Destroy() end
+                return Existing.Value
+            end
+            local Request: Pending = {Signal = Instance.new("BindableEvent"), Waiters = 0, Value = nil}
+            InFlight[Id] = Request
+            local Ok, Value = pcall(Fetch, Id)
+            -- Errors and unavailable results are not cached. A subsequent
+            -- independent caller may retry; there is no automatic polling.
+            if Ok and type(Value) == "string" and Value ~= "" then
+                CachedId, CachedValue = Id, Value
+                Request.Value = Value
+            end
+            InFlight[Id] = nil
+            -- Release all waiters regardless of success. An engine request can
+            -- outlive its initiating Home; each provider checks its own context
+            -- before publication, and one window closing cannot cancel peers.
+            if Request.Waiters > 0 then Request.Signal:Fire() else Request.Signal:Destroy() end
+            return Request.Value
+        end
+    end
+    
+    return SharedLookup
+end
+
 -- Module: Home/StatisticsGrid
 __modules["Home/StatisticsGrid"] = function()
     
@@ -14425,13 +14679,14 @@ end
 __modules["Home/WelcomeBanner"] = function()
     
     -- AstralFlow UI | Home/WelcomeBanner.lua
-    -- A local-player greeting with measured, wrapped text and no provider tasks.
+    -- Local greeting and optional avatar; layout is measured, no provider tasks.
     
-    local Players = game:GetService("Players")
     local TextService = game:GetService("TextService")
     local UI = __require("Utilities/Instance")
     local Theme = __require("Core/Theme")
     local Configuration = __require("Home/Configuration")
+    local Icons = __require("Utilities/Icons")
+    local Identity = __require("Home/Providers/Identity")
     
     local WelcomeBanner = {}
     WelcomeBanner.__index = WelcomeBanner
@@ -14442,6 +14697,13 @@ __modules["Home/WelcomeBanner"] = function()
         _greeting: TextLabel,
         _accent: Frame,
         _stroke: UIStroke,
+        _avatar: Frame,
+        _avatarStroke: UIStroke,
+        _headshot: ImageLabel,
+        _placeholder: ImageLabel,
+        _hasPlaceholder: boolean,
+        _showAvatar: boolean,
+        _anonymous: boolean,
         _destroyed: boolean,
         _lastWidth: number?,
         _compact: boolean,
@@ -14454,15 +14716,6 @@ __modules["Home/WelcomeBanner"] = function()
     local GAP = 3
     local MIN_TITLE = 25
     local MIN_GREETING = 18
-    
-    local function PlayerName(): string
-        local Player = Players.LocalPlayer
-        if Player then
-            if string.find(Player.DisplayName, "%S") then return Player.DisplayName end
-            if string.find(Player.Name, "%S") then return Player.Name end
-        end
-        return "Player"
-    end
     
     local function Label(Parent: Frame, Name: string, Text: string, Font: Enum.Font, Size: number, Color: Color3): TextLabel
         return UI.Create("TextLabel", {
@@ -14493,19 +14746,32 @@ __modules["Home/WelcomeBanner"] = function()
         local Available = math.floor(if Width > 0 then Width else 260)
         local Left = math.min(if self._compact then 20 else LEFT, math.max(0, Available - 1))
         local Right = math.min(if self._compact then 11 else RIGHT, math.max(0, Available - Left - 1))
-        local ContentWidth = math.max(1, Available - Left - Right)
+        local InnerWidth = math.max(1, Available - Left - Right)
+        local AvatarSize = if self._compact then 40 else 44
+        local AvatarGap = 12
+        -- Reclaim all text width when the avatar is disabled or the panel is
+        -- exceptionally narrow. Ordinary phone widths still show the avatar.
+        local HasAvatar = self._showAvatar and InnerWidth >= AvatarSize + AvatarGap + 90
+        local TextLeft = Left + (if HasAvatar then AvatarSize + AvatarGap else 0)
+        local ContentWidth = math.max(1, Available - TextLeft - Right)
         if self._lastWidth == Available then return self._height end
         self._lastWidth = Available
         local TitleHeight = Height(self._title, ContentWidth, MIN_TITLE)
         local HasGreeting = self._greeting.Text ~= ""
         local GreetingHeight = if HasGreeting then Height(self._greeting, ContentWidth, MIN_GREETING) else 0
+        local TextHeight = TitleHeight + (if HasGreeting then GAP + GreetingHeight else 0)
+        local InnerHeight = math.max(TextHeight, if HasAvatar then AvatarSize else 0)
+        local TextTop = INSET + math.floor((InnerHeight - TextHeight) / 2)
         self._accent.Visible = Left >= 15
-        self._title.Position = UDim2.fromOffset(Left, INSET)
-        self._title.Size = UDim2.new(1, -Left - Right, 0, TitleHeight)
-        self._greeting.Position = UDim2.fromOffset(Left, INSET + TitleHeight + GAP)
-        self._greeting.Size = UDim2.new(1, -Left - Right, 0, GreetingHeight)
+        self._avatar.Visible = HasAvatar
+        self._avatar.Size = UDim2.fromOffset(AvatarSize, AvatarSize)
+        self._avatar.Position = UDim2.fromOffset(Left, INSET + math.floor((InnerHeight - AvatarSize) / 2))
+        self._title.Position = UDim2.fromOffset(TextLeft, TextTop)
+        self._title.Size = UDim2.new(1, -TextLeft - Right, 0, TitleHeight)
+        self._greeting.Position = UDim2.fromOffset(TextLeft, TextTop + TitleHeight + GAP)
+        self._greeting.Size = UDim2.new(1, -TextLeft - Right, 0, GreetingHeight)
         self._greeting.Visible = HasGreeting
-        local Total = INSET * 2 + TitleHeight + (if HasGreeting then GAP + GreetingHeight else 0)
+        local Total = INSET * 2 + InnerHeight
         self.Root.Size = UDim2.new(1, 0, 0, Total)
         self._height = Total
         return Total
@@ -14525,6 +14791,21 @@ __modules["Home/WelcomeBanner"] = function()
         self._accent.BackgroundColor3 = Palette.Accent
         self._title.TextColor3 = Palette.Text
         self._greeting.TextColor3 = Palette.Muted
+        self._avatar.BackgroundColor3 = Palette.Input
+        self._avatarStroke.Color = Palette.Border:Lerp(Palette.Accent, 0.35)
+        self._placeholder.ImageColor3 = Palette.Accent
+        -- Never tint the actual profile image with the theme accent.
+        self._headshot.ImageColor3 = Color3.new(1, 1, 1)
+    end
+    
+    function WelcomeBanner:_setAvatar(Image: string?)
+        if self._destroyed then return end
+        -- Defense in depth: even an unexpected result cannot populate an
+        -- anonymous or avatar-disabled banner, not even in an invisible ImageLabel.
+        local Actual = if self._showAvatar and not self._anonymous and Identity.IsImage(Image) then Image else nil
+        self._headshot.Image = Actual or ""
+        self._headshot.Visible = Actual ~= nil
+        self._placeholder.Visible = Actual == nil and self._hasPlaceholder
     end
     
     function WelcomeBanner.new(Parent: Frame, Palette: Theme.Palette, Settings: Configuration.Settings): BannerObject
@@ -14545,11 +14826,35 @@ __modules["Home/WelcomeBanner"] = function()
             BorderSizePixel = 0,
         }, Root) :: Frame
         UI.Corner(Accent, 2)
-        local Title = Label(Root, "Welcome", Settings.Welcome .. PlayerName(), Enum.Font.GothamBold, 21, Palette.Text)
+        local Avatar = UI.Create("Frame", {
+            Name = "Avatar", BackgroundColor3 = Palette.Input, BorderSizePixel = 0,
+            Size = UDim2.fromOffset(44, 44), ClipsDescendants = true, Visible = false,
+        }, Root) :: Frame
+        UI.Corner(Avatar, 999)
+        local AvatarStroke = UI.Stroke(Avatar, Palette.Border, 1)
+        local Headshot = UI.Create("ImageLabel", {
+            Name = "Headshot", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            BorderSizePixel = 0, Image = "", ScaleType = Enum.ScaleType.Crop, Visible = false,
+        }, Avatar) :: ImageLabel
+        UI.Corner(Headshot, 999)
+        local Data = Icons.Get("user-round")
+        local Placeholder = UI.Create("ImageLabel", {
+            Name = "Placeholder", AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(24, 24),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+            Image = if Data then Data.Image else "",
+            ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero,
+            ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero,
+            Visible = Data ~= nil, ImageColor3 = Palette.Accent,
+        }, Avatar) :: ImageLabel
+        local Title = Label(Root, "Welcome", Settings.Welcome .. Identity.GetName(Settings.Anonymous), Enum.Font.GothamBold, 21, Palette.Text)
         local Greeting = Label(Root, "Greeting", Settings.Greeting, Enum.Font.Gotham, 13, Palette.Muted)
         local Self = setmetatable({
             Root = Root, _title = Title, _greeting = Greeting,
             _accent = Accent, _stroke = Stroke, _destroyed = false,
+            _avatar = Avatar, _avatarStroke = AvatarStroke, _headshot = Headshot,
+            _placeholder = Placeholder, _hasPlaceholder = Data ~= nil,
+            _showAvatar = Settings.ShowAvatar, _anonymous = Settings.Anonymous,
             _lastWidth = nil :: number?, _height = 0, _compact = false,
         }, WelcomeBanner)
         Self:_applyTheme(Palette)
@@ -14560,6 +14865,8 @@ __modules["Home/WelcomeBanner"] = function()
     function WelcomeBanner:Destroy()
         if self._destroyed then return end
         self._destroyed = true
+        self._headshot.Image = ""
+        self._headshot.Visible = false
         self.Root:Destroy()
     end
     
