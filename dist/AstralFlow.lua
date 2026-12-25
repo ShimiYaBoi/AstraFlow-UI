@@ -8509,6 +8509,8 @@ __modules["Core/HomeTab"] = function()
     local Environment = __require("Home/Providers/Environment")
     local Game = __require("Home/Providers/Game")
     local Identity = __require("Home/Providers/Identity")
+    local FPS = __require("Home/Providers/FPS")
+    local Ping = __require("Home/Providers/Ping")
     
     local HomeTab = {}
     HomeTab.__index = HomeTab
@@ -8550,8 +8552,8 @@ __modules["Core/HomeTab"] = function()
         }, HomeTab)
     
         -- Removing or clearing an existing statistics card stops its provider.
-        -- Visibility is intentionally not a lifecycle boundary: one-shot results
-        -- may finish while Home is hidden and are ready when it becomes visible.
+        -- Visibility is intentionally not a lifecycle boundary: providers
+        -- remain active while Home is hidden and results are ready on return.
         Layout._onCardRemoved = function(Id)
             if table.find(Settings.Stats, Id) then Providers:Remove(Id) end
         end
@@ -8575,6 +8577,26 @@ __modules["Core/HomeTab"] = function()
     
         -- Register only the requested statistic. The card retains its identity;
         -- the optional version uses the existing expandable detail line.
+        local FPSCard = Layout:GetCard("FPS")
+        if FPSCard then
+            Providers:Register("FPS", function(Context)
+                FPS.Start(Context)
+            end, function(Value)
+                if FPSCard:IsDestroyed() then return end
+                local Text, Tone = FPS.Describe(Value)
+                FPSCard:_setMeasurement(Text, Tone)
+            end)
+        end
+        local PingCard = Layout:GetCard("Ping")
+        if PingCard then
+            Providers:Register("Ping", function(Context)
+                Ping.Start(Context)
+            end, function(Value)
+                if PingCard:IsDestroyed() then return end
+                local Text, Tone = Ping.Describe(Value)
+                PingCard:_setMeasurement(Text, Tone)
+            end)
+        end
         local ExecutorCard = Layout:GetCard("Executor")
         if ExecutorCard then
             Providers:Register("Executor", function(Context)
@@ -14057,6 +14079,20 @@ __modules["Home/InformationCard"] = function()
         self:_refreshValue()
     end
     
+    -- Live measurements update value and semantic tone as one state change.
+    -- Validate both before mutating either, and avoid refreshing duplicate pairs.
+    -- This is private: existing setters retain their independent behavior.
+    function InformationCard:_setMeasurement(Value: Value?, Tone: Tone?)
+        if self._destroyed then return end
+        ValidateValue(Value)
+        ValidateTone(Tone)
+        local Resolved: Tone = Tone or "Default"
+        if self._value == Value and self._tone == Resolved then return end
+        self._value = Value
+        self._tone = Resolved
+        self:_refreshValue()
+    end
+    
     function InformationCard:GetTitle(): string return self._title.Text end
     function InformationCard:SetTitle(Title: string)
         if self._destroyed then return end
@@ -14415,6 +14451,104 @@ __modules["Home/Providers/Environment"] = function()
     return Environment
 end
 
+-- Module: Home/Providers/FPS
+__modules["Home/Providers/FPS"] = function()
+    
+    -- AstralFlow UI | Home/Providers/FPS.lua
+    -- Average rendered-frame rate; one shared render connection per distribution.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local FPS = {}
+    
+    export type Tone = "Default" | "Success" | "Warning" | "Error"
+    export type Connect = (OnFrame: (Delta: number) -> ()) -> SharedSampler.Cleanup
+    
+    local INTERVAL = 1
+    local EPSILON = 1e-9
+    
+    local function PositiveFinite(Value: any): boolean
+        return type(Value) == "number" and Value > 0 and Value < math.huge
+    end
+    
+    -- Count frames across a complete elapsed-time window, rather than averaging
+    -- instantaneous reciprocals which would bias variable frame rates. Invalid
+    -- deltas do not advance a measurement; there is no fabricated initial value.
+    function FPS.NewAccumulator(Interval: number?): (Delta: number) -> (boolean, number?)
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(PositiveFinite(Period) and Period >= 0.001, "[AstralFlow] Invalid FPS sample interval")
+        local Frames, Elapsed = 0, 0
+        return function(Delta: number): (boolean, number?)
+            if not PositiveFinite(Delta) then return false, nil end
+            Frames += 1
+            Elapsed += Delta
+            -- Tolerate floating point accumulation at exact sample boundaries.
+            if Elapsed + EPSILON < Period then return false, nil end
+            local Rate = Frames / Elapsed
+            Frames, Elapsed = 0, 0
+            if not PositiveFinite(Rate) then return true, nil end
+            return true, math.round(Rate)
+        end
+    end
+    
+    function FPS.Describe(Value: any): (string?, Tone)
+        if type(Value) ~= "number" or Value < 0 or Value >= math.huge or Value % 1 ~= 0 then
+            return nil, "Default"
+        end
+        local Tone: Tone = if Value >= 60 then "Success" elseif Value >= 30 then "Warning" else "Error"
+        return string.format("%.0f FPS", Value), Tone
+    end
+    
+    local function ConnectRender(OnFrame: (Delta: number) -> ()): SharedSampler.Cleanup
+        local Connection = game:GetService("RunService").PreRender:Connect(OnFrame)
+        return function() Connection:Disconnect() end
+    end
+    
+    -- Injectable connection and interval for deterministic Studio verification.
+    -- The hot render path only accumulates timing; fan-out and GUI mutations are
+    -- deferred at sample boundaries, never performed directly by the render hook.
+    function FPS.NewSampler(ConnectFrame: Connect?, Interval: number?): SharedSampler.SamplerObject
+        local Connect = ConnectFrame or ConnectRender
+        return SharedSampler.new(function(C)
+            local Accumulate = FPS.NewAccumulator(Interval)
+            local Pending: thread? = nil
+            local Latest: number? = nil
+            C.Defer(function()
+                local Task = Pending
+                Pending = nil
+                if Task then task.cancel(Task) end
+            end)
+            local Disconnect = Connect(function(Delta)
+                if not C.IsActive() then return end
+                local Ready, Value = Accumulate(Delta)
+                if not Ready then return end
+                Latest = Value
+                if Pending then return end
+                Pending = task.defer(function()
+                    Pending = nil
+                    if C.IsActive() then C.Publish(Latest) end
+                end)
+            end)
+            C.Defer(Disconnect)
+        end)
+    end
+    
+    local Sampler = FPS.NewSampler()
+    
+    function FPS.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    -- Internal diagnostics; not exposed in the public UI API.
+    function FPS.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function FPS.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return FPS
+end
+
 -- Module: Home/Providers/Game
 __modules["Home/Providers/Game"] = function()
     
@@ -14566,6 +14700,113 @@ __modules["Home/Providers/Identity"] = function()
     return Identity
 end
 
+-- Module: Home/Providers/Ping
+__modules["Home/Providers/Ping"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Ping.lua
+    -- Native round-trip network latency; shared one-second polling per distribution.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Ping = {}
+    
+    export type Tone = "Default" | "Success" | "Warning" | "Error"
+    export type Read = () -> number?
+    -- Schedule must return an idempotent cancellation function and invoke the
+    -- callback asynchronously, at most once. The production scheduler is task.delay.
+    export type Schedule = (Delay: number, Callback: () -> ()) -> SharedSampler.Cleanup
+    
+    local INTERVAL = 1
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    local function ValidMilliseconds(Value: any): boolean
+        return type(Value) == "number" and Value >= 0 and Value <= MAX_SAFE_INTEGER and Value % 1 == 0
+    end
+    
+    function Ping.ToMilliseconds(Seconds: any): number?
+        if type(Seconds) ~= "number" or Seconds < 0 or Seconds ~= Seconds or Seconds >= math.huge then return nil end
+        -- GetNetworkPing returns seconds of round-trip latency, not one-way time.
+        local Scaled = Seconds * 1000
+        if Scaled > MAX_SAFE_INTEGER then return nil end
+        local Milliseconds = math.round(Scaled)
+        return if ValidMilliseconds(Milliseconds) then Milliseconds else nil
+    end
+    
+    function Ping.Describe(Value: any): (string?, Tone)
+        if not ValidMilliseconds(Value) then return nil, "Default" end
+        local Tone: Tone = if Value < 60 then "Success" elseif Value < 120 then "Warning" else "Error"
+        return string.format("%.0f ms", Value), Tone
+    end
+    
+    local function ReadNetwork(): number?
+        local Player = game:GetService("Players").LocalPlayer
+        return if Player then Player:GetNetworkPing() else nil
+    end
+    
+    local function SchedulePoll(Delay: number, Callback: () -> ()): SharedSampler.Cleanup
+        local Pending: thread? = nil
+        Pending = task.delay(Delay, function()
+            Pending = nil
+            Callback()
+        end)
+        return function()
+            local Task = Pending
+            Pending = nil
+            if Task then task.cancel(Task) end
+        end
+    end
+    
+    -- One read per completed poll, one outstanding timer, no overlapping reads
+    -- in a generation. Read errors/invalid results publish unavailable and
+    -- recover on the next scheduled poll. No requests while unsubscribed.
+    function Ping.NewSampler(ReadSeconds: Read?, Interval: number?, Scheduler: Schedule?): SharedSampler.SamplerObject
+        local ReadValue = ReadSeconds or ReadNetwork
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(type(Period) == "number" and Period >= 0.001 and Period < math.huge, "[AstralFlow] Invalid Ping sample interval")
+        local ScheduleNext = Scheduler or SchedulePoll
+        return SharedSampler.new(function(C)
+            local Pending: SharedSampler.Cleanup? = nil
+            C.Defer(function()
+                local Cancel = Pending
+                Pending = nil
+                if Cancel then Cancel() end
+            end)
+            local function Poll()
+                Pending = nil
+                if not C.IsActive() then return end
+                local Ok, Seconds = pcall(ReadValue)
+                if not C.IsActive() then return end
+                C.Publish(if Ok then Ping.ToMilliseconds(Seconds) else nil)
+                if not C.IsActive() then return end
+                local Scheduled, Cancel = pcall(ScheduleNext, Period, Poll)
+                if not Scheduled or type(Cancel) ~= "function" then
+                    -- A scheduler failure cannot spin, silently retain stale
+                    -- latency, or crash another provider. No automatic retry.
+                    warn("[AstralFlow] Home Ping scheduler failed: " .. tostring(Cancel))
+                    C.Publish(nil)
+                    return
+                end
+                if C.IsActive() then Pending = Cancel else Cancel() end
+            end
+            Poll() -- initial sample is deferred by SharedSampler startup
+        end)
+    end
+    
+    local Sampler = Ping.NewSampler()
+    
+    function Ping.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Ping.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Ping.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Ping
+end
+
 -- Module: Home/Providers/SharedLookup
 __modules["Home/Providers/SharedLookup"] = function()
     
@@ -14614,6 +14855,197 @@ __modules["Home/Providers/SharedLookup"] = function()
     end
     
     return SharedLookup
+end
+
+-- Module: Home/Providers/SharedSampler
+__modules["Home/Providers/SharedSampler"] = function()
+    
+    -- AstralFlow UI | Home/Providers/SharedSampler.lua
+    -- Private reference-counted live source. One generation per active source,
+    -- shared across subscribers. Measurement and formatting are provider concerns.
+    local SharedSampler = {}
+    SharedSampler.__index = SharedSampler
+    
+    export type Cleanup = () -> ()
+    export type Subscriber = (Value: any) -> ()
+    export type SourceContext = {
+        IsActive: () -> boolean,
+        Publish: (Value: any) -> boolean,
+        Defer: (Callback: Cleanup) -> (),
+    }
+    export type StartSource = (Context: SourceContext) -> ()
+    type Entry = {Callback: Subscriber?}
+    type Run = {Cleanups: {Cleanup}}
+    
+    export type SamplerObject = typeof(setmetatable({} :: {
+        _start: StartSource,
+        _entries: {Entry},
+        _run: Run?,
+        _hasValue: boolean,
+        _value: any,
+        _revision: number,
+        _destroyed: boolean,
+    }, SharedSampler))
+    
+    local function SafeCleanup(Callback: Cleanup)
+        local Ok, Err = pcall(Callback)
+        if not Ok then warn("[AstralFlow] Home sampler cleanup failed: " .. tostring(Err)) end
+    end
+    
+    local function ReleaseRun(Run: Run)
+        local Callbacks = Run.Cleanups
+        Run.Cleanups = {}
+        for Index = #Callbacks, 1, -1 do SafeCleanup(Callbacks[Index]) end
+    end
+    
+    local function Deliver(Entry: Entry, Value: any)
+        local Callback = Entry.Callback
+        if not Callback then return end
+        local Ok, Err = pcall(Callback, Value)
+        if not Ok then warn("[AstralFlow] Home sampler subscriber failed: " .. tostring(Err)) end
+    end
+    
+    function SharedSampler.new(Start: StartSource): SamplerObject
+        assert(type(Start) == "function", "[AstralFlow] Home sampler requires a source function")
+        return setmetatable({
+            _start = Start,
+            _entries = {} :: {Entry},
+            _run = nil :: Run?,
+            _hasValue = false,
+            _value = nil :: any,
+            _revision = 0,
+            _destroyed = false,
+        }, SharedSampler)
+    end
+    
+    function SharedSampler:_clearValue()
+        self._hasValue = false
+        self._value = nil
+        self._revision += 1
+    end
+    
+    function SharedSampler:_stop()
+        local Run = self._run
+        -- Invalidate first, even if a cleanup callback reenters the sampler.
+        self._run = nil
+        if not Run then return end
+        ReleaseRun(Run)
+    end
+    
+    function SharedSampler:_publish(Run: Run, Value: any): boolean
+        if self._destroyed or self._run ~= Run then return false end
+        -- nil is a legitimate unavailable sample, distinct from no sample yet.
+        -- Scalar equality suppresses duplicate UI updates. Tables, if used by
+        -- future providers, must be immutable and replaced when their data changes.
+        if self._hasValue and self._value == Value then return true end
+        self._hasValue = true
+        self._value = Value
+        self._revision += 1
+        local Revision = self._revision
+        for _, Entry in table.clone(self._entries) do
+            -- A reentrant publish supersedes an older fan-out. A subscriber
+            -- removed during delivery is skipped; a newly added one replays
+            -- the current sample rather than joining this snapshot.
+            if self._destroyed or self._run ~= Run or self._revision ~= Revision then break end
+            Deliver(Entry, Value)
+        end
+        return not self._destroyed and self._run == Run
+    end
+    
+    function SharedSampler:_fail(Run: Run)
+        if self._destroyed or self._run ~= Run then return end
+        -- Invalidate the generation before sending failure. A subscriber cannot
+        -- reenter the failed source and replace Unavailable with an old sample.
+        self._run = nil
+        local Changed = not self._hasValue or self._value ~= nil
+        self._hasValue = true
+        self._value = nil
+        self._revision += 1
+        local Revision = self._revision
+        local Entries = table.clone(self._entries)
+        ReleaseRun(Run)
+        if Changed then
+            for _, Entry in Entries do
+                if self._destroyed or self._revision ~= Revision then break end
+                Deliver(Entry, nil)
+            end
+        end
+    end
+    
+    function SharedSampler:_launch()
+        if self._destroyed or self._run or #self._entries == 0 then return end
+        local Run: Run = {Cleanups = {}}
+        self._run = Run
+        local function Current(): boolean
+            return not self._destroyed and self._run == Run
+        end
+        local Context: SourceContext = {
+            IsActive = Current,
+            Publish = function(Value: any): boolean
+                return self:_publish(Run, Value)
+            end,
+            Defer = function(Callback: Cleanup)
+                assert(type(Callback) == "function", "[AstralFlow] Sampler cleanup must be a function")
+                if Current() then
+                    table.insert(Run.Cleanups, Callback)
+                else
+                    SafeCleanup(Callback)
+                end
+            end,
+        }
+        -- Never block window creation or subscription on engine/service work.
+        -- Returning from Start does not stop the source; cleanup owns its lifetime.
+        task.defer(function()
+            if not Current() then return end
+            local Ok, Err = pcall(self._start, Context)
+            if not Ok and Current() then
+                warn("[AstralFlow] Home sampler start failed: " .. tostring(Err))
+                self:_fail(Run)
+                -- Existing subscribers retain unavailable; a later subscription
+                -- may try a new generation. There is no uncontrolled retry loop.
+            end
+        end)
+    end
+    
+    -- Each call owns an independent, idempotent release. Subscriber callbacks
+    -- and resource cleanup must be synchronous; sources can run async work and
+    -- must register cleanup as soon as resources are acquired.
+    function SharedSampler:Subscribe(Callback: Subscriber): Cleanup
+        assert(type(Callback) == "function", "[AstralFlow] Home sampler subscriber must be a function")
+        if self._destroyed then return function() end end
+        local Entry: Entry = {Callback = Callback}
+        table.insert(self._entries, Entry)
+        self:_launch()
+        if self._hasValue then Deliver(Entry, self._value) end
+    
+        return function()
+            if not Entry.Callback then return end
+            Entry.Callback = nil
+            local Index = table.find(self._entries, Entry)
+            if Index then table.remove(self._entries, Index) end
+            if #self._entries == 0 then
+                self:_clearValue()
+                self:_stop()
+            end
+        end
+    end
+    
+    function SharedSampler:GetSubscriberCount(): number return #self._entries end
+    -- Includes deferred startup, but not a failed/stopped generation.
+    function SharedSampler:IsRunning(): boolean return self._run ~= nil end
+    function SharedSampler:IsDestroyed(): boolean return self._destroyed end
+    function SharedSampler:GetLatest(): (boolean, any) return self._hasValue, self._value end
+    
+    function SharedSampler:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        for _, Entry in self._entries do Entry.Callback = nil end
+        table.clear(self._entries)
+        self:_clearValue()
+        self:_stop()
+    end
+    
+    return SharedSampler
 end
 
 -- Module: Home/StatisticsGrid
