@@ -8511,6 +8511,10 @@ __modules["Core/HomeTab"] = function()
     local Identity = __require("Home/Providers/Identity")
     local FPS = __require("Home/Providers/FPS")
     local Ping = __require("Home/Providers/Ping")
+    local Region = __require("Home/Providers/Region")
+    local Time = __require("Home/Providers/Time")
+    local Players = __require("Home/Providers/Players")
+    local Uptime = __require("Home/Providers/Uptime")
     
     local HomeTab = {}
     HomeTab.__index = HomeTab
@@ -8519,6 +8523,7 @@ __modules["Core/HomeTab"] = function()
     export type Config = Configuration.Config
     export type Settings = Configuration.Settings
     export type Stat = Configuration.Stat
+    export type RegionMode = Configuration.RegionMode
     export type Page = Configuration.Page
     export type Entry = Configuration.Entry
     
@@ -8595,6 +8600,50 @@ __modules["Core/HomeTab"] = function()
                 if PingCard:IsDestroyed() then return end
                 local Text, Tone = Ping.Describe(Value)
                 PingCard:_setMeasurement(Text, Tone)
+            end)
+        end
+        local RegionCard = Layout:GetCard("Region")
+        if RegionCard then
+            local Mode = Settings.RegionMode
+            local Title = Region.DescribeResult(nil, Mode)
+            RegionCard:SetTitle(Title)
+            Providers:Register("Region", function(Context)
+                -- Anonymous intentionally affects identity only; explicit user
+                -- preference keeps country-level region information visible.
+                Region.Start(Context, Mode)
+            end, function(Value)
+                if RegionCard:IsDestroyed() then return end
+                local Label, Name, Detail = Region.DescribeResult(Value, Mode)
+                if RegionCard:GetTitle() ~= Label then RegionCard:SetTitle(Label) end
+                RegionCard:_setMeasurement(Name, "Default")
+                if RegionCard:GetDetail() ~= Detail then RegionCard:SetDetail(Detail) end
+            end)
+        end
+        local TimeCard = Layout:GetCard("Time")
+        if TimeCard then
+            Providers:Register("Time", function(Context)
+                Time.Start(Context)
+            end, function(Value)
+                if TimeCard:IsDestroyed() then return end
+                TimeCard:_setMeasurement(Time.Format(Value, Settings.TimeFormat), "Default")
+            end)
+        end
+        local PlayersCard = Layout:GetCard("Players")
+        if PlayersCard then
+            Providers:Register("Players", function(Context)
+                Players.Start(Context)
+            end, function(Value)
+                if PlayersCard:IsDestroyed() then return end
+                PlayersCard:_setMeasurement(Players.Describe(Value), "Default")
+            end)
+        end
+        local UptimeCard = Layout:GetCard("Uptime")
+        if UptimeCard then
+            Providers:Register("Uptime", function(Context)
+                Uptime.Start(Context)
+            end, function(Value)
+                if UptimeCard:IsDestroyed() then return end
+                UptimeCard:_setMeasurement(Uptime.Format(Value), "Default")
             end)
         end
         local ExecutorCard = Layout:GetCard("Executor")
@@ -13396,6 +13445,8 @@ __modules["Home/Configuration"] = function()
     
     local Configuration = {}
     
+    export type RegionMode = "Player" | "Server" | "Auto"
+    
     export type Stat = "FPS" | "Ping" | "Executor" | "Game" | "Region" | "Time" | "Players" | "Uptime"
     
     export type Entry = {
@@ -13420,6 +13471,7 @@ __modules["Home/Configuration"] = function()
         Icon: string?,
         ShowAvatar: boolean?,
         Anonymous: boolean?,
+        RegionMode: RegionMode?,
         Welcome: string?,
         Greeting: string?,
         SectionName: string?,
@@ -13436,6 +13488,7 @@ __modules["Home/Configuration"] = function()
         Icon: string,
         ShowAvatar: boolean,
         Anonymous: boolean,
+        RegionMode: RegionMode,
         Welcome: string,
         Greeting: string,
         SectionName: string,
@@ -13450,7 +13503,7 @@ __modules["Home/Configuration"] = function()
         FPS = true, Ping = true, Executor = true, Game = true, Region = true, Time = true, Players = true, Uptime = true,
     }
     table.freeze(ALLOWED_STATS)
-    local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, Welcome = true, Greeting = true,
+    local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, RegionMode = true, Welcome = true, Greeting = true,
         SectionName = true, Stats = true, TimeFormat = true, Pages = true}
     local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
     local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, Changes = true, Content = true}
@@ -13593,12 +13646,17 @@ __modules["Home/Configuration"] = function()
         OptionalString(Options.Welcome, "HomeTab Welcome")
         OptionalString(Options.Greeting, "HomeTab Greeting")
     
+        local Mode = Options.RegionMode
+        assert(Mode == nil or Mode == "Player" or Mode == "Server" or Mode == "Auto",
+            "[AstralFlow] HomeTab RegionMode must be Player, Server, or Auto")
+    
         return {
             Name = Options.Name or "Home",
             Desc = Options.Desc or "Session",
             Icon = Options.Icon or "house",
             ShowAvatar = if Options.ShowAvatar == nil then true else Options.ShowAvatar,
             Anonymous = Options.Anonymous == true,
+            RegionMode = Mode or "Player",
             Welcome = Options.Welcome or "Hello, ",
             Greeting = Options.Greeting or "Good to see you.",
             SectionName = Options.SectionName or "System info",
@@ -14366,6 +14424,265 @@ __modules["Home/ProviderManager"] = function()
     return ProviderManager
 end
 
+-- Module: Home/Providers/CountryNames
+__modules["Home/Providers/CountryNames"] = function()
+    
+    -- ISO alpha-2 display names, from public-domain tzdb iso3166.tab.
+    -- Common English display-name adaptations. No network access.
+    local Names: {[string]: string} = {
+        AD = "Andorra",
+        AE = "United Arab Emirates",
+        AF = "Afghanistan",
+        AG = "Antigua & Barbuda",
+        AI = "Anguilla",
+        AL = "Albania",
+        AM = "Armenia",
+        AO = "Angola",
+        AQ = "Antarctica",
+        AR = "Argentina",
+        AS = "Samoa (American)",
+        AT = "Austria",
+        AU = "Australia",
+        AW = "Aruba",
+        AX = "Åland Islands",
+        AZ = "Azerbaijan",
+        BA = "Bosnia & Herzegovina",
+        BB = "Barbados",
+        BD = "Bangladesh",
+        BE = "Belgium",
+        BF = "Burkina Faso",
+        BG = "Bulgaria",
+        BH = "Bahrain",
+        BI = "Burundi",
+        BJ = "Benin",
+        BL = "St Barthelemy",
+        BM = "Bermuda",
+        BN = "Brunei",
+        BO = "Bolivia",
+        BQ = "Caribbean NL",
+        BR = "Brazil",
+        BS = "Bahamas",
+        BT = "Bhutan",
+        BV = "Bouvet Island",
+        BW = "Botswana",
+        BY = "Belarus",
+        BZ = "Belize",
+        CA = "Canada",
+        CC = "Cocos (Keeling) Islands",
+        CD = "Democratic Republic of the Congo",
+        CF = "Central African Rep.",
+        CG = "Republic of the Congo",
+        CH = "Switzerland",
+        CI = "Côte d’Ivoire",
+        CK = "Cook Islands",
+        CL = "Chile",
+        CM = "Cameroon",
+        CN = "China",
+        CO = "Colombia",
+        CR = "Costa Rica",
+        CU = "Cuba",
+        CV = "Cape Verde",
+        CW = "Curaçao",
+        CX = "Christmas Island",
+        CY = "Cyprus",
+        CZ = "Czechia",
+        DE = "Germany",
+        DJ = "Djibouti",
+        DK = "Denmark",
+        DM = "Dominica",
+        DO = "Dominican Republic",
+        DZ = "Algeria",
+        EC = "Ecuador",
+        EE = "Estonia",
+        EG = "Egypt",
+        EH = "Western Sahara",
+        ER = "Eritrea",
+        ES = "Spain",
+        ET = "Ethiopia",
+        FI = "Finland",
+        FJ = "Fiji",
+        FK = "Falkland Islands",
+        FM = "Micronesia",
+        FO = "Faroe Islands",
+        FR = "France",
+        GA = "Gabon",
+        GB = "United Kingdom",
+        GD = "Grenada",
+        GE = "Georgia",
+        GF = "French Guiana",
+        GG = "Guernsey",
+        GH = "Ghana",
+        GI = "Gibraltar",
+        GL = "Greenland",
+        GM = "Gambia",
+        GN = "Guinea",
+        GP = "Guadeloupe",
+        GQ = "Equatorial Guinea",
+        GR = "Greece",
+        GS = "South Georgia & the South Sandwich Islands",
+        GT = "Guatemala",
+        GU = "Guam",
+        GW = "Guinea-Bissau",
+        GY = "Guyana",
+        HK = "Hong Kong",
+        HM = "Heard Island & McDonald Islands",
+        HN = "Honduras",
+        HR = "Croatia",
+        HT = "Haiti",
+        HU = "Hungary",
+        ID = "Indonesia",
+        IE = "Ireland",
+        IL = "Israel",
+        IM = "Isle of Man",
+        IN = "India",
+        IO = "British Indian Ocean Territory",
+        IQ = "Iraq",
+        IR = "Iran",
+        IS = "Iceland",
+        IT = "Italy",
+        JE = "Jersey",
+        JM = "Jamaica",
+        JO = "Jordan",
+        JP = "Japan",
+        KE = "Kenya",
+        KG = "Kyrgyzstan",
+        KH = "Cambodia",
+        KI = "Kiribati",
+        KM = "Comoros",
+        KN = "St Kitts & Nevis",
+        KP = "North Korea",
+        KR = "South Korea",
+        KW = "Kuwait",
+        KY = "Cayman Islands",
+        KZ = "Kazakhstan",
+        LA = "Laos",
+        LB = "Lebanon",
+        LC = "St Lucia",
+        LI = "Liechtenstein",
+        LK = "Sri Lanka",
+        LR = "Liberia",
+        LS = "Lesotho",
+        LT = "Lithuania",
+        LU = "Luxembourg",
+        LV = "Latvia",
+        LY = "Libya",
+        MA = "Morocco",
+        MC = "Monaco",
+        MD = "Moldova",
+        ME = "Montenegro",
+        MF = "St Martin (French)",
+        MG = "Madagascar",
+        MH = "Marshall Islands",
+        MK = "North Macedonia",
+        ML = "Mali",
+        MM = "Myanmar (Burma)",
+        MN = "Mongolia",
+        MO = "Macao",
+        MP = "Northern Mariana Islands",
+        MQ = "Martinique",
+        MR = "Mauritania",
+        MS = "Montserrat",
+        MT = "Malta",
+        MU = "Mauritius",
+        MV = "Maldives",
+        MW = "Malawi",
+        MX = "Mexico",
+        MY = "Malaysia",
+        MZ = "Mozambique",
+        NA = "Namibia",
+        NC = "New Caledonia",
+        NE = "Niger",
+        NF = "Norfolk Island",
+        NG = "Nigeria",
+        NI = "Nicaragua",
+        NL = "Netherlands",
+        NO = "Norway",
+        NP = "Nepal",
+        NR = "Nauru",
+        NU = "Niue",
+        NZ = "New Zealand",
+        OM = "Oman",
+        PA = "Panama",
+        PE = "Peru",
+        PF = "French Polynesia",
+        PG = "Papua New Guinea",
+        PH = "Philippines",
+        PK = "Pakistan",
+        PL = "Poland",
+        PM = "St Pierre & Miquelon",
+        PN = "Pitcairn",
+        PR = "Puerto Rico",
+        PS = "Palestine",
+        PT = "Portugal",
+        PW = "Palau",
+        PY = "Paraguay",
+        QA = "Qatar",
+        RE = "Réunion",
+        RO = "Romania",
+        RS = "Serbia",
+        RU = "Russia",
+        RW = "Rwanda",
+        SA = "Saudi Arabia",
+        SB = "Solomon Islands",
+        SC = "Seychelles",
+        SD = "Sudan",
+        SE = "Sweden",
+        SG = "Singapore",
+        SH = "St Helena",
+        SI = "Slovenia",
+        SJ = "Svalbard & Jan Mayen",
+        SK = "Slovakia",
+        SL = "Sierra Leone",
+        SM = "San Marino",
+        SN = "Senegal",
+        SO = "Somalia",
+        SR = "Suriname",
+        SS = "South Sudan",
+        ST = "Sao Tome & Principe",
+        SV = "El Salvador",
+        SX = "St Maarten (Dutch)",
+        SY = "Syria",
+        SZ = "Eswatini (Swaziland)",
+        TC = "Turks & Caicos Is",
+        TD = "Chad",
+        TF = "French S. Terr.",
+        TG = "Togo",
+        TH = "Thailand",
+        TJ = "Tajikistan",
+        TK = "Tokelau",
+        TL = "East Timor",
+        TM = "Turkmenistan",
+        TN = "Tunisia",
+        TO = "Tonga",
+        TR = "Türkiye",
+        TT = "Trinidad & Tobago",
+        TV = "Tuvalu",
+        TW = "Taiwan",
+        TZ = "Tanzania",
+        UA = "Ukraine",
+        UG = "Uganda",
+        UM = "US minor outlying islands",
+        US = "United States",
+        UY = "Uruguay",
+        UZ = "Uzbekistan",
+        VA = "Vatican City",
+        VC = "St Vincent",
+        VE = "Venezuela",
+        VG = "Virgin Islands (UK)",
+        VI = "Virgin Islands (US)",
+        VN = "Vietnam",
+        VU = "Vanuatu",
+        WF = "Wallis & Futuna",
+        WS = "Samoa (western)",
+        YE = "Yemen",
+        YT = "Mayotte",
+        ZA = "South Africa",
+        ZM = "Zambia",
+        ZW = "Zimbabwe",
+    }
+    return table.freeze(Names)
+end
+
 -- Module: Home/Providers/Environment
 __modules["Home/Providers/Environment"] = function()
     
@@ -14807,6 +15124,388 @@ __modules["Home/Providers/Ping"] = function()
     return Ping
 end
 
+-- Module: Home/Providers/Players
+__modules["Home/Providers/Players"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Players.lua
+    -- Event-driven client-visible population and native server capacity.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Players = {}
+    
+    export type Result = {Count: number, Capacity: number?}
+    export type ReadPlayers = () -> {any}?
+    export type ReadCapacity = () -> any
+    export type Connect = (Added: (any) -> (), Removing: (any) -> (), CapacityChanged: () -> ()) -> SharedSampler.Cleanup
+    
+    local ATTRIBUTE = "AstralFlowMaxPlayers"
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    local function NonnegativeInteger(Value: any): boolean
+        return type(Value) == "number" and Value >= 0 and Value <= MAX_SAFE_INTEGER and Value % 1 == 0
+    end
+    
+    function Players.Normalize(Count: any, Capacity: any): Result?
+        if not NonnegativeInteger(Count) then return nil end
+        -- Never invent, clamp, or misrepresent capacity. A capacity smaller
+        -- than the observed population is inconsistent and is omitted.
+        local Max = if NonnegativeInteger(Capacity) and Capacity > 0 and Capacity >= Count then Capacity else nil
+        return table.freeze({Count = Count, Capacity = Max})
+    end
+    
+    function Players.Describe(Value: any): string?
+        if type(Value) ~= "table" then return nil end
+        local Result = Players.Normalize(Value.Count, Value.Capacity)
+        if not Result then return nil end
+        if Result.Capacity then return string.format("%.0f / %.0f", Result.Count, Result.Capacity) end
+        return string.format("%.0f", Result.Count)
+    end
+    
+    local function ReadPopulation(): {Player}
+        return game:GetService("Players"):GetPlayers()
+    end
+    
+    local function ReadNativeCapacity(): any
+        -- Explicit game-owner metadata can override the engine-reported value.
+        -- The ordinary client/Studio path does not require that metadata.
+        local Ok, Override = pcall(function()
+            return game:GetService("ReplicatedStorage"):GetAttribute(ATTRIBUTE)
+        end)
+        if Ok and NonnegativeInteger(Override) and Override > 0 then
+            return Override
+        end
+        -- MaxPlayers is readable, but the engine can report a different value in
+        -- Studio or before its configuration is ready. Normalize validates it;
+        -- the provider cannot independently verify a plausible engine value.
+        return game:GetService("Players").MaxPlayers
+    end
+    
+    local function ConnectPopulation(Added: (any) -> (), Removing: (any) -> (), Changed: () -> ()): SharedSampler.Cleanup
+        local Service = game:GetService("Players")
+        local RS = game:GetService("ReplicatedStorage")
+        local Connections: {RBXScriptConnection} = {}
+        local function Disconnect()
+            for _, Connection in Connections do Connection:Disconnect() end
+            table.clear(Connections)
+        end
+        local Ok, Err = pcall(function()
+            table.insert(Connections, Service.PlayerAdded:Connect(Added))
+            table.insert(Connections, Service.PlayerRemoving:Connect(Removing))
+            table.insert(Connections, RS:GetAttributeChangedSignal(ATTRIBUTE):Connect(Changed))
+        end)
+        if not Ok then Disconnect(); error(Err, 0) end
+        -- Listen for updates when the environment exposes this property signal.
+        -- If unsupported, joins/leaves/metadata changes still refresh the value.
+        local SignalOk, Connection = pcall(function()
+            return Service:GetPropertyChangedSignal("MaxPlayers"):Connect(Changed)
+        end)
+        if SignalOk then table.insert(Connections, Connection) end
+        return Disconnect
+    end
+    
+    function Players.NewSampler(Read: ReadPlayers?, Capacity: ReadCapacity?, ConnectEvents: Connect?): SharedSampler.SamplerObject
+        local ReadList = Read or ReadPopulation
+        local ReadMax = Capacity or ReadNativeCapacity
+        local Connect = ConnectEvents or ConnectPopulation
+        return SharedSampler.new(function(C)
+            local Revision = 0
+            local Known = false
+            local Last: Result? = nil
+            -- PlayerRemoving can fire before the instance leaves GetPlayers().
+            -- Weak identity keys prevent retaining disconnected players.
+            local Departing: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+            local function Refresh()
+                if not C.IsActive() then return end
+                Revision += 1
+                local Ticket = Revision
+                local Ok, List = pcall(ReadList)
+                if not C.IsActive() or Ticket ~= Revision then return end
+                local CapacityOk, RawMax = pcall(ReadMax)
+                if not C.IsActive() or Ticket ~= Revision then return end
+                local Result: Result? = nil
+                if Ok and type(List) == "table" then
+                    local Seen: {[any]: boolean} = {}
+                    local Count = 0
+                    for _, P in List do
+                        if not Seen[P] then
+                            Seen[P] = true
+                            if not Departing[P] then Count += 1 end
+                        end
+                    end
+                    for P in Departing do
+                        if not Seen[P] then Departing[P] = nil end
+                    end
+                    Result = Players.Normalize(Count, if CapacityOk then RawMax else nil)
+                end
+                if Known and ((Last == nil and Result == nil)
+                    or (Last ~= nil and Result ~= nil and Last.Count == Result.Count and Last.Capacity == Result.Capacity)) then return end
+                Known, Last = true, Result
+                C.Publish(Result)
+            end
+            local Disconnect = Connect(function(P)
+                if not C.IsActive() then return end
+                Departing[P] = nil
+                Refresh()
+            end, function(P)
+                if not C.IsActive() then return end
+                Departing[P] = true
+                Refresh()
+            end, Refresh)
+            C.Defer(Disconnect)
+            if C.IsActive() then Refresh() end
+        end)
+    end
+    
+    local Sampler = Players.NewSampler()
+    
+    function Players.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Players.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Players.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Players
+end
+
+-- Module: Home/Providers/Region
+__modules["Home/Providers/Region"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Region.lua
+    -- Server metadata and optional native country-level player region.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Configuration = __require("Home/Configuration")
+    local CountryNames = __require("Home/Providers/CountryNames")
+    local Region = {}
+    
+    export type Read = () -> any
+    export type Connect = (Changed: () -> ()) -> SharedSampler.Cleanup
+    export type Mode = Configuration.RegionMode
+    export type Kind = "Player" | "Server"
+    export type Result = {Kind: Kind, Code: string?}
+    export type Sources = {Server: SharedSampler.SamplerObject?, Player: SharedSampler.SamplerObject?}
+    
+    local ATTRIBUTE = "AstralFlowServerRegion"
+    
+    -- ServerRegion is an uppercase, three-letter airport code. Validate its
+    -- shape, not an imagined geolocation or the existence of a specific airport.
+    function Region.Normalize(Value: any): string?
+        if type(Value) ~= "string" or not string.match(Value, "^[A-Z][A-Z][A-Z]$") then return nil end
+        return Value
+    end
+    
+    -- Curated airport-code to metropolitan-area labels. This is a display
+    -- index, not a list of active Roblox data centers or their exact addresses.
+    -- No network lookup: future codes remain explicitly unmapped.
+    type Location = {Name: string, Country: string}
+    local LOCATIONS: {[string]: Location} = {
+        IAD = {Name = "Washington, D.C. area", Country = "Virginia, United States"},
+        LAX = {Name = "Los Angeles", Country = "California, United States"},
+        SJC = {Name = "San Jose", Country = "California, United States"},
+        SFO = {Name = "San Francisco", Country = "California, United States"},
+        SEA = {Name = "Seattle", Country = "Washington, United States"},
+        DFW = {Name = "Dallas-Fort Worth", Country = "Texas, United States"},
+        DAL = {Name = "Dallas", Country = "Texas, United States"},
+        ORD = {Name = "Chicago", Country = "Illinois, United States"},
+        ATL = {Name = "Atlanta", Country = "Georgia, United States"},
+        MIA = {Name = "Miami", Country = "Florida, United States"},
+        JFK = {Name = "New York", Country = "New York, United States"},
+        LGA = {Name = "New York", Country = "New York, United States"},
+        EWR = {Name = "Newark", Country = "New Jersey, United States"},
+        YYZ = {Name = "Toronto", Country = "Ontario, Canada"},
+        YVR = {Name = "Vancouver", Country = "British Columbia, Canada"},
+        MEX = {Name = "Mexico City", Country = "Mexico"},
+        GRU = {Name = "São Paulo", Country = "Brazil"},
+        LHR = {Name = "London", Country = "United Kingdom"},
+        LGW = {Name = "London", Country = "United Kingdom"},
+        AMS = {Name = "Amsterdam", Country = "Netherlands"},
+        CDG = {Name = "Paris", Country = "France"},
+        FRA = {Name = "Frankfurt", Country = "Germany"},
+        WAW = {Name = "Warsaw", Country = "Poland"},
+        MAD = {Name = "Madrid", Country = "Spain"},
+        ARN = {Name = "Stockholm", Country = "Sweden"},
+        NRT = {Name = "Tokyo", Country = "Japan"},
+        HND = {Name = "Tokyo", Country = "Japan"},
+        ICN = {Name = "Seoul", Country = "South Korea"},
+        HKG = {Name = "Hong Kong", Country = "China"},
+        SIN = {Name = "Singapore", Country = "Singapore"},
+        BOM = {Name = "Mumbai", Country = "India"},
+        DEL = {Name = "Delhi", Country = "India"},
+        CGK = {Name = "Jakarta", Country = "Indonesia"},
+        KUL = {Name = "Kuala Lumpur", Country = "Malaysia"},
+        SYD = {Name = "Sydney", Country = "Australia"},
+        MEL = {Name = "Melbourne", Country = "Australia"},
+        DXB = {Name = "Dubai", Country = "United Arab Emirates"},
+        JNB = {Name = "Johannesburg", Country = "South Africa"},
+    }
+    for _, Location in LOCATIONS do table.freeze(Location) end
+    table.freeze(LOCATIONS)
+    
+    -- Preserve the native identifier as detail; missing and unknown are
+    -- distinct. An unmapped identifier cannot be used to invent a location.
+    function Region.Describe(Value: any): (string?, string?)
+        local Code = Region.Normalize(Value)
+        if not Code then return nil, nil end
+        local Location = LOCATIONS[Code]
+        if not Location then return "Unmapped region", "Code: " .. Code end
+        return Location.Name, Location.Country .. " (" .. Code .. ")"
+    end
+    
+    local function ReadMetadata(): any
+        return game:GetService("ReplicatedStorage"):GetAttribute(ATTRIBUTE)
+    end
+    
+    local function ConnectMetadata(Changed: () -> ()): SharedSampler.Cleanup
+        local Connection = game:GetService("ReplicatedStorage"):GetAttributeChangedSignal(ATTRIBUTE):Connect(Changed)
+        return function() Connection:Disconnect() end
+    end
+    
+    -- One event connection per distribution. Subscribe before the initial read
+    -- so late server replication can recover an initially unavailable value.
+    -- No timer, HTTP, player country lookup, or client-side ServerRegion read.
+    function Region.NewSampler(Read: Read?, Connect: Connect?): SharedSampler.SamplerObject
+        local ReadValue = Read or ReadMetadata
+        local ConnectChanged = Connect or ConnectMetadata
+        return SharedSampler.new(function(C)
+            local Revision = 0
+            local function Refresh()
+                if not C.IsActive() then return end
+                Revision += 1
+                local Current = Revision
+                local Ok, Raw = pcall(ReadValue)
+                -- An injected read may yield; reject stale results and old runs.
+                if not C.IsActive() or Current ~= Revision then return end
+                C.Publish(if Ok then Region.Normalize(Raw) else nil)
+            end
+            local Disconnect = ConnectChanged(Refresh)
+            C.Defer(Disconnect)
+            if C.IsActive() then Refresh() end
+        end)
+    end
+    
+    local ServerSampler = Region.NewSampler()
+    
+    function Region.NormalizeCountry(Value: any): string?
+        if type(Value) ~= "string" or not string.match(Value, "^[A-Z][A-Z]$") then return nil end
+        return Value
+    end
+    
+    function Region.DescribePlayer(Value: any): (string?, string?)
+        local Code = Region.NormalizeCountry(Value)
+        if not Code then return nil, nil end
+        local Name = CountryNames[Code]
+        if not Name then return "Unmapped region", "Code: " .. Code end
+        return Name, "Country code: " .. Code
+    end
+    
+    local function ReadPlayerRegion(): any
+        local Player = game:GetService("Players").LocalPlayer
+        if not Player then return nil end
+        return game:GetService("LocalizationService"):GetCountryRegionForPlayerAsync(Player)
+    end
+    
+    -- One deferred native lookup per active sampler generation. No polling.
+    -- A late result cannot publish after the final release; subsequent active
+    -- generations can retry unavailable/failed reads.
+    function Region.NewPlayerSampler(Read: Read?): SharedSampler.SamplerObject
+        local ReadValue = Read or ReadPlayerRegion
+        return SharedSampler.new(function(C)
+            local Ok, Raw = pcall(ReadValue)
+            if C.IsActive() then C.Publish(if Ok then Region.NormalizeCountry(Raw) else nil) end
+        end)
+    end
+    
+    local PlayerSampler = Region.NewPlayerSampler()
+    
+    function Region.DescribeResult(Value: any, Mode: Mode): (string, string?, string?)
+        local Kind: Kind = if Mode == "Player" then "Player" else "Server"
+        local Code: any = nil
+        if type(Value) == "table" then
+            if (Mode == "Auto" and (Value.Kind == "Player" or Value.Kind == "Server")) or Value.Kind == Kind then
+                Kind = Value.Kind
+                Code = Value.Code
+            end
+        end
+        local Name, Detail
+        if Kind == "Server" then Name, Detail = Region.Describe(Code)
+        else Name, Detail = Region.DescribePlayer(Code) end
+        return Kind .. " Region", Name, Detail
+    end
+    
+    function Region.Start(Context: ProviderManager.Context, Mode: Mode, Deps: Sources?)
+        if not Context.IsActive() then return end
+        local Server = if Deps and Deps.Server then Deps.Server else ServerSampler
+        local Player = if Deps and Deps.Player then Deps.Player else PlayerSampler
+        if Mode == "Player" or Mode == "Server" then
+            local Kind: Kind = Mode
+            local Source = if Kind == "Player" then Player else Server
+            local Release = Source:Subscribe(function(Value)
+                Context.Publish({Kind = Kind, Code = Value})
+            end)
+            Context.Defer(Release)
+            return
+        end
+    
+        -- Auto prefers server data. Subscribe to player country only while no
+        -- server code is available. A ticket prevents stale fallback publications.
+        local Active = false
+        local Revision = 0
+        local ReleasePlayer: SharedSampler.Cleanup? = nil
+        local function DropPlayer()
+            Active = false
+            Revision += 1
+            local Release = ReleasePlayer
+            ReleasePlayer = nil
+            if Release then Release() end
+        end
+        Context.Defer(DropPlayer)
+        local ReleaseServer = Server:Subscribe(function(Value)
+            if not Context.IsActive() then return end
+            local Code = Region.Normalize(Value)
+            if Code then
+                DropPlayer()
+                Context.Publish({Kind = "Server", Code = Code})
+            elseif not Active then
+                Active = true
+                Revision += 1
+                local Ticket = Revision
+                Context.Publish({Kind = "Player"})
+                if not Context.IsActive() or not Active or Revision ~= Ticket then return end
+                local Release = Player:Subscribe(function(Country)
+                    if Context.IsActive() and Active and Revision == Ticket then
+                        Context.Publish({Kind = "Player", Code = Country})
+                    end
+                end)
+                if Context.IsActive() and Active and Revision == Ticket then
+                    ReleasePlayer = Release
+                else
+                    Release()
+                end
+            end
+        end)
+        Context.Defer(ReleaseServer)
+    end
+    
+    function Region.GetSubscriberCount(Mode: Kind?): number
+        if Mode == "Server" then return ServerSampler:GetSubscriberCount() end
+        if Mode == "Player" then return PlayerSampler:GetSubscriberCount() end
+        return ServerSampler:GetSubscriberCount() + PlayerSampler:GetSubscriberCount()
+    end
+    
+    function Region.IsRunning(Mode: Kind?): boolean
+        if Mode == "Server" then return ServerSampler:IsRunning() end
+        if Mode == "Player" then return PlayerSampler:IsRunning() end
+        return ServerSampler:IsRunning() or PlayerSampler:IsRunning()
+    end
+    
+    return Region
+end
+
 -- Module: Home/Providers/SharedLookup
 __modules["Home/Providers/SharedLookup"] = function()
     
@@ -15046,6 +15745,198 @@ __modules["Home/Providers/SharedSampler"] = function()
     end
     
     return SharedSampler
+end
+
+-- Module: Home/Providers/Time
+__modules["Home/Providers/Time"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Time.lua
+    -- Shared device wall-clock samples; per-Home formatting stays in the sink.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Time = {}
+    
+    export type Read = () -> number?
+    export type Schedule = (Delay: number, Callback: () -> ()) -> SharedSampler.Cleanup
+    local INTERVAL = 1
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    function Time.Normalize(Value: any): number?
+        if type(Value) ~= "number" or math.abs(Value) > MAX_SAFE_INTEGER or Value % 1 ~= 0 then return nil end
+        return Value
+    end
+    
+    -- Existing TimeFormat is validated by Configuration.Resolve. This also
+    -- protects the sink from an invalid timestamp or injected/failed formatter.
+    function Time.Format(Value: any, Format: string): string?
+        local Timestamp = Time.Normalize(Value)
+        if Timestamp == nil or type(Format) ~= "string" then return nil end
+        local Ok, Text = pcall(os.date, Format, Timestamp)
+        if not Ok or type(Text) ~= "string" or not string.find(Text, "%S") then return nil end
+        return Text
+    end
+    
+    local function ReadClock(): number
+        return os.time()
+    end
+    
+    local function ScheduleTick(Delay: number, Callback: () -> ()): SharedSampler.Cleanup
+        local Pending: thread? = nil
+        Pending = task.delay(Delay, function()
+            Pending = nil
+            Callback()
+        end)
+        return function()
+            local Task = Pending
+            Pending = nil
+            if Task then task.cancel(Task) end
+        end
+    end
+    
+    -- A single wall-clock read per tick for all Time subscribers. Sample the
+    -- actual clock on every tick rather than incrementing an internal counter:
+    -- changes to the device clock naturally appear on the next sample.
+    function Time.NewSampler(ReadClockValue: Read?, Interval: number?, Scheduler: Schedule?): SharedSampler.SamplerObject
+        local ReadValue = ReadClockValue or ReadClock
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(type(Period) == "number" and Period >= 0.001 and Period < math.huge, "[AstralFlow] Invalid Time sample interval")
+        local ScheduleNext = Scheduler or ScheduleTick
+        return SharedSampler.new(function(C)
+            local Pending: SharedSampler.Cleanup? = nil
+            C.Defer(function()
+                local Cancel = Pending
+                Pending = nil
+                if Cancel then Cancel() end
+            end)
+            local function Tick()
+                Pending = nil
+                if not C.IsActive() then return end
+                local Ok, Raw = pcall(ReadValue)
+                if not C.IsActive() then return end
+                C.Publish(if Ok then Time.Normalize(Raw) else nil)
+                if not C.IsActive() then return end
+                local Scheduled, Cancel = pcall(ScheduleNext, Period, Tick)
+                if not Scheduled or type(Cancel) ~= "function" then
+                    warn("[AstralFlow] Home Time scheduler failed: " .. tostring(Cancel))
+                    C.Publish(nil)
+                    return
+                end
+                if C.IsActive() then Pending = Cancel else Cancel() end
+            end
+            Tick()
+        end)
+    end
+    
+    local Sampler = Time.NewSampler()
+    
+    function Time.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Time.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Time.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Time
+end
+
+-- Module: Home/Providers/Uptime
+__modules["Home/Providers/Uptime"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Uptime.lua
+    -- Shared client-session elapsed time; unrelated to wall clock and UI lifetime.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Uptime = {}
+    
+    export type Read = () -> number?
+    export type Schedule = (Delay: number, Callback: () -> ()) -> SharedSampler.Cleanup
+    local INTERVAL = 1
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    function Uptime.Normalize(Value: any): number?
+        if type(Value) ~= "number" or Value ~= Value or Value < 0 or Value > MAX_SAFE_INTEGER then return nil end
+        return math.floor(Value)
+    end
+    
+    -- Duration, not a time of day: hours accumulate beyond 24.
+    function Uptime.Format(Value: any): string?
+        local Seconds = Uptime.Normalize(Value)
+        if Seconds == nil then return nil end
+        local Hours = math.floor(Seconds / 3600)
+        local Minutes = math.floor(Seconds % 3600 / 60)
+        return string.format("%02.0f:%02d:%02d", Hours, Minutes, Seconds % 60)
+    end
+    
+    local function ReadClock(): number
+        -- Roblox elapsed game time on the client, not wall clock or UI age.
+        return time()
+    end
+    
+    local function ScheduleTick(Delay: number, Callback: () -> ()): SharedSampler.Cleanup
+        local Pending: thread? = nil
+        Pending = task.delay(Delay, function()
+            Pending = nil
+            Callback()
+        end)
+        return function()
+            local Task = Pending
+            Pending = nil
+            if Task then task.cancel(Task) end
+        end
+    end
+    
+    -- One elapsed-time read per tick for all Uptime subscribers. Always sample
+    -- the actual session clock, not an incremented counter, so delayed ticks
+    -- and source teardown/restart never introduce drift or reset the duration.
+    function Uptime.NewSampler(ReadClockValue: Read?, Interval: number?, Scheduler: Schedule?): SharedSampler.SamplerObject
+        local ReadValue = ReadClockValue or ReadClock
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(type(Period) == "number" and Period >= 0.001 and Period < math.huge, "[AstralFlow] Invalid Uptime sample interval")
+        local ScheduleNext = Scheduler or ScheduleTick
+        return SharedSampler.new(function(C)
+            local Pending: SharedSampler.Cleanup? = nil
+            C.Defer(function()
+                local Cancel = Pending
+                Pending = nil
+                if Cancel then Cancel() end
+            end)
+            local function Tick()
+                Pending = nil
+                if not C.IsActive() then return end
+                local Ok, Raw = pcall(ReadValue)
+                if not C.IsActive() then return end
+                C.Publish(if Ok then Uptime.Normalize(Raw) else nil)
+                if not C.IsActive() then return end
+                local Scheduled, Cancel = pcall(ScheduleNext, Period, Tick)
+                if not Scheduled or type(Cancel) ~= "function" then
+                    warn("[AstralFlow] Home Uptime scheduler failed: " .. tostring(Cancel))
+                    C.Publish(nil)
+                    return
+                end
+                if C.IsActive() then Pending = Cancel else Cancel() end
+            end
+            Tick()
+        end)
+    end
+    
+    local Sampler = Uptime.NewSampler()
+    
+    function Uptime.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Uptime.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Uptime.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Uptime
 end
 
 -- Module: Home/StatisticsGrid
