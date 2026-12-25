@@ -206,9 +206,32 @@ return function(Context)
         local Accent = Color3.fromRGB(20, 190, 160)
         W:SetTheme("Light"); W:SetAccent(Accent)
         assert(H._palette.Accent == Accent and H._palette.Text == W:GetPalette().Text)
+        assert(H.IsSelected and W:GetActiveTab() == H, "Home must remain selected")
+
+        -- Roblox tween interpolation may end a few floating-point units
+        -- away from the exact Color3 target. Check each visible channel
+        -- with a tolerance far smaller than a single 8-bit RGB step.
+        local function ColorNear(A, B)
+            local Epsilon = 0.0001
+            return math.abs(A.R - B.R) <= Epsilon
+                and math.abs(A.G - B.G) <= Epsilon
+                and math.abs(A.B - B.B) <= Epsilon
+        end
+        local Icon, Indicator = H.Button.Icon, H.Button.ActiveIndicator
         local Deadline = os.clock() + 3
-        repeat task.wait() until (H.Button.Icon.ImageColor3 == Accent and H.Button.ActiveIndicator.BackgroundColor3 == Accent) or os.clock() >= Deadline
-        assert(H.Button.Icon.ImageColor3 == Accent and H.Button.ActiveIndicator.BackgroundColor3 == Accent, "Home accent did not settle")
+        local StableFrames = 0
+        repeat
+            task.wait()
+            if ColorNear(Icon.ImageColor3, Accent) and ColorNear(Indicator.BackgroundColor3, Accent) then
+                StableFrames += 1
+            else
+                StableFrames = 0
+            end
+        until StableFrames >= 2 or os.clock() >= Deadline
+        assert(StableFrames >= 2, string.format(
+            "Home accent did not settle: expected %s; icon %s; indicator %s; selected %s",
+            tostring(Accent), tostring(Icon.ImageColor3), tostring(Indicator.BackgroundColor3), tostring(H.IsSelected)
+        ))
     end)
     Test("29 | Independent windows and controllers", function()
         local W = New(true); local X = New({Name = "Overview"}); local Y = New(false)
