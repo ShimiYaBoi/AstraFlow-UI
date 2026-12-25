@@ -40,6 +40,7 @@ export type TabObject = typeof(setmetatable({} :: {
     _onDestroyed: (() -> ())?,
     _onDispose: (() -> ())?,
     _onThemeChanged: ((Theme.Palette) -> ())?,
+    _onSelectionChanged: ((boolean) -> ())?,
 }, Tab))
 
 function Tab.new(
@@ -187,6 +188,7 @@ function Tab.new(
         _onDestroyed = nil :: (() -> ())?,
         _onDispose = nil :: (() -> ())?,
         _onThemeChanged = nil :: ((Theme.Palette) -> ())?,
+        _onSelectionChanged = nil :: ((boolean) -> ())?,
     }, Tab)
 
     table.insert(
@@ -372,7 +374,8 @@ function Tab:_setSelected(
     if self._destroyed then return end
 
     self.IsSelected = Selected
-    self.Page.Visible = Selected
+    local OnSelectionChanged = self._onSelectionChanged
+    if OnSelectionChanged then OnSelectionChanged(Selected) else self.Page.Visible = Selected end
     self._palette = Palette
 
     self:_updateVisual(true)
@@ -511,6 +514,7 @@ function Tab:Destroy()
     local OnDispose = self._onDispose
     self._onDispose = nil
     self._onThemeChanged = nil
+    self._onSelectionChanged = nil
     if OnDispose then OnDispose() end
 
     for _, Connection in self._connections do

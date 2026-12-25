@@ -4,6 +4,7 @@
 
 local Navigation = require(script.Parent.Navigation)
 local Dashboard = require(script.Parent.Parent.Home.Dashboard)
+local PageManager = require(script.Parent.Parent.Home.PageManager)
 local Configuration = require(script.Parent.Parent.Home.Configuration)
 local ProviderManager = require(script.Parent.Parent.Home.ProviderManager)
 local Environment = require(script.Parent.Parent.Home.Providers.Environment)
@@ -32,6 +33,7 @@ export type HomeTabObject = typeof(setmetatable({} :: {
     _dashboard: Dashboard.DashboardObject?,
     _settings: Settings?,
     _providers: ProviderManager.ManagerObject?,
+    _pageManager: PageManager.ManagerObject?,
 }, HomeTab))
 
 -- Called before the window allocates any GUI or changes shared registries.
@@ -44,6 +46,7 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
     local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
     Object:_setDescription(Settings.Desc)
     local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
+    local Pages = if #Settings.Pages > 0 then PageManager.new(Object, Settings.Pages, Object._palette) else nil
     -- Identity is a separate banner provider, not a statistics card.
     local Keys: {string} = {}
     for _, Key in Settings.Stats do table.insert(Keys, Key) end
@@ -54,6 +57,7 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
         _dashboard = Layout :: Dashboard.DashboardObject?,
         _settings = Settings :: Settings?,
         _providers = Providers :: ProviderManager.ManagerObject?,
+        _pageManager = Pages :: PageManager.ManagerObject?,
     }, HomeTab)
 
     -- Removing or clearing an existing statistics card stops its provider.
@@ -70,13 +74,16 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
     -- cleared during bulk teardown. Runs even for direct Tab:Destroy().
     Object._onThemeChanged = function(Palette)
         Layout:_applyTheme(Palette)
+        if Pages then Pages:_applyTheme(Palette) end
     end
     Object._onDispose = function()
         Self._tab = nil
         Self._dashboard = nil
         Self._settings = nil
         Self._providers = nil
+        Self._pageManager = nil
         Providers:Destroy()
+        if Pages then Pages:Destroy() end
         Layout:Destroy()
     end
 

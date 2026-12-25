@@ -162,6 +162,22 @@ for _, Entry in {
 	{"HomePerformanceIntegration", 35, true},
 	{"HomePerformanceCrossDistribution", 30},
 
+	-- Stage 12.4 session statistics and integration
+	{"HomeRegionProvider", 60, true},
+	{"HomeTimeProvider", 35, true},
+	{"HomePlayersProvider", 35, true},
+	{"HomeUptimeProvider", 35, true},
+	{"HomeSessionIntegration", 35, true},
+	{"HomeSessionCrossDistribution", 30},
+
+	-- Stage 12.5 Home internal pages and lifecycle
+	{"HomePageNavigation", 35, true},
+	{"HomeChangelogPage", 30, true},
+	{"HomeInformationPage", 25, true},
+	{"HomeCustomPage", 35, true},
+	{"HomePagesIntegration", 35, true},
+	{"HomePagesCrossDistribution", 30},
+
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
 	Runner:RegisterSuite({
