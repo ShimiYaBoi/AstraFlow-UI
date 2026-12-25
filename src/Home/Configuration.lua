@@ -27,6 +27,8 @@ export type Options = {
     Name: string?,
     Desc: string?,
     Icon: string?,
+    ShowAvatar: boolean?,
+    Anonymous: boolean?,
     Welcome: string?,
     Greeting: string?,
     SectionName: string?,
@@ -41,6 +43,8 @@ export type Settings = {
     Name: string,
     Desc: string,
     Icon: string,
+    ShowAvatar: boolean,
+    Anonymous: boolean,
     Welcome: string,
     Greeting: string,
     SectionName: string,
@@ -55,7 +59,7 @@ local ALLOWED_STATS: {[string]: boolean} = {
     FPS = true, Ping = true, Executor = true, Game = true, Region = true, Time = true, Players = true, Uptime = true,
 }
 table.freeze(ALLOWED_STATS)
-local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, Welcome = true, Greeting = true,
+local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, Welcome = true, Greeting = true,
     SectionName = true, Stats = true, TimeFormat = true, Pages = true}
 local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
 local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, Changes = true, Content = true}
@@ -191,6 +195,10 @@ function Configuration.Resolve(Home: Config?, Legacy: Config?): Settings?
     assert(Options.SectionName == nil or NonBlank(Options.SectionName), "[AstralFlow] HomeTab SectionName must be a non-blank string")
     OptionalString(Options.Desc, "HomeTab Desc")
     OptionalString(Options.Icon, "HomeTab Icon")
+    assert(Options.ShowAvatar == nil or type(Options.ShowAvatar) == "boolean",
+        "[AstralFlow] HomeTab ShowAvatar must be a boolean")
+    assert(Options.Anonymous == nil or type(Options.Anonymous) == "boolean",
+        "[AstralFlow] HomeTab Anonymous must be a boolean")
     OptionalString(Options.Welcome, "HomeTab Welcome")
     OptionalString(Options.Greeting, "HomeTab Greeting")
 
@@ -198,6 +206,8 @@ function Configuration.Resolve(Home: Config?, Legacy: Config?): Settings?
         Name = Options.Name or "Home",
         Desc = Options.Desc or "Session",
         Icon = Options.Icon or "house",
+        ShowAvatar = if Options.ShowAvatar == nil then true else Options.ShowAvatar,
+        Anonymous = Options.Anonymous == true,
         Welcome = Options.Welcome or "Hello, ",
         Greeting = Options.Greeting or "Good to see you.",
         SectionName = Options.SectionName or "System info",

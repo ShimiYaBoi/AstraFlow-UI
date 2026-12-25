@@ -34,6 +34,8 @@ export type DashboardObject = typeof(setmetatable({} :: {
     _columns: number,
     _layingOut: boolean,
     _queued: boolean,
+    _onCardRemoved: ((Id: string) -> ())?,
+    _onDispose: (() -> ())?,
 }, Dashboard))
 
 local GAP = 10
@@ -122,6 +124,8 @@ function Dashboard.new(Page: ScrollingFrame, Palette: Theme.Palette, Settings: C
         _columns = 1,
         _layingOut = false,
         _queued = false,
+        _onCardRemoved = nil :: ((Id: string) -> ())?,
+        _onDispose = nil :: (() -> ())?,
     }, Dashboard)
 
     for _, Key in Settings.Stats do
@@ -168,6 +172,8 @@ function Dashboard:CreateCard(RegionKey: string, Id: string, Config: Information
         self._cardsById[Id] = nil
         local Index = table.find(self._cards, Entry)
         if Index then table.remove(self._cards, Index) end
+        local OnCardRemoved = self._onCardRemoved
+        if OnCardRemoved then OnCardRemoved(Id) end
         self:_scheduleReflow()
     end
     self:_scheduleReflow()
@@ -211,6 +217,12 @@ function Dashboard:Destroy()
     if self._destroyed then return end
     self._destroyed = true
     self._queued = false
+    -- Invalidate providers before removing their result targets, including
+    -- direct internal dashboard destruction. Drop lifecycle hooks first.
+    local OnDispose = self._onDispose
+    self._onDispose = nil
+    self._onCardRemoved = nil
+    if OnDispose then OnDispose() end
     for _, Connection in self._connections do Connection:Disconnect() end
     table.clear(self._connections)
     self:ClearCards()

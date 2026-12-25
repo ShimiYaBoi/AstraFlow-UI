@@ -97,8 +97,10 @@ return function(Context)
             assert(C.Root.Icon.Visible and C.Root.Icon.Image == Icon.Image)
         end
     end)
-    Test("10 | All initial values unavailable, no fabricated data", function()
-        local W, _, D = New(true)
+    Test("10 | Unprovided statistics remain unavailable, no fabricated data", function()
+        -- Executor and Game now have real providers. Only check stats with no
+        -- implemented provider at Stage 12.2.4; later stages update this list.
+        local W, _, D = New({Stats = {"FPS", "Ping", "Region", "Time", "Players", "Uptime"}})
         for _, C in D:GetCards() do
             assert(C:GetValue() == nil and C.Root.Value.Text == "Unavailable" and C.Root.Value.TextColor3 == W:GetPalette().Muted)
         end

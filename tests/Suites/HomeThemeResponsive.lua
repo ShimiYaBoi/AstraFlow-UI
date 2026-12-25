@@ -248,12 +248,13 @@ return function(Context)
         assert(D:GetCard("FPS") == C and C.Root.Size.Y.Offset == 64)
     end)
     Test("27 | Value-only updates do not trigger reflow", function()
-        local _, _, D = New()
+        -- Isolate this presentation test from asynchronously arriving stats.
+        local _, _, D = New({Stats = {}, ShowAvatar = false})
+        local C = D:CreateCard("Stats", "Sample", {Title = "Sample"})
         Wait(function() return not D._queued end); task.wait()
         local Count = 0
         local Original = D._reflow
         D._reflow = function(Self) Count += 1; Original(Self) end
-        local C = D:GetCard("FPS")
         for I = 1, 100 do C:SetValue(I) end
         task.wait(); task.wait()
         assert(Count == 0 and C:GetValue() == 100, "Value updates unexpectedly scheduled layout")

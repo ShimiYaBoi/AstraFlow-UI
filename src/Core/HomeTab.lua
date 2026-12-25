@@ -7,6 +7,8 @@ local Dashboard = require(script.Parent.Parent.Home.Dashboard)
 local Configuration = require(script.Parent.Parent.Home.Configuration)
 local ProviderManager = require(script.Parent.Parent.Home.ProviderManager)
 local Environment = require(script.Parent.Parent.Home.Providers.Environment)
+local Game = require(script.Parent.Parent.Home.Providers.Game)
+local Identity = require(script.Parent.Parent.Home.Providers.Identity)
 
 local HomeTab = {}
 HomeTab.__index = HomeTab
@@ -38,7 +40,7 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
     -- Identity is a separate banner provider, not a statistics card.
     local Keys: {string} = {}
     for _, Key in Settings.Stats do table.insert(Keys, Key) end
-    table.insert(Keys, "Identity")
+    if Settings.ShowAvatar and not Settings.Anonymous then table.insert(Keys, "Identity") end
     local Providers = ProviderManager.new(Keys)
     local Self = setmetatable({
         _tab = Object :: Navigation.TabObject?,
@@ -46,6 +48,16 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
         _settings = Settings :: Settings?,
         _providers = Providers :: ProviderManager.ManagerObject?,
     }, HomeTab)
+
+    -- Removing or clearing an existing statistics card stops its provider.
+    -- Visibility is intentionally not a lifecycle boundary: one-shot results
+    -- may finish while Home is hidden and are ready when it becomes visible.
+    Layout._onCardRemoved = function(Id)
+        if table.find(Settings.Stats, Id) then Providers:Remove(Id) end
+    end
+    Layout._onDispose = function()
+        Providers:Destroy()
+    end
 
     -- Separate from Navigation's detach callback, which is deliberately
     -- cleared during bulk teardown. Runs even for direct Tab:Destroy().
@@ -71,6 +83,25 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
             if ExecutorCard:IsDestroyed() then return end
             ExecutorCard:SetValue(Result.Name)
             ExecutorCard:SetDetail(if Result.Name and Result.Version then "Version: " .. Result.Version else nil)
+        end)
+    end
+    local GameCard = Layout:GetCard("Game")
+    if GameCard then
+        Providers:Register("Game", function(Context)
+            Game.Start(Context)
+        end, function(Result: Game.Result)
+            if GameCard:IsDestroyed() then return end
+            GameCard:SetValue(Result.Name)
+            GameCard:SetDetail(if Result.PlaceId then "Place ID: " .. string.format("%.0f", Result.PlaceId) else nil)
+        end)
+    end
+    -- Privacy is decided before any thumbnail work is registered. The banner
+    -- already displays its resolved name and placeholder synchronously.
+    if Settings.ShowAvatar and not Settings.Anonymous then
+        Providers:Register("Identity", function(Context)
+            Identity.Start(Context, Settings.Anonymous, Settings.ShowAvatar)
+        end, function(Image)
+            Layout._welcome:_setAvatar(Image)
         end)
     end
     Providers:Start()
