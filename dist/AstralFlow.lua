@@ -8496,6 +8496,80 @@ __modules["Core/GlobalNotificationManager"] = function()
     return GlobalNotificationManager
 end
 
+-- Module: Core/HomeTab
+__modules["Core/HomeTab"] = function()
+    
+    -- AstralFlow UI | Core/HomeTab.lua
+    -- Owns the optional home tab; Navigation owns its registration and selection.
+    
+    local Navigation = __require("Core/Navigation")
+    local Dashboard = __require("Home/Dashboard")
+    local Configuration = __require("Home/Configuration")
+    
+    local HomeTab = {}
+    HomeTab.__index = HomeTab
+    
+    export type Options = Configuration.Options
+    export type Config = Configuration.Config
+    export type Settings = Configuration.Settings
+    export type Stat = Configuration.Stat
+    export type Page = Configuration.Page
+    export type Entry = Configuration.Entry
+    
+    export type HomeTabObject = typeof(setmetatable({} :: {
+        _tab: Navigation.TabObject?,
+        _dashboard: Dashboard.DashboardObject?,
+        _settings: Settings?,
+    }, HomeTab))
+    
+    -- Called before the window allocates any GUI or changes shared registries.
+    -- Always return a fresh configuration; never mutate the caller's table.
+    function HomeTab.ResolveConfig(Home: Config?, Legacy: Config?): Settings?
+        return Configuration.Resolve(Home, Legacy)
+    end
+    
+    function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings): HomeTabObject
+        local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
+        Object:_setDescription(Settings.Desc)
+        local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
+        local Self = setmetatable({
+            _tab = Object :: Navigation.TabObject?,
+            _dashboard = Layout :: Dashboard.DashboardObject?,
+            _settings = Settings :: Settings?,
+        }, HomeTab)
+    
+        -- Separate from Navigation's detach callback, which is deliberately
+        -- cleared during bulk teardown. Runs even for direct Tab:Destroy().
+        Object._onThemeChanged = function(Palette)
+            Layout:_applyTheme(Palette)
+        end
+        Object._onDispose = function()
+            Self._tab = nil
+            Self._dashboard = nil
+            Self._settings = nil
+            Layout:Destroy()
+        end
+    
+        return Self
+    end
+    
+    function HomeTab:GetTab(): Navigation.TabObject?
+        local Object = self._tab
+        if Object and not Object:IsDestroyed() then
+            return Object
+        end
+        return nil
+    end
+    
+    function HomeTab:GetConfig(): Settings?
+        local Settings = self._settings
+        if not Settings or not self:GetTab() then return nil end
+        return Configuration.CloneSettings(Settings)
+    end
+    
+    return HomeTab
+end
+
 -- Module: Core/InteractionManager
 __modules["Core/InteractionManager"] = function()
     
@@ -11055,6 +11129,7 @@ __modules["Core/Tab"] = function()
         IsSelected: boolean,
     
         _label: TextLabel,
+        _description: TextLabel?,
         _icon: ImageLabel,
         _indicator: Frame,
         _compact: boolean,
@@ -11065,6 +11140,8 @@ __modules["Core/Tab"] = function()
         _sections: { SectionObject },
         _nextSectionOrder: number,
         _onDestroyed: (() -> ())?,
+        _onDispose: (() -> ())?,
+        _onThemeChanged: ((Theme.Palette) -> ())?,
     }, Tab))
     
     function Tab.new(
@@ -11199,6 +11276,7 @@ __modules["Core/Tab"] = function()
             IsSelected = false,
     
             _label = Label,
+            _description = nil :: TextLabel?,
             _icon = Icon,
             _indicator = Indicator,
             _compact = false,
@@ -11209,6 +11287,8 @@ __modules["Core/Tab"] = function()
             _sections = {} :: { SectionObject },
             _nextSectionOrder = 0,
             _onDestroyed = nil :: (() -> ())?,
+            _onDispose = nil :: (() -> ())?,
+            _onThemeChanged = nil :: ((Theme.Palette) -> ())?,
         }, Tab)
     
         table.insert(
@@ -11236,6 +11316,51 @@ __modules["Core/Tab"] = function()
         return Self
     end
     
+    -- Optional second line used by the built-in home tab only. Ordinary tabs
+    -- keep their exact existing dimensions, label positions and instance tree.
+    function Tab:_layoutLabels()
+        local Left = if self._icon.Visible then 42 else 15
+        local Description = self._description
+        if Description then
+            self._label.Position = UDim2.new(0, Left, 0.5, -17)
+            self._label.Size = UDim2.new(1, -Left - 8, 0, 17)
+            Description.Position = UDim2.new(0, Left, 0.5, 0)
+            Description.Size = UDim2.new(1, -Left - 8, 0, 14)
+        else
+            self._label.Position = UDim2.fromOffset(Left, 0)
+            self._label.Size = UDim2.new(1, -Left - 8, 1, 0)
+        end
+    end
+    
+    function Tab:_setDescription(Text: string)
+        if self._destroyed then return end
+        local Description = self._description
+        if Text == "" then
+            if Description then
+                self._description = nil
+                Animation.Cancel(Description)
+                Description:Destroy()
+            end
+        else
+            if not Description then
+                Description = UI.Create("TextLabel", {
+                    Name = "Description",
+                    BackgroundTransparency = 1,
+                    TextColor3 = self._palette.Muted,
+                    TextSize = 11,
+                    Font = Enum.Font.Gotham,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    RichText = false,
+                    Active = false,
+                }, self.Button) :: TextLabel
+                self._description = Description
+            end
+            Description.Text = Text
+        end
+        self:_layoutLabels()
+    end
+    
     -- Reuse the existing button/page; changing navigation direction never
     -- recreates content or changes selection.
     function Tab:_setCompact(Compact: boolean, Width: number)
@@ -11251,6 +11376,7 @@ __modules["Core/Tab"] = function()
         self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
         self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
         self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+        self:_layoutLabels()
         self:_updateVisual(false)
     end
     
@@ -11307,6 +11433,11 @@ __modules["Core/Tab"] = function()
             ImageColor3 = IconColor,
         })
     
+        local Description = self._description
+        if Description then
+            Apply(Description, {TextColor3 = Palette.Muted})
+        end
+    
         Apply(self._indicator, {
             BackgroundColor3 = Palette.Accent,
             BackgroundTransparency = if Selected then 0 else 1,
@@ -11332,6 +11463,8 @@ __modules["Core/Tab"] = function()
         for _, Object in self._sections do
             Object:_applyTheme(Palette)
         end
+        local OnThemeChanged = self._onThemeChanged
+        if OnThemeChanged then OnThemeChanged(Palette) end
     end
     
     function Tab:_setSelected(
@@ -11477,6 +11610,11 @@ __modules["Core/Tab"] = function()
         self._destroyed = true
         self.IsSelected = false
     
+        local OnDispose = self._onDispose
+        self._onDispose = nil
+        self._onThemeChanged = nil
+        if OnDispose then OnDispose() end
+    
         for _, Connection in self._connections do
             Connection:Disconnect()
         end
@@ -11487,6 +11625,10 @@ __modules["Core/Tab"] = function()
     
         Animation.Cancel(self.Button)
         Animation.Cancel(self._label)
+        if self._description then
+            Animation.Cancel(self._description)
+            self._description = nil
+        end
         Animation.Cancel(self._icon)
         Animation.Cancel(self._indicator)
         Animation.Cancel(self.Page)
@@ -11627,6 +11769,7 @@ __modules["Core/Window"] = function()
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
+    local HomeTab = __require("Core/HomeTab")
     local FloatingToggle = __require("Core/FloatingToggle")
     local KeybindValue = __require("Core/KeybindValue")
     local KeybindManager = __require("Core/KeybindManager")
@@ -11649,11 +11792,21 @@ __modules["Core/Window"] = function()
         MaxSize: Vector2?,
         Responsive: boolean?,
         FloatingToggle: FloatingToggle.Config?,
+        Home: HomeTab.Config?,
+        HomeTab: HomeTab.Config?,
         Accent: Color3?,
         Theme: string?,
         MaxVisibleNotifications: number?,
     }
     
+    export type HomeConfig = HomeTab.Config
+    export type HomeOptions = HomeTab.Options
+    export type HomeSettings = HomeTab.Settings
+    export type HomeStat = HomeTab.Stat
+    export type HomePageConfig = HomeTab.Page
+    export type HomeEntryConfig = HomeTab.Entry
+    export type HomeTabConfig = HomeTab.Config
+    export type HomeTabOptions = HomeTab.Options
     export type FloatingToggleConfig = FloatingToggle.Config
     export type FloatingToggleOptions = FloatingToggle.Options
     export type FloatingToggleSettings = FloatingToggle.Settings
@@ -11725,6 +11878,7 @@ __modules["Core/Window"] = function()
     	_hovered: { [TextButton]: boolean },
     	_body: Frame,
     	_navigation: NavigationObject,
+        _homeTab: HomeTab.HomeTabObject?,
     	_notificationAPI: NotificationAPI,
     	_activeDialog: DialogObject?,
     	_dialogTransition: boolean,
@@ -11957,6 +12111,31 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return end
     
         self._navigation:ClearTabs()
+    end
+    
+    -- Home API. The Home tab is still owned by the normal navigation registry.
+    -- These methods never create, resurrect, or show a window or a removed tab.
+    function Window:GetHomeTab(): TabObject?
+        if self.IsClosed then return nil end
+        local Controller = self._homeTab
+        return if Controller then Controller:GetTab() else nil
+    end
+    
+    function Window:HasHomeTab(): boolean
+        return self:GetHomeTab() ~= nil
+    end
+    
+    function Window:SelectHomeTab(): boolean
+        local Object = self:GetHomeTab()
+        if not Object then return false end
+        self:SelectTab(Object)
+        return true
+    end
+    
+    function Window:GetHomeConfig(): HomeSettings?
+        if self.IsClosed then return nil end
+        local Controller = self._homeTab
+        return if Controller then Controller:GetConfig() else nil
     end
     
     -- Dialog API
@@ -12727,6 +12906,7 @@ __modules["Core/Window"] = function()
         local Success, Error = pcall(function()
             self._navigation:Destroy()
         end)
+        self._homeTab = nil
     
         if not Success then
             warn(
@@ -12749,6 +12929,7 @@ __modules["Core/Window"] = function()
     
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
+        local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
         local size, minimum, maximum = ResolveSizeConfig(config)
         assert(config.Responsive == nil or type(config.Responsive) == "boolean",
             "[AstralFlow] Window Responsive must be a boolean")
@@ -12961,6 +13142,7 @@ __modules["Core/Window"] = function()
     		_hovered = {} :: { [TextButton]: boolean },
     		_body = body,
     		_navigation = navigation,
+            _homeTab = nil :: HomeTab.HomeTabObject?,
     		_notificationAPI = Notifications,
     		_activeDialog = nil :: DialogObject?,
     		_dialogTransition = false,
@@ -12968,6 +13150,9 @@ __modules["Core/Window"] = function()
             _onClosed = nil :: (() -> ())?,
     	}, Window)
     
+        if HomeSettings then
+            self._homeTab = HomeTab.new(navigation, HomeSettings)
+        end
         self:SetIcon(config.Icon)
         if FloatingSettings.Enabled then self:_mountFloatingToggle() end
     
@@ -13123,6 +13308,930 @@ __modules["Core/Window"] = function()
     end
     
     return Window
+end
+
+-- Module: Home/Configuration
+__modules["Home/Configuration"] = function()
+    
+    -- AstralFlow UI | Home/Configuration.lua
+    -- Normalize and validate the full declarative Home configuration before GUI creation.
+    -- This module never creates instances, invokes Build callbacks, or starts providers.
+    
+    local Configuration = {}
+    
+    export type Stat = "FPS" | "Ping" | "Executor" | "Game" | "Region" | "Time" | "Players" | "Uptime"
+    
+    export type Entry = {
+        Title: string,
+        Tag: string?,
+        Date: string?,
+        Changes: {string}?,
+        Content: string?,
+    }
+    
+    export type Page = {
+        Name: string,
+        Icon: string?,
+        Entries: {Entry}?,
+        Content: string?,
+        Build: ((Frame) -> ())?,
+    }
+    
+    export type Options = {
+        Name: string?,
+        Desc: string?,
+        Icon: string?,
+        Welcome: string?,
+        Greeting: string?,
+        SectionName: string?,
+        Stats: {Stat}?,
+        TimeFormat: string?,
+        Pages: {Page}?,
+    }
+    
+    export type Config = boolean | Options
+    
+    export type Settings = {
+        Name: string,
+        Desc: string,
+        Icon: string,
+        Welcome: string,
+        Greeting: string,
+        SectionName: string,
+        Stats: {Stat},
+        TimeFormat: string,
+        Pages: {Page},
+    }
+    
+    local DEFAULT_STATS: {Stat} = {"FPS", "Ping", "Executor", "Game", "Region", "Time", "Players", "Uptime"}
+    table.freeze(DEFAULT_STATS)
+    local ALLOWED_STATS: {[string]: boolean} = {
+        FPS = true, Ping = true, Executor = true, Game = true, Region = true, Time = true, Players = true, Uptime = true,
+    }
+    table.freeze(ALLOWED_STATS)
+    local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, Welcome = true, Greeting = true,
+        SectionName = true, Stats = true, TimeFormat = true, Pages = true}
+    local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
+    local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, Changes = true, Content = true}
+    
+    local function Fields(Value: any, Allowed: {[string]: boolean}, Path: string)
+        assert(type(Value) == "table", "[AstralFlow] " .. Path .. " must be a table")
+        for Key in pairs(Value) do
+            assert(type(Key) == "string" and Allowed[Key],
+                "[AstralFlow] Unknown " .. Path .. " option: " .. tostring(Key))
+        end
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    local function OptionalString(Value: any, Path: string)
+        assert(Value == nil or type(Value) == "string", "[AstralFlow] " .. Path .. " must be a string")
+    end
+    
+    -- Do not use # alone to validate arrays: sparse and mixed tables must not be
+    -- silently truncated or accepted in an arbitrary iteration order.
+    local function ArrayLength(Value: any, Path: string): number
+        assert(type(Value) == "table", "[AstralFlow] " .. Path .. " must be an array")
+        local Count, Highest = 0, 0
+        for Key in pairs(Value) do
+            assert(type(Key) == "number" and Key >= 1 and Key % 1 == 0,
+                "[AstralFlow] " .. Path .. " must be a dense array")
+            Count += 1
+            Highest = math.max(Highest, Key)
+        end
+        assert(Count == Highest, "[AstralFlow] " .. Path .. " must be a dense array")
+        return Count
+    end
+    
+    local function ResolveStats(Value: any): {Stat}
+        if Value == nil then return table.clone(DEFAULT_STATS) end
+        local Count = ArrayLength(Value, "HomeTab Stats")
+        local Result: {Stat} = {}
+        local Seen: {[string]: boolean} = {}
+        for Index = 1, Count do
+            local Key = Value[Index]
+            assert(type(Key) == "string" and ALLOWED_STATS[Key],
+                "[AstralFlow] Unknown HomeTab stat: " .. tostring(Key))
+            assert(not Seen[Key], "[AstralFlow] Duplicate HomeTab stat: " .. Key)
+            Seen[Key] = true
+            table.insert(Result, Key :: Stat)
+        end
+        return Result
+    end
+    
+    local function ResolveEntries(Value: any): {Entry}
+        local Count = ArrayLength(Value, "HomeTab Page Entries")
+        local Result: {Entry} = {}
+        for Index = 1, Count do
+            local Source = Value[Index]
+            Fields(Source, ENTRY_FIELDS, "HomeTab Entry")
+            assert(NonBlank(Source.Title), "[AstralFlow] HomeTab Entry Title must be a non-blank string")
+            OptionalString(Source.Tag, "HomeTab Entry Tag")
+            OptionalString(Source.Date, "HomeTab Entry Date")
+            OptionalString(Source.Content, "HomeTab Entry Content")
+            assert((Source.Changes ~= nil) ~= (Source.Content ~= nil),
+                "[AstralFlow] HomeTab Entry requires exactly one of Changes or Content")
+            local Changes: {string}? = nil
+            if Source.Changes ~= nil then
+                local ChangeCount = ArrayLength(Source.Changes, "HomeTab Entry Changes")
+                local Copy: {string} = {}
+                for ChangeIndex = 1, ChangeCount do
+                    local Change = Source.Changes[ChangeIndex]
+                    assert(NonBlank(Change), "[AstralFlow] HomeTab Entry Changes must contain non-blank strings")
+                    table.insert(Copy, Change)
+                end
+                Changes = Copy
+            end
+            table.insert(Result, {
+                Title = Source.Title, Tag = Source.Tag, Date = Source.Date,
+                Changes = Changes, Content = Source.Content,
+            })
+        end
+        return Result
+    end
+    
+    local function ResolvePages(Value: any): {Page}
+        if Value == nil then return {} end
+        local Count = ArrayLength(Value, "HomeTab Pages")
+        local Result: {Page} = {}
+        local Seen: {[string]: boolean} = {}
+        for Index = 1, Count do
+            local Source = Value[Index]
+            Fields(Source, PAGE_FIELDS, "HomeTab Page")
+            assert(NonBlank(Source.Name), "[AstralFlow] HomeTab Page Name must be a non-blank string")
+            assert(not Seen[Source.Name], "[AstralFlow] Duplicate HomeTab Page: " .. Source.Name)
+            Seen[Source.Name] = true
+            OptionalString(Source.Icon, "HomeTab Page Icon")
+            OptionalString(Source.Content, "HomeTab Page Content")
+            assert(Source.Build == nil or type(Source.Build) == "function",
+                "[AstralFlow] HomeTab Page Build must be a function")
+            local KindCount = (if Source.Entries ~= nil then 1 else 0)
+                + (if Source.Content ~= nil then 1 else 0)
+                + (if Source.Build ~= nil then 1 else 0)
+            assert(KindCount == 1, "[AstralFlow] HomeTab Page requires exactly one of Entries, Content or Build")
+            table.insert(Result, {
+                Name = Source.Name,
+                Icon = Source.Icon,
+                Entries = if Source.Entries ~= nil then ResolveEntries(Source.Entries) else nil,
+                Content = Source.Content,
+                Build = Source.Build,
+            })
+        end
+        return Result
+    end
+    
+    local function ResolveTimeFormat(Value: any): string
+        if Value == nil then return "%H:%M" end
+        assert(NonBlank(Value), "[AstralFlow] HomeTab TimeFormat must be a non-blank string")
+        -- Validate using the same formatter that the future clock provider will use.
+        -- A fixed sample timestamp avoids relying on the machine's current time.
+        local OK, Sample = pcall(os.date, Value, 946684800)
+        assert(OK and type(Sample) == "string", "[AstralFlow] HomeTab TimeFormat must produce a string")
+        return Value
+    end
+    
+    function Configuration.Resolve(Home: Config?, Legacy: Config?): Settings?
+        assert(Home == nil or Legacy == nil, "[AstralFlow] Specify either Home or HomeTab, not both")
+        local Source = if Home ~= nil then Home else Legacy
+        assert(Source == nil or type(Source) == "boolean" or type(Source) == "table",
+            "[AstralFlow] HomeTab requires a boolean or options table")
+        if Source == nil or Source == false then return nil end
+    
+        local Options: Options = if type(Source) == "table" then Source else {}
+        Fields(Options, HOME_FIELDS, "HomeTab")
+        assert(Options.Name == nil or NonBlank(Options.Name), "[AstralFlow] HomeTab Name must be a non-blank string")
+        assert(Options.SectionName == nil or NonBlank(Options.SectionName), "[AstralFlow] HomeTab SectionName must be a non-blank string")
+        OptionalString(Options.Desc, "HomeTab Desc")
+        OptionalString(Options.Icon, "HomeTab Icon")
+        OptionalString(Options.Welcome, "HomeTab Welcome")
+        OptionalString(Options.Greeting, "HomeTab Greeting")
+    
+        return {
+            Name = Options.Name or "Home",
+            Desc = Options.Desc or "Session",
+            Icon = Options.Icon or "house",
+            Welcome = Options.Welcome or "Hello, ",
+            Greeting = Options.Greeting or "Good to see you.",
+            SectionName = Options.SectionName or "System info",
+            Stats = ResolveStats(Options.Stats),
+            TimeFormat = ResolveTimeFormat(Options.TimeFormat),
+            Pages = ResolvePages(Options.Pages),
+        }
+    end
+    
+    -- Return a detached snapshot of already normalized settings. Build functions
+    -- are intentionally preserved by identity, but all configuration tables are
+    -- copied. This never validates again or executes caller callbacks.
+    function Configuration.CloneSettings(Source: Settings): Settings
+        local Copy = table.clone(Source)
+        Copy.Stats = table.clone(Source.Stats)
+        Copy.Pages = {}
+        for _, Page in Source.Pages do
+            local PageCopy = table.clone(Page)
+            local Entries = Page.Entries
+            if Entries then
+                local EntryCopies: {Entry} = {}
+                for _, Entry in Entries do
+                    local EntryCopy = table.clone(Entry)
+                    local Changes = Entry.Changes
+                    if Changes then EntryCopy.Changes = table.clone(Changes) end
+                    table.insert(EntryCopies, EntryCopy)
+                end
+                PageCopy.Entries = EntryCopies
+            end
+            table.insert(Copy.Pages, PageCopy)
+        end
+        return Copy
+    end
+    
+    return Configuration
+end
+
+-- Module: Home/Dashboard
+__modules["Home/Dashboard"] = function()
+    
+    -- AstralFlow UI | Home/Dashboard.lua
+    -- Owns the welcome banner and ordered, configurable statistics grid.
+    
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local InformationCard = __require("Home/InformationCard")
+    local Configuration = __require("Home/Configuration")
+    local WelcomeBanner = __require("Home/WelcomeBanner")
+    local StatisticsGrid = __require("Home/StatisticsGrid")
+    
+    local Dashboard = {}
+    Dashboard.__index = Dashboard
+    
+    type CardEntry = {
+        Id: string,
+        Card: InformationCard.CardObject,
+    }
+    
+    export type DashboardObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _heading: TextLabel,
+        _welcome: WelcomeBanner.BannerObject,
+        _grid: Frame,
+        _page: ScrollingFrame,
+        _compact: boolean,
+        _lastWidth: number?,
+        _palette: Theme.Palette,
+        _cards: {CardEntry},
+        _cardsById: {[string]: CardEntry},
+        _nextCardOrder: number,
+        _connections: { RBXScriptConnection },
+        _destroyed: boolean,
+        _columns: number,
+        _layingOut: boolean,
+        _queued: boolean,
+    }, Dashboard))
+    
+    local GAP = 10
+    local HEADING_HEIGHT = 26
+    
+    function Dashboard:_reflow()
+        if self._destroyed or self._layingOut then return end
+        self._layingOut = true
+        local Width = self.Root.AbsoluteSize.X
+        self._lastWidth = Width
+        local Compact = self._page:GetAttribute("AstralFlowCompact") == true
+        if self._compact ~= Compact then
+            self._compact = Compact
+            self._welcome:_setCompact(Compact)
+            self._heading.TextSize = if Compact then 19 else 18
+            for _, Entry in self._cards do Entry.Card:_setCompact(Compact) end
+        end
+        local BannerHeight = self._welcome:_layout(Width)
+        local Cards = self:GetCards()
+        local GridHeight, Columns = StatisticsGrid.Layout(Cards, Width)
+        self._columns = Columns
+        local HasStats = #Cards > 0
+        self._heading.Visible = HasStats
+        self._grid.Visible = HasStats
+        self._heading.Position = UDim2.fromOffset(0, BannerHeight + GAP)
+        local GridTop = BannerHeight + GAP + HEADING_HEIGHT + GAP
+        self._grid.Position = UDim2.fromOffset(0, GridTop)
+        self._grid.Size = UDim2.new(1, 0, 0, GridHeight)
+        self.Root.Size = UDim2.new(1, 0, 0, if HasStats then GridTop + GridHeight else BannerHeight)
+        self._layingOut = false
+    end
+    
+    -- Coalesce width and intrinsic card-height changes. Value-only updates
+    -- never change the layout and therefore do not schedule a reflow.
+    function Dashboard:_scheduleReflow()
+        if self._destroyed or self._queued then return end
+        self._queued = true
+        task.defer(function()
+            self._queued = false
+            if not self._destroyed then self:_reflow() end
+        end)
+    end
+    
+    function Dashboard.new(Page: ScrollingFrame, Palette: Theme.Palette, Settings: Configuration.Settings): DashboardObject
+        local Root = UI.Create("Frame", {
+            Name = "HomeDashboard",
+            LayoutOrder = 0,
+            Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, Page) :: Frame
+        local Banner = WelcomeBanner.new(Root, Palette, Settings)
+        local Heading = UI.Create("TextLabel", {
+            Name = "Heading",
+            Size = UDim2.new(1, 0, 0, HEADING_HEIGHT),
+            BackgroundTransparency = 1,
+            Text = Settings.SectionName,
+            TextColor3 = Palette.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Font = Enum.Font.GothamBold,
+            TextSize = 18,
+            Visible = false,
+        }, Root) :: TextLabel
+        local Grid = UI.Create("Frame", {
+            Name = "StatisticsGrid",
+            Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+        }, Root) :: Frame
+        local Self = setmetatable({
+            Root = Root,
+            _heading = Heading,
+            _welcome = Banner,
+            _grid = Grid,
+            _page = Page,
+            _compact = false,
+            _lastWidth = nil :: number?,
+            _palette = Palette,
+            _cards = {} :: {CardEntry},
+            _cardsById = {} :: {[string]: CardEntry},
+            _nextCardOrder = 0,
+            _connections = {} :: { RBXScriptConnection },
+            _destroyed = false,
+            _columns = 1,
+            _layingOut = false,
+            _queued = false,
+        }, Dashboard)
+    
+        for _, Key in Settings.Stats do
+            Self:CreateCard("Stats", Key, StatisticsGrid.ConfigFor(Key))
+        end
+        table.insert(Self._connections, Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            -- A reflow writes only the root height. Do not schedule another pass
+            -- just because our own height changed; width changes still reflow.
+            if Root.AbsoluteSize.X ~= Self._lastWidth then
+                Self:_scheduleReflow()
+            end
+        end))
+        table.insert(Self._connections, Page:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            Self:_scheduleReflow()
+        end))
+    
+        Self:_reflow()
+        return Self
+    end
+    
+    -- The new dashboard has one stats host; the previous four placeholder
+    -- regions have been retired. These helpers are private to the home system.
+    function Dashboard:GetRegion(Key: string): Frame?
+        if self._destroyed or Key ~= "Stats" then return nil end
+        return self._grid
+    end
+    
+    function Dashboard:CreateCard(RegionKey: string, Id: string, Config: InformationCard.Config): InformationCard.CardObject
+        assert(not self._destroyed, "[AstralFlow] Cannot create a card in a destroyed dashboard")
+        assert(type(Id) == "string" and string.find(Id, "%S") ~= nil, "[AstralFlow] Card Id must be a non-blank string")
+        local Host = self:GetRegion(RegionKey)
+        assert(Host, "[AstralFlow] Unknown dashboard region")
+        assert(self._cardsById[Id] == nil, "[AstralFlow] Dashboard card already exists: " .. Id)
+    
+        local Order = self._nextCardOrder + 1
+        local Card = InformationCard.new(Config, Host, self._palette, Order)
+        Card:_setCompact(self._compact)
+        self._nextCardOrder = Order
+        local Entry: CardEntry = {Id = Id, Card = Card}
+        self._cardsById[Id] = Entry
+        table.insert(self._cards, Entry)
+        Card._onLayoutChanged = function() self:_scheduleReflow() end
+        Card._onDestroyed = function()
+            self._cardsById[Id] = nil
+            local Index = table.find(self._cards, Entry)
+            if Index then table.remove(self._cards, Index) end
+            self:_scheduleReflow()
+        end
+        self:_scheduleReflow()
+        return Card
+    end
+    
+    -- Future providers look up configured stat keys instead of creating cards.
+    -- Stats omitted by the caller have no card and return nil.
+    function Dashboard:GetCard(Id: string): InformationCard.CardObject?
+        local Entry = self._cardsById[Id]
+        return if Entry then Entry.Card else nil
+    end
+    
+    function Dashboard:GetCards(RegionKey: string?): {InformationCard.CardObject}
+        local Result: {InformationCard.CardObject} = {}
+        if RegionKey ~= nil and RegionKey ~= "Stats" then return Result end
+        for _, Entry in self._cards do table.insert(Result, Entry.Card) end
+        return Result
+    end
+    
+    function Dashboard:RemoveCard(Id: string): boolean
+        local Card = self:GetCard(Id)
+        if not Card then return false end
+        Card:Destroy()
+        return true
+    end
+    
+    function Dashboard:ClearCards(RegionKey: string?)
+        for _, Card in self:GetCards(RegionKey) do Card:Destroy() end
+    end
+    
+    function Dashboard:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self._heading.TextColor3 = Palette.Text
+        self._welcome:_applyTheme(Palette)
+        for _, Entry in self._cards do Entry.Card:_applyTheme(Palette) end
+    end
+    
+    function Dashboard:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._queued = false
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections)
+        self:ClearCards()
+        self._welcome:Destroy()
+        self.Root:Destroy()
+    end
+    
+    return Dashboard
+end
+
+-- Module: Home/InformationCard
+__modules["Home/InformationCard"] = function()
+    
+    -- AstralFlow UI | Home/InformationCard.lua
+    -- A presentation-only information card. Never fetches or polls for data.
+    
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Theme = __require("Core/Theme")
+    
+    local InformationCard = {}
+    InformationCard.__index = InformationCard
+    
+    export type Value = string | number
+    export type Tone = "Default" | "Accent" | "Success" | "Warning" | "Error"
+    export type Config = {
+        Title: string,
+        Value: Value?,
+        Icon: string?,
+        Detail: string?,
+        Tone: Tone?,
+    }
+    
+    export type CardObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _title: TextLabel,
+        _valueLabel: TextLabel,
+        _detail: TextLabel,
+        _icon: ImageLabel,
+        _stroke: UIStroke,
+        _value: Value?,
+        _iconName: string?,
+        _tone: Tone,
+        _palette: Theme.Palette,
+        _destroyed: boolean,
+        _onDestroyed: (() -> ())?,
+        _onLayoutChanged: (() -> ())?,
+        _preferredHeight: number,
+        _compact: boolean,
+        _gridWidth: UDim?,
+        _gridHeight: number?,
+    }, InformationCard))
+    
+    local function ValidateTitle(Title: string)
+        assert(type(Title) == "string" and string.find(Title, "%S") ~= nil,
+            "[AstralFlow] InformationCard Title must be a non-blank string")
+    end
+    local function ValidateValue(Value: Value?)
+        assert(Value == nil or type(Value) == "string"
+            or (type(Value) == "number" and Value == Value and math.abs(Value) < math.huge),
+            "[AstralFlow] InformationCard Value must be a string, finite number, or nil")
+    end
+    local function ValidateIcon(Icon: string?)
+        assert(Icon == nil or type(Icon) == "string", "[AstralFlow] InformationCard Icon must be a string or nil")
+    end
+    local function ValidateDetail(Detail: string?)
+        assert(Detail == nil or type(Detail) == "string", "[AstralFlow] InformationCard Detail must be a string or nil")
+    end
+    local function ValidateTone(Tone: Tone?)
+        assert(Tone == nil or Tone == "Default" or Tone == "Accent" or Tone == "Success" or Tone == "Warning" or Tone == "Error",
+            "[AstralFlow] Invalid InformationCard Tone")
+    end
+    
+    local function MakeLabel(Parent: Frame, Name: string, Font: Enum.Font, Size: number, Color: Color3): TextLabel
+        return UI.Create("TextLabel", {
+            Name = Name,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Font = Font,
+            TextSize = Size,
+            TextColor3 = Color,
+            Text = "",
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+        }, Parent) :: TextLabel
+    end
+    
+    function InformationCard:_layout()
+        if self._destroyed then return end
+        local Compact = self._compact
+        local Left = if self._icon.Visible then (if Compact then 39 else 36) else 11
+        local Detail = self._detail.Text ~= ""
+        self._detail.Visible = Detail
+        self._icon.Size = UDim2.fromOffset(if Compact then 20 else 18, if Compact then 20 else 18)
+        self._icon.Position = UDim2.fromOffset(10, if Compact then 12 else 10)
+        self._title.TextSize = if Compact then 13 else 12
+        self._valueLabel.TextSize = if Compact then 19 else 18
+        self._detail.TextSize = if Compact then 12 else 11
+        self._title.Position = UDim2.fromOffset(Left, if Compact then 9 else 7)
+        self._title.Size = UDim2.new(1, -Left - 10, 0, if Compact then 18 else 16)
+        self._valueLabel.Position = UDim2.fromOffset(Left, if Compact then 29 else 25)
+        self._valueLabel.Size = UDim2.new(1, -Left - 10, 0, if Compact then 26 else 23)
+        self._detail.Position = UDim2.fromOffset(Left, if Compact then 57 else 49)
+        self._detail.Size = UDim2.new(1, -Left - 10, 0, if Compact then 18 else 16)
+        local Height = if Compact then (if Detail then 83 else 64) else (if Detail then 73 else 56)
+        local Changed = Height ~= self._preferredHeight
+        self._preferredHeight = Height
+        local Width = self._gridWidth or UDim.new(1, 0)
+        self.Root.Size = UDim2.new(Width.Scale, Width.Offset, 0, math.max(Height, self._gridHeight or 0))
+        if Changed and self._onLayoutChanged then self._onLayoutChanged() end
+    end
+    
+    function InformationCard:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self:_layout()
+    end
+    
+    -- Grid dimensions do not change a card's intrinsic preferred height, so
+    -- shrinking one card's detail can also shrink its paired row correctly.
+    function InformationCard:_getPreferredHeight(): number
+        return self._preferredHeight
+    end
+    
+    function InformationCard:_setGridSize(Width: UDim, Height: number)
+        if self._destroyed then return end
+        self._gridWidth = Width
+        self._gridHeight = Height
+        self.Root.Size = UDim2.new(Width.Scale, Width.Offset, 0, math.max(self._preferredHeight, Height))
+    end
+    
+    function InformationCard:_refreshValue()
+        self._valueLabel.Text = if self._value == nil then "Unavailable" else tostring(self._value)
+        local Palette = self._palette
+        self._valueLabel.TextColor3 = if self._value == nil then Palette.Muted
+            elseif self._tone == "Default" then Palette.Text
+            else Palette[self._tone]
+    end
+    
+    function InformationCard:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.BackgroundColor3 = Palette.Input
+        self._stroke.Color = Palette.Border
+        self._title.TextColor3 = Palette.Muted
+        self._detail.TextColor3 = Palette.Muted
+        self._icon.ImageColor3 = Palette.Accent
+        self:_refreshValue()
+    end
+    
+    function InformationCard.new(Config: Config, Parent: Frame, Palette: Theme.Palette, Order: number): CardObject
+        -- Validate every field before mounting any instance.
+        assert(type(Config) == "table", "[AstralFlow] InformationCard requires a configuration table")
+        ValidateTitle(Config.Title)
+        ValidateValue(Config.Value)
+        ValidateIcon(Config.Icon)
+        ValidateDetail(Config.Detail)
+        ValidateTone(Config.Tone)
+        local Root = UI.Create("Frame", {
+            Name = "InformationCard",
+            LayoutOrder = Order,
+            Size = UDim2.new(1, 0, 0, 56),
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+        UI.Corner(Root, 6)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.35)
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+            Position = UDim2.fromOffset(10, 10),
+            Size = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1,
+            ScaleType = Enum.ScaleType.Fit,
+            Visible = false,
+            ImageColor3 = Palette.Accent,
+        }, Root) :: ImageLabel
+        local Title = MakeLabel(Root, "Title", Enum.Font.GothamMedium, 12, Palette.Muted)
+        local ValueLabel = MakeLabel(Root, "Value", Enum.Font.GothamBold, 18, Palette.Text)
+        local Detail = MakeLabel(Root, "Detail", Enum.Font.Gotham, 11, Palette.Muted)
+        Title.Text = Config.Title
+        Detail.Text = Config.Detail or ""
+        local Self = setmetatable({
+            Root = Root,
+            _title = Title,
+            _valueLabel = ValueLabel,
+            _detail = Detail,
+            _icon = Icon,
+            _stroke = Stroke,
+            _value = Config.Value,
+            _iconName = nil :: string?,
+            _tone = (Config.Tone or "Default") :: Tone,
+            _palette = Palette,
+            _destroyed = false,
+            _onDestroyed = nil :: (() -> ())?,
+            _onLayoutChanged = nil :: (() -> ())?,
+            _preferredHeight = 56,
+            _compact = false,
+            _gridWidth = nil :: UDim?,
+            _gridHeight = nil :: number?,
+        }, InformationCard)
+        Self:SetIcon(Config.Icon)
+        Self:_applyTheme(Palette)
+        return Self
+    end
+    
+    function InformationCard:GetValue(): Value? return self._value end
+    function InformationCard:SetValue(Value: Value?)
+        if self._destroyed then return end
+        ValidateValue(Value)
+        if self._value == Value then return end
+        self._value = Value
+        self:_refreshValue()
+    end
+    
+    function InformationCard:GetTitle(): string return self._title.Text end
+    function InformationCard:SetTitle(Title: string)
+        if self._destroyed then return end
+        ValidateTitle(Title)
+        self._title.Text = Title
+    end
+    
+    function InformationCard:GetIcon(): string? return self._iconName end
+    function InformationCard:SetIcon(Name: string?)
+        if self._destroyed then return end
+        ValidateIcon(Name)
+        self._iconName = Name
+        local Data = Icons.Get(Name)
+        self._icon.Image = if Data then Data.Image else ""
+        self._icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+        self._icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+        self._icon.Visible = Data ~= nil
+        self:_layout()
+    end
+    
+    function InformationCard:GetDetail(): string? return if self._detail.Text == "" then nil else self._detail.Text end
+    function InformationCard:SetDetail(Detail: string?)
+        if self._destroyed then return end
+        ValidateDetail(Detail)
+        self._detail.Text = Detail or ""
+        self:_layout()
+    end
+    
+    function InformationCard:GetTone(): Tone return self._tone end
+    function InformationCard:SetTone(Tone: Tone?)
+        if self._destroyed then return end
+        ValidateTone(Tone)
+        self._tone = Tone or "Default"
+        self:_refreshValue()
+    end
+    
+    function InformationCard:IsDestroyed(): boolean return self._destroyed end
+    function InformationCard:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+        self._onLayoutChanged = nil
+        if OnDestroyed then OnDestroyed() end
+        self.Root:Destroy()
+    end
+    
+    return InformationCard
+end
+
+-- Module: Home/StatisticsGrid
+__modules["Home/StatisticsGrid"] = function()
+    
+    -- AstralFlow UI | Home/StatisticsGrid.lua
+    -- Ordered stat definitions and responsive row layout; no data collection.
+    
+    local Configuration = __require("Home/Configuration")
+    local InformationCard = __require("Home/InformationCard")
+    
+    local StatisticsGrid = {}
+    local GAP = 10
+    local TWO_COLUMN_WIDTH = 430
+    
+    local ICONS: {[string]: string} = {
+        FPS = "activity",
+        Ping = "wifi",
+        Executor = "terminal",
+        Game = "gamepad-2",
+        Region = "globe",
+        Time = "clock",
+        Players = "users",
+        Uptime = "timer",
+    }
+    table.freeze(ICONS)
+    
+    function StatisticsGrid.ConfigFor(Key: Configuration.Stat): InformationCard.Config
+        return {Title = Key, Icon = ICONS[Key]}
+    end
+    
+    -- Cards are already ordered by the dashboard registry. Both members of a row
+    -- share its tallest natural height; the last unpaired card spans the full row.
+    -- Width drives column choice only; height is intrinsic, never a Y scale.
+    function StatisticsGrid.Layout(Cards: {InformationCard.CardObject}, Width: number): (number, number)
+        local Columns = if Width >= TWO_COLUMN_WIDTH then 2 else 1
+        local Y = 0
+        local Count = #Cards
+        for First = 1, Count, Columns do
+            local Last = math.min(Count, First + Columns - 1)
+            local Paired = Last > First
+            local Height = 0
+            for Index = First, Last do
+                Height = math.max(Height, Cards[Index]:_getPreferredHeight())
+            end
+            for Index = First, Last do
+                local Card = Cards[Index]
+                local X = if Paired and Index ~= First then UDim.new(0.5, GAP / 2) else UDim.new(0, 0)
+                local CellWidth = if Paired then UDim.new(0.5, -GAP / 2) else UDim.new(1, 0)
+                Card.Root.Position = UDim2.new(X.Scale, X.Offset, 0, Y)
+                Card:_setGridSize(CellWidth, Height)
+            end
+            Y += Height
+            if Last < Count then Y += GAP end
+        end
+        return Y, Columns
+    end
+    
+    return StatisticsGrid
+end
+
+-- Module: Home/WelcomeBanner
+__modules["Home/WelcomeBanner"] = function()
+    
+    -- AstralFlow UI | Home/WelcomeBanner.lua
+    -- A local-player greeting with measured, wrapped text and no provider tasks.
+    
+    local Players = game:GetService("Players")
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Configuration = __require("Home/Configuration")
+    
+    local WelcomeBanner = {}
+    WelcomeBanner.__index = WelcomeBanner
+    
+    export type BannerObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _title: TextLabel,
+        _greeting: TextLabel,
+        _accent: Frame,
+        _stroke: UIStroke,
+        _destroyed: boolean,
+        _lastWidth: number?,
+        _compact: boolean,
+        _height: number,
+    }, WelcomeBanner))
+    
+    local LEFT = 21
+    local RIGHT = 13
+    local INSET = 12
+    local GAP = 3
+    local MIN_TITLE = 25
+    local MIN_GREETING = 18
+    
+    local function PlayerName(): string
+        local Player = Players.LocalPlayer
+        if Player then
+            if string.find(Player.DisplayName, "%S") then return Player.DisplayName end
+            if string.find(Player.Name, "%S") then return Player.Name end
+        end
+        return "Player"
+    end
+    
+    local function Label(Parent: Frame, Name: string, Text: string, Font: Enum.Font, Size: number, Color: Color3): TextLabel
+        return UI.Create("TextLabel", {
+            Name = Name,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = Text,
+            Font = Font,
+            TextSize = Size,
+            TextColor3 = Color,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            TextWrapped = true,
+            RichText = false,
+        }, Parent) :: TextLabel
+    end
+    
+    local function Height(LabelObject: TextLabel, Width: number, Minimum: number): number
+        local Dimensions = TextService:GetTextSize(LabelObject.Text, LabelObject.TextSize, LabelObject.Font,
+            Vector2.new(Width, 100000))
+        return math.max(Minimum, math.ceil(Dimensions.Y) + 2)
+    end
+    
+    -- Called by the dashboard whenever its real content width changes.
+    -- No Y scale is used, so the measured height does not depend on itself.
+    function WelcomeBanner:_layout(Width: number): number
+        if self._destroyed then return 0 end
+        local Available = math.floor(if Width > 0 then Width else 260)
+        local Left = math.min(if self._compact then 20 else LEFT, math.max(0, Available - 1))
+        local Right = math.min(if self._compact then 11 else RIGHT, math.max(0, Available - Left - 1))
+        local ContentWidth = math.max(1, Available - Left - Right)
+        if self._lastWidth == Available then return self._height end
+        self._lastWidth = Available
+        local TitleHeight = Height(self._title, ContentWidth, MIN_TITLE)
+        local HasGreeting = self._greeting.Text ~= ""
+        local GreetingHeight = if HasGreeting then Height(self._greeting, ContentWidth, MIN_GREETING) else 0
+        self._accent.Visible = Left >= 15
+        self._title.Position = UDim2.fromOffset(Left, INSET)
+        self._title.Size = UDim2.new(1, -Left - Right, 0, TitleHeight)
+        self._greeting.Position = UDim2.fromOffset(Left, INSET + TitleHeight + GAP)
+        self._greeting.Size = UDim2.new(1, -Left - Right, 0, GreetingHeight)
+        self._greeting.Visible = HasGreeting
+        local Total = INSET * 2 + TitleHeight + (if HasGreeting then GAP + GreetingHeight else 0)
+        self.Root.Size = UDim2.new(1, 0, 0, Total)
+        self._height = Total
+        return Total
+    end
+    
+    function WelcomeBanner:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self._title.TextSize = if Compact then 20 else 21
+        self._lastWidth = nil -- font and insets changed, even if width did not
+    end
+    
+    function WelcomeBanner:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self.Root.BackgroundColor3 = Palette.Surface:Lerp(Palette.Accent, 0.09)
+        self._stroke.Color = Palette.Border:Lerp(Palette.Accent, 0.20)
+        self._accent.BackgroundColor3 = Palette.Accent
+        self._title.TextColor3 = Palette.Text
+        self._greeting.TextColor3 = Palette.Muted
+    end
+    
+    function WelcomeBanner.new(Parent: Frame, Palette: Theme.Palette, Settings: Configuration.Settings): BannerObject
+        local Root = UI.Create("Frame", {
+            Name = "WelcomeBanner",
+            Size = UDim2.new(1, 0, 0, 70),
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+        UI.Corner(Root, 9)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.15)
+        local Accent = UI.Create("Frame", {
+            Name = "Accent",
+            Position = UDim2.fromOffset(10, INSET),
+            Size = UDim2.new(0, 3, 1, -INSET * 2),
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+        }, Root) :: Frame
+        UI.Corner(Accent, 2)
+        local Title = Label(Root, "Welcome", Settings.Welcome .. PlayerName(), Enum.Font.GothamBold, 21, Palette.Text)
+        local Greeting = Label(Root, "Greeting", Settings.Greeting, Enum.Font.Gotham, 13, Palette.Muted)
+        local Self = setmetatable({
+            Root = Root, _title = Title, _greeting = Greeting,
+            _accent = Accent, _stroke = Stroke, _destroyed = false,
+            _lastWidth = nil :: number?, _height = 0, _compact = false,
+        }, WelcomeBanner)
+        Self:_applyTheme(Palette)
+        Self:_layout(Parent.AbsoluteSize.X)
+        return Self
+    end
+    
+    function WelcomeBanner:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self.Root:Destroy()
+    end
+    
+    return WelcomeBanner
 end
 
 -- Module: Overlays/Dialog
@@ -19721,6 +20830,14 @@ __modules["init"] = function()
     
     export type WindowConfig = Window.Config
     export type WindowObject = Window.WindowObject
+    export type HomeConfig = Window.HomeConfig
+    export type HomeOptions = Window.HomeOptions
+    export type HomeSettings = Window.HomeSettings
+    export type HomeStat = Window.HomeStat
+    export type HomePageConfig = Window.HomePageConfig
+    export type HomeEntryConfig = Window.HomeEntryConfig
+    export type HomeTabConfig = Window.HomeTabConfig
+    export type HomeTabOptions = Window.HomeTabOptions
     export type FloatingToggleConfig = Window.FloatingToggleConfig
     export type FloatingToggleOptions = Window.FloatingToggleOptions
     export type FloatingToggleSettings = Window.FloatingToggleSettings
