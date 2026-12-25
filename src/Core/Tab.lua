@@ -27,6 +27,7 @@ export type TabObject = typeof(setmetatable({} :: {
     IsSelected: boolean,
 
     _label: TextLabel,
+    _description: TextLabel?,
     _icon: ImageLabel,
     _indicator: Frame,
     _compact: boolean,
@@ -37,6 +38,8 @@ export type TabObject = typeof(setmetatable({} :: {
     _sections: { SectionObject },
     _nextSectionOrder: number,
     _onDestroyed: (() -> ())?,
+    _onDispose: (() -> ())?,
+    _onThemeChanged: ((Theme.Palette) -> ())?,
 }, Tab))
 
 function Tab.new(
@@ -171,6 +174,7 @@ function Tab.new(
         IsSelected = false,
 
         _label = Label,
+        _description = nil :: TextLabel?,
         _icon = Icon,
         _indicator = Indicator,
         _compact = false,
@@ -181,6 +185,8 @@ function Tab.new(
         _sections = {} :: { SectionObject },
         _nextSectionOrder = 0,
         _onDestroyed = nil :: (() -> ())?,
+        _onDispose = nil :: (() -> ())?,
+        _onThemeChanged = nil :: ((Theme.Palette) -> ())?,
     }, Tab)
 
     table.insert(
@@ -208,6 +214,51 @@ function Tab.new(
     return Self
 end
 
+-- Optional second line used by the built-in home tab only. Ordinary tabs
+-- keep their exact existing dimensions, label positions and instance tree.
+function Tab:_layoutLabels()
+    local Left = if self._icon.Visible then 42 else 15
+    local Description = self._description
+    if Description then
+        self._label.Position = UDim2.new(0, Left, 0.5, -17)
+        self._label.Size = UDim2.new(1, -Left - 8, 0, 17)
+        Description.Position = UDim2.new(0, Left, 0.5, 0)
+        Description.Size = UDim2.new(1, -Left - 8, 0, 14)
+    else
+        self._label.Position = UDim2.fromOffset(Left, 0)
+        self._label.Size = UDim2.new(1, -Left - 8, 1, 0)
+    end
+end
+
+function Tab:_setDescription(Text: string)
+    if self._destroyed then return end
+    local Description = self._description
+    if Text == "" then
+        if Description then
+            self._description = nil
+            Animation.Cancel(Description)
+            Description:Destroy()
+        end
+    else
+        if not Description then
+            Description = UI.Create("TextLabel", {
+                Name = "Description",
+                BackgroundTransparency = 1,
+                TextColor3 = self._palette.Muted,
+                TextSize = 11,
+                Font = Enum.Font.Gotham,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                RichText = false,
+                Active = false,
+            }, self.Button) :: TextLabel
+            self._description = Description
+        end
+        Description.Text = Text
+    end
+    self:_layoutLabels()
+end
+
 -- Reuse the existing button/page; changing navigation direction never
 -- recreates content or changes selection.
 function Tab:_setCompact(Compact: boolean, Width: number)
@@ -223,6 +274,7 @@ function Tab:_setCompact(Compact: boolean, Width: number)
     self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
     self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
     self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+    self:_layoutLabels()
     self:_updateVisual(false)
 end
 
@@ -279,6 +331,11 @@ function Tab:_updateVisual(Animated: boolean)
         ImageColor3 = IconColor,
     })
 
+    local Description = self._description
+    if Description then
+        Apply(Description, {TextColor3 = Palette.Muted})
+    end
+
     Apply(self._indicator, {
         BackgroundColor3 = Palette.Accent,
         BackgroundTransparency = if Selected then 0 else 1,
@@ -304,6 +361,8 @@ function Tab:_applyTheme(Palette: Theme.Palette)
     for _, Object in self._sections do
         Object:_applyTheme(Palette)
     end
+    local OnThemeChanged = self._onThemeChanged
+    if OnThemeChanged then OnThemeChanged(Palette) end
 end
 
 function Tab:_setSelected(
@@ -449,6 +508,11 @@ function Tab:Destroy()
     self._destroyed = true
     self.IsSelected = false
 
+    local OnDispose = self._onDispose
+    self._onDispose = nil
+    self._onThemeChanged = nil
+    if OnDispose then OnDispose() end
+
     for _, Connection in self._connections do
         Connection:Disconnect()
     end
@@ -459,6 +523,10 @@ function Tab:Destroy()
 
     Animation.Cancel(self.Button)
     Animation.Cancel(self._label)
+    if self._description then
+        Animation.Cancel(self._description)
+        self._description = nil
+    end
     Animation.Cancel(self._icon)
     Animation.Cancel(self._indicator)
     Animation.Cancel(self.Page)

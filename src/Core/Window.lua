@@ -10,6 +10,7 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
+local HomeTab = require(script.Parent.HomeTab)
 local FloatingToggle = require(script.Parent.FloatingToggle)
 local KeybindValue = require(script.Parent.KeybindValue)
 local KeybindManager = require(script.Parent.KeybindManager)
@@ -32,11 +33,21 @@ export type Config = {
     MaxSize: Vector2?,
     Responsive: boolean?,
     FloatingToggle: FloatingToggle.Config?,
+    Home: HomeTab.Config?,
+    HomeTab: HomeTab.Config?,
     Accent: Color3?,
     Theme: string?,
     MaxVisibleNotifications: number?,
 }
 
+export type HomeConfig = HomeTab.Config
+export type HomeOptions = HomeTab.Options
+export type HomeSettings = HomeTab.Settings
+export type HomeStat = HomeTab.Stat
+export type HomePageConfig = HomeTab.Page
+export type HomeEntryConfig = HomeTab.Entry
+export type HomeTabConfig = HomeTab.Config
+export type HomeTabOptions = HomeTab.Options
 export type FloatingToggleConfig = FloatingToggle.Config
 export type FloatingToggleOptions = FloatingToggle.Options
 export type FloatingToggleSettings = FloatingToggle.Settings
@@ -108,6 +119,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
 	_navigation: NavigationObject,
+    _homeTab: HomeTab.HomeTabObject?,
 	_notificationAPI: NotificationAPI,
 	_activeDialog: DialogObject?,
 	_dialogTransition: boolean,
@@ -340,6 +352,31 @@ function Window:ClearTabs()
     if self.IsClosed then return end
 
     self._navigation:ClearTabs()
+end
+
+-- Home API. The Home tab is still owned by the normal navigation registry.
+-- These methods never create, resurrect, or show a window or a removed tab.
+function Window:GetHomeTab(): TabObject?
+    if self.IsClosed then return nil end
+    local Controller = self._homeTab
+    return if Controller then Controller:GetTab() else nil
+end
+
+function Window:HasHomeTab(): boolean
+    return self:GetHomeTab() ~= nil
+end
+
+function Window:SelectHomeTab(): boolean
+    local Object = self:GetHomeTab()
+    if not Object then return false end
+    self:SelectTab(Object)
+    return true
+end
+
+function Window:GetHomeConfig(): HomeSettings?
+    if self.IsClosed then return nil end
+    local Controller = self._homeTab
+    return if Controller then Controller:GetConfig() else nil
 end
 
 -- Dialog API
@@ -1110,6 +1147,7 @@ function Window:Close()
     local Success, Error = pcall(function()
         self._navigation:Destroy()
     end)
+    self._homeTab = nil
 
     if not Success then
         warn(
@@ -1132,6 +1170,7 @@ Window.Destroy = Window.Close
 
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
+    local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
     local size, minimum, maximum = ResolveSizeConfig(config)
     assert(config.Responsive == nil or type(config.Responsive) == "boolean",
         "[AstralFlow] Window Responsive must be a boolean")
@@ -1344,6 +1383,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
 		_navigation = navigation,
+        _homeTab = nil :: HomeTab.HomeTabObject?,
 		_notificationAPI = Notifications,
 		_activeDialog = nil :: DialogObject?,
 		_dialogTransition = false,
@@ -1351,6 +1391,9 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
         _onClosed = nil :: (() -> ())?,
 	}, Window)
 
+    if HomeSettings then
+        self._homeTab = HomeTab.new(navigation, HomeSettings)
+    end
     self:SetIcon(config.Icon)
     if FloatingSettings.Enabled then self:_mountFloatingToggle() end
 

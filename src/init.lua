@@ -24,6 +24,14 @@ export type KeybindConflict = KeybindManager.Conflict
 
 export type WindowConfig = Window.Config
 export type WindowObject = Window.WindowObject
+export type HomeConfig = Window.HomeConfig
+export type HomeOptions = Window.HomeOptions
+export type HomeSettings = Window.HomeSettings
+export type HomeStat = Window.HomeStat
+export type HomePageConfig = Window.HomePageConfig
+export type HomeEntryConfig = Window.HomeEntryConfig
+export type HomeTabConfig = Window.HomeTabConfig
+export type HomeTabOptions = Window.HomeTabOptions
 export type FloatingToggleConfig = Window.FloatingToggleConfig
 export type FloatingToggleOptions = Window.FloatingToggleOptions
 export type FloatingToggleSettings = Window.FloatingToggleSettings
