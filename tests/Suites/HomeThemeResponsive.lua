@@ -106,6 +106,7 @@ return function(Context)
     end)
     Test("06 | Resize preserves card identities, values and tone", function()
         local W, H, D = New(); local A = D:GetCards(); local C = A[1]
+        W._homeTab._providers:Remove("FPS")
         C:SetValue(60); C:SetTone("Success")
         Resize(W, H, D, 390, true, 1); Resize(W, H, D, 720, false, 2)
         for I, Card in A do assert(D:GetCards()[I] == Card) end
@@ -192,6 +193,7 @@ return function(Context)
     end)
     Test("19 | Accent changes and reset propagate", function()
         local W, H, D = New(); local C = D:GetCard("FPS")
+        W._homeTab._providers:Remove("FPS")
         C:SetValue(60); C:SetTone("Accent")
         W:SetAccent(Color3.fromRGB(30, 180, 160)); Palette(W, H, D)
         W:ResetAccent(); Palette(W, H, D)
@@ -204,6 +206,7 @@ return function(Context)
                 Muted = Color3.fromRGB(170, 180, 200), Success = Color3.fromRGB(45, 210, 170)})
         end
         local W, H, D = New(true, {Theme = ThemeName})
+        W._homeTab._providers:Remove("FPS")
         D:GetCard("FPS"):SetValue(60); D:GetCard("FPS"):SetTone("Success")
         Palette(W, H, D)
     end)
@@ -211,6 +214,7 @@ return function(Context)
         local W, H, D = New(); Resize(W, H, D, 500, true, 2)
         local Tones = {"Default", "Accent", "Success", "Warning", "Error"}
         local Cards = D:GetCards()
+        for _, Key in {"FPS","Ping","Executor","Game","Region"} do W._homeTab._providers:Remove(Key) end
         for I, Tone in Tones do Cards[I]:SetValue(I); Cards[I]:SetTone(Tone) end
         W:SetTheme("Light"); Palette(W, H, D)
         for I, Tone in Tones do assert(Cards[I]:GetTone() == Tone) end

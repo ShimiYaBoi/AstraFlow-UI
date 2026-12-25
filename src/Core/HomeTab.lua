@@ -9,6 +9,8 @@ local ProviderManager = require(script.Parent.Parent.Home.ProviderManager)
 local Environment = require(script.Parent.Parent.Home.Providers.Environment)
 local Game = require(script.Parent.Parent.Home.Providers.Game)
 local Identity = require(script.Parent.Parent.Home.Providers.Identity)
+local FPS = require(script.Parent.Parent.Home.Providers.FPS)
+local Ping = require(script.Parent.Parent.Home.Providers.Ping)
 
 local HomeTab = {}
 HomeTab.__index = HomeTab
@@ -50,8 +52,8 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
     }, HomeTab)
 
     -- Removing or clearing an existing statistics card stops its provider.
-    -- Visibility is intentionally not a lifecycle boundary: one-shot results
-    -- may finish while Home is hidden and are ready when it becomes visible.
+    -- Visibility is intentionally not a lifecycle boundary: providers
+    -- remain active while Home is hidden and results are ready on return.
     Layout._onCardRemoved = function(Id)
         if table.find(Settings.Stats, Id) then Providers:Remove(Id) end
     end
@@ -75,6 +77,26 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
 
     -- Register only the requested statistic. The card retains its identity;
     -- the optional version uses the existing expandable detail line.
+    local FPSCard = Layout:GetCard("FPS")
+    if FPSCard then
+        Providers:Register("FPS", function(Context)
+            FPS.Start(Context)
+        end, function(Value)
+            if FPSCard:IsDestroyed() then return end
+            local Text, Tone = FPS.Describe(Value)
+            FPSCard:_setMeasurement(Text, Tone)
+        end)
+    end
+    local PingCard = Layout:GetCard("Ping")
+    if PingCard then
+        Providers:Register("Ping", function(Context)
+            Ping.Start(Context)
+        end, function(Value)
+            if PingCard:IsDestroyed() then return end
+            local Text, Tone = Ping.Describe(Value)
+            PingCard:_setMeasurement(Text, Tone)
+        end)
+    end
     local ExecutorCard = Layout:GetCard("Executor")
     if ExecutorCard then
         Providers:Register("Executor", function(Context)

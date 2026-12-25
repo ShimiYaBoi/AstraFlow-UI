@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both" 
+local Mode = "Both"
 
 local OnlySuites = {}
 
@@ -146,6 +146,21 @@ for _, Entry in {
 	{"HomeStatisticsGrid", 30},
 	{"HomeThemeResponsive", 30},
 	{"HomePublicAPI", 30},
+
+	-- Stage 12.2 environment, identity, game metadata and provider lifecycle
+	{"HomeProviderManager", 30, true},
+	{"HomeEnvironmentProvider", 35, true},
+	{"HomeIdentity", 35, true},
+	{"HomeGameProvider", 30, true},
+	{"HomeProviderIntegration", 35, true},
+	{"HomeProviderCrossDistribution", 30},
+
+	-- Stage 12.3 FPS, Ping and shared live sampling
+	{"HomeSharedSampler", 35, true},
+	{"HomeFPSProvider", 35, true},
+	{"HomePingProvider", 35, true},
+	{"HomePerformanceIntegration", 35, true},
+	{"HomePerformanceCrossDistribution", 30},
 
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end

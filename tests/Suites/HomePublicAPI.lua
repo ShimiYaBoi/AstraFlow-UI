@@ -210,7 +210,7 @@ return function(Context)
     end)
     Test("27 | Theme and responsive changes retain public Home identity", function()
         local W = New(true); local H = W:GetHomeTab(); local D = W._homeTab._dashboard
-        local C = D:GetCard("FPS"); C:SetValue(60)
+        local C = D:GetCard("FPS"); W._homeTab._providers:Remove("FPS"); C:SetValue(60)
         W:SetTheme("Light"); W:SetAccent(Color3.fromRGB(25, 170, 145))
         W:SetSize(Vector2.new(390, 440))
         Wait(function() return D._compact and H._compact end)

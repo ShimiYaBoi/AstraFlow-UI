@@ -202,6 +202,20 @@ function InformationCard:SetValue(Value: Value?)
     self:_refreshValue()
 end
 
+-- Live measurements update value and semantic tone as one state change.
+-- Validate both before mutating either, and avoid refreshing duplicate pairs.
+-- This is private: existing setters retain their independent behavior.
+function InformationCard:_setMeasurement(Value: Value?, Tone: Tone?)
+    if self._destroyed then return end
+    ValidateValue(Value)
+    ValidateTone(Tone)
+    local Resolved: Tone = Tone or "Default"
+    if self._value == Value and self._tone == Resolved then return end
+    self._value = Value
+    self._tone = Resolved
+    self:_refreshValue()
+end
+
 function InformationCard:GetTitle(): string return self._title.Text end
 function InformationCard:SetTitle(Title: string)
     if self._destroyed then return end
