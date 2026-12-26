@@ -12087,6 +12087,12 @@ __modules["Core/Theme"] = function()
     
     local Dark = __require("Themes/Dark")
     local Light = __require("Themes/Light")
+    local Midnight = __require("Themes/Midnight")
+    local AMOLED = __require("Themes/AMOLED")
+    local Nord = __require("Themes/Nord")
+    local Rose = __require("Themes/Rose")
+    local Ocean = __require("Themes/Ocean")
+    local Forest = __require("Themes/Forest")
     
     local Theme = {}
     
@@ -12146,10 +12152,22 @@ __modules["Core/Theme"] = function()
     -- Fail immediately if a built-in palette drifts from the shared schema.
     ValidateColors(Dark, true)
     ValidateColors(Light, true)
+    ValidateColors(Midnight, true)
+    ValidateColors(AMOLED, true)
+    ValidateColors(Nord, true)
+    ValidateColors(Rose, true)
+    ValidateColors(Ocean, true)
+    ValidateColors(Forest, true)
     
     local Registry: { [string]: Palette } = {
         Dark = Dark,
         Light = Light,
+        Midnight = Midnight,
+        AMOLED = AMOLED,
+        Nord = Nord,
+        Rose = Rose,
+        Ocean = Ocean,
+        Forest = Forest,
     }
     
     function Theme.Exists(Name: string): boolean
@@ -23062,6 +23080,33 @@ __modules["Overlays/Popup"] = function()
     return Popup
 end
 
+-- Module: Themes/AMOLED
+__modules["Themes/AMOLED"] = function()
+    
+    -- AstralFlow UI | Themes/AMOLED.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(0, 0, 0),
+        Surface = Color3.fromRGB(13, 13, 13),
+        Header = Color3.fromRGB(20, 20, 20),
+    
+        Border = Color3.fromRGB(37, 37, 37),
+    
+        Text = Color3.fromRGB(255, 255, 255),
+        Muted = Color3.fromRGB(161, 161, 170),
+    
+        Accent = Color3.fromRGB(167, 139, 250),
+        Hover = Color3.fromRGB(31, 31, 31),
+    
+        Input = Color3.fromRGB(23, 23, 23),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(250, 204, 21),
+        Error = Color3.fromRGB(248, 113, 113),
+    })
+end
+
 -- Module: Themes/Dark
 __modules["Themes/Dark"] = function()
     
@@ -23089,6 +23134,33 @@ __modules["Themes/Dark"] = function()
     })
 end
 
+-- Module: Themes/Forest
+__modules["Themes/Forest"] = function()
+    
+    -- AstralFlow UI | Themes/Forest.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(16, 28, 22),
+        Surface = Color3.fromRGB(25, 43, 33),
+        Header = Color3.fromRGB(32, 56, 42),
+    
+        Border = Color3.fromRGB(48, 75, 57),
+    
+        Text = Color3.fromRGB(236, 253, 245),
+        Muted = Color3.fromRGB(147, 181, 160),
+    
+        Accent = Color3.fromRGB(74, 222, 128),
+        Hover = Color3.fromRGB(44, 71, 55),
+    
+        Input = Color3.fromRGB(33, 57, 44),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(134, 239, 172),
+        Warning = Color3.fromRGB(252, 211, 77),
+        Error = Color3.fromRGB(253, 164, 175),
+    })
+end
+
 -- Module: Themes/Light
 __modules["Themes/Light"] = function()
     
@@ -23113,6 +23185,114 @@ __modules["Themes/Light"] = function()
         Success = Color3.fromRGB(39, 174, 96),
         Warning = Color3.fromRGB(211, 154, 0),
         Error = Color3.fromRGB(192, 57, 43),
+    })
+end
+
+-- Module: Themes/Midnight
+__modules["Themes/Midnight"] = function()
+    
+    -- AstralFlow UI | Themes/Midnight.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(13, 17, 32),
+        Surface = Color3.fromRGB(22, 29, 50),
+        Header = Color3.fromRGB(28, 36, 64),
+    
+        Border = Color3.fromRGB(41, 52, 78),
+    
+        Text = Color3.fromRGB(224, 231, 255),
+        Muted = Color3.fromRGB(146, 157, 192),
+    
+        Accent = Color3.fromRGB(129, 140, 248),
+        Hover = Color3.fromRGB(40, 54, 84),
+    
+        Input = Color3.fromRGB(32, 41, 67),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(251, 191, 36),
+        Error = Color3.fromRGB(251, 113, 133),
+    })
+end
+
+-- Module: Themes/Nord
+__modules["Themes/Nord"] = function()
+    
+    -- AstralFlow UI | Themes/Nord.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(46, 52, 64),
+        Surface = Color3.fromRGB(59, 66, 82),
+        Header = Color3.fromRGB(52, 60, 75),
+    
+        Border = Color3.fromRGB(76, 86, 106),
+    
+        Text = Color3.fromRGB(236, 239, 244),
+        Muted = Color3.fromRGB(174, 189, 206),
+    
+        Accent = Color3.fromRGB(136, 192, 208),
+        Hover = Color3.fromRGB(69, 79, 99),
+    
+        Input = Color3.fromRGB(54, 62, 78),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(163, 190, 140),
+        Warning = Color3.fromRGB(235, 203, 139),
+        Error = Color3.fromRGB(242, 156, 163),
+    })
+end
+
+-- Module: Themes/Ocean
+__modules["Themes/Ocean"] = function()
+    
+    -- AstralFlow UI | Themes/Ocean.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(8, 27, 41),
+        Surface = Color3.fromRGB(16, 43, 60),
+        Header = Color3.fromRGB(18, 51, 72),
+    
+        Border = Color3.fromRGB(32, 69, 87),
+    
+        Text = Color3.fromRGB(224, 242, 254),
+        Muted = Color3.fromRGB(139, 174, 191),
+    
+        Accent = Color3.fromRGB(34, 211, 238),
+        Hover = Color3.fromRGB(32, 69, 87),
+    
+        Input = Color3.fromRGB(23, 55, 74),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(251, 191, 36),
+        Error = Color3.fromRGB(251, 113, 133),
+    })
+end
+
+-- Module: Themes/Rose
+__modules["Themes/Rose"] = function()
+    
+    -- AstralFlow UI | Themes/Rose.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(30, 19, 27),
+        Surface = Color3.fromRGB(44, 27, 40),
+        Header = Color3.fromRGB(54, 32, 49),
+    
+        Border = Color3.fromRGB(81, 48, 68),
+    
+        Text = Color3.fromRGB(252, 231, 243),
+        Muted = Color3.fromRGB(189, 160, 177),
+    
+        Accent = Color3.fromRGB(244, 114, 168),
+        Hover = Color3.fromRGB(66, 41, 59),
+    
+        Input = Color3.fromRGB(53, 35, 52),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(134, 239, 172),
+        Warning = Color3.fromRGB(252, 211, 77),
+        Error = Color3.fromRGB(253, 164, 175),
     })
 end
 
