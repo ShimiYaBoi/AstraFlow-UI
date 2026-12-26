@@ -189,6 +189,15 @@ for _, Entry in {
 	{"LoadingIntegration", 30, true, true},
 	{"LoadingCrossDistribution", 30, false, true},
 
+	-- Stage 12.7 final regression (real default-enabled loading).
+	{"HomeCustomization", 30, true, true},
+	{"PublicFactoryAliases", 25, false, true},
+	{"DirectTabComponents", 38, true, true},
+	{"HomeStatVisibility", 35, true, true},
+	{"HomeIdentityPolicy", 25, true, true},
+	{"LoadingPublicAPI", 30, false, true},
+	{"PublicAPIRefinementIntegration", 35, false, true},
+
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
 	Runner:RegisterSuite({
