@@ -3264,6 +3264,26 @@ __modules["Components/Dropdown"] = function()
             BaseSetVisible(self, Visible)
         end
     
+        -- Direct and nested dropdowns share the same ancestor visibility policy.
+        -- Close the actual expanded state, not just search-box focus, when a tab,
+        -- section, window or ScreenGui becomes hidden.
+        local function OnVisibilityChanged()
+            if not Object:IsDestroyed() and Opened and not IsEffectivelyVisible() then
+                Object:Close()
+            end
+        end
+        Object:_trackConnection(Root.AncestryChanged:Connect(OnVisibilityChanged))
+        local Ancestor: Instance? = Root
+        while Ancestor do
+            if Ancestor:IsA("GuiObject") then
+                Object:_trackConnection(Ancestor:GetPropertyChangedSignal("Visible"):Connect(OnVisibilityChanged))
+            elseif Ancestor:IsA("ScreenGui") then
+                Object:_trackConnection(Ancestor:GetPropertyChangedSignal("Enabled"):Connect(OnVisibilityChanged))
+                break
+            end
+            Ancestor = Ancestor.Parent
+        end
+    
         -- User interaction
     
         Object:_trackConnection(
@@ -4656,6 +4676,13 @@ __modules["Components/Keybind"] = function()
         -- Internal activation path used by the shared keyboard dispatcher.
         function Object:_activateKey(Key: Key): boolean
             if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording then return false end
+            -- Ordinary hidden windows retain their existing activation policy.
+            -- Loading is a distinct startup state and must not activate bindings.
+            local Ancestor: Instance? = Root
+            while Ancestor do
+                if Ancestor:GetAttribute("AstralFlowLoading") == true then return false end
+                Ancestor = Ancestor.Parent
+            end
             return Model:Activate(Key)
         end
         function Object:SetVisible(Visible: boolean)
@@ -7588,6 +7615,148 @@ __modules["Core/ColorPickerValue"] = function()
     return ColorPickerValue
 end
 
+-- Module: Core/ComponentFactory
+__modules["Core/ComponentFactory"] = function()
+    
+    -- AstralFlow UI | Core/ComponentFactory.lua
+    -- Shared component factories for Tab and Section. The host owns its registry,
+    -- layout order and lifetime; only the destination parent differs.
+    
+    local Theme = __require("Core/Theme")
+    local BaseComponent = __require("Components/BaseComponent")
+    local Button = __require("Components/Button")
+    local Toggle = __require("Components/Toggle")
+    local Slider = __require("Components/Slider")
+    local Input = __require("Components/Input")
+    local Dropdown = __require("Components/Dropdown")
+    local Label = __require("Components/Label")
+    local Paragraph = __require("Components/Paragraph")
+    local Divider = __require("Components/Divider")
+    local Keybind = __require("Components/Keybind")
+    local ColorPicker = __require("Components/ColorPicker")
+    local ProgressBar = __require("Components/ProgressBar")
+    
+    local Factory = {}
+    
+    export type ComponentObject = BaseComponent.ComponentObject
+    
+    -- Structural contract. Neither Tab nor Section is imported here.
+    export type Host = {
+        _componentParent: Instance,
+        _componentOwnerKind: string,
+        _palette: Theme.Palette,
+        _isComponentHostDestroyed: (any) -> boolean,
+        _registerComponent: (any, ComponentObject) -> ComponentObject,
+    }
+    
+    local function RequireLive(Owner: Host, Kind: string)
+        assert(not Owner:_isComponentHostDestroyed(),
+            "[AstralFlow] Cannot create a " .. Kind .. " in a destroyed " .. Owner._componentOwnerKind)
+    end
+    
+    export type ButtonConfig = Button.Config
+    export type ButtonObject = Button.ButtonObject
+    export type ToggleConfig = Toggle.Config
+    export type ToggleObject = Toggle.ToggleObject
+    export type SliderConfig = Slider.Config
+    export type SliderObject = Slider.SliderObject
+    export type InputConfig = Input.Config
+    export type InputObject = Input.InputObject
+    export type DropdownConfig = Dropdown.Config
+    export type DropdownObject = Dropdown.DropdownObject
+    export type LabelConfig = Label.Config
+    export type LabelObject = Label.LabelObject
+    export type ParagraphConfig = Paragraph.Config
+    export type ParagraphObject = Paragraph.ParagraphObject
+    export type DividerConfig = Divider.Config
+    export type DividerObject = Divider.DividerObject
+    export type KeybindConfig = Keybind.Config
+    export type KeybindObject = Keybind.KeybindObject
+    export type ColorPickerConfig = ColorPicker.Config
+    export type ColorPickerObject = ColorPicker.ColorPickerObject
+    export type ProgressBarConfig = ProgressBar.Config
+    export type ProgressBarObject = ProgressBar.ProgressBarObject
+    
+    function Factory.CreateButton(Owner: Host, Config: ButtonConfig): ButtonObject
+        RequireLive(Owner, "button")
+        local Object = Button.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateToggle(Owner: Host, Config: ToggleConfig): ToggleObject
+        RequireLive(Owner, "toggle")
+        local Object = Toggle.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateSlider(Owner: Host, Config: SliderConfig): SliderObject
+        RequireLive(Owner, "slider")
+        local Object = Slider.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateInput(Owner: Host, Config: InputConfig): InputObject
+        RequireLive(Owner, "input")
+        local Object = Input.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateDropdown(Owner: Host, Config: DropdownConfig): DropdownObject
+        RequireLive(Owner, "Dropdown")
+        local Object = Dropdown.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateLabel(Owner: Host, Config: LabelConfig): LabelObject
+        RequireLive(Owner, "Label")
+        local Object = Label.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateParagraph(Owner: Host, Config: ParagraphConfig): ParagraphObject
+        RequireLive(Owner, "Paragraph")
+        local Object = Paragraph.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateDivider(Owner: Host, Config: DividerConfig?): DividerObject
+        RequireLive(Owner, "Divider")
+        local Object = Divider.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateKeybind(Owner: Host, Config: KeybindConfig): KeybindObject
+        RequireLive(Owner, "keybind")
+        local Object = Keybind.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateColorPicker(Owner: Host, Config: ColorPickerConfig): ColorPickerObject
+        RequireLive(Owner, "ColorPicker")
+        local Object = ColorPicker.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    function Factory.CreateProgressBar(Owner: Host, Config: ProgressBarConfig): ProgressBarObject
+        RequireLive(Owner, "ProgressBar")
+        local Object = ProgressBar.new(Config, Owner._componentParent, Owner._palette)
+        Owner:_registerComponent(Object)
+        return Object
+    end
+    
+    return Factory
+end
+
 -- Module: Core/FloatingToggle
 __modules["Core/FloatingToggle"] = function()
     
@@ -8496,6 +8665,362 @@ __modules["Core/GlobalNotificationManager"] = function()
     return GlobalNotificationManager
 end
 
+-- Module: Core/HomeTab
+__modules["Core/HomeTab"] = function()
+    
+    -- AstralFlow UI | Core/HomeTab.lua
+    -- Owns the optional home tab; Navigation owns its registration and selection.
+    
+    local Navigation = __require("Core/Navigation")
+    local Dashboard = __require("Home/Dashboard")
+    local PageManager = __require("Home/PageManager")
+    local Configuration = __require("Home/Configuration")
+    local InformationCard = __require("Home/InformationCard")
+    local StatisticsGrid = __require("Home/StatisticsGrid")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Environment = __require("Home/Providers/Environment")
+    local Game = __require("Home/Providers/Game")
+    local Identity = __require("Home/Providers/Identity")
+    local FPS = __require("Home/Providers/FPS")
+    local Ping = __require("Home/Providers/Ping")
+    local Region = __require("Home/Providers/Region")
+    local Time = __require("Home/Providers/Time")
+    local Players = __require("Home/Providers/Players")
+    local Uptime = __require("Home/Providers/Uptime")
+    
+    local HomeTab = {}
+    HomeTab.__index = HomeTab
+    
+    export type Options = Configuration.Options
+    export type Config = Configuration.Config
+    export type Settings = Configuration.Settings
+    export type Stat = Configuration.Stat
+    export type RegionMode = Configuration.RegionMode
+    export type Page = Configuration.Page
+    export type Entry = Configuration.Entry
+    export type CustomizationKey = "Name" | "Desc" | "Icon" | "Welcome" | "Greeting" | "SectionName" | "TimeFormat"
+    
+    -- Luau annotations are not runtime validation. Keep this allowlist limited to
+    -- mutable metadata; privacy, region mode, stats and pages are not generic options.
+    local CUSTOMIZATION_KEYS: {[string]: boolean} = table.freeze({
+        Name = true, Desc = true, Icon = true, Welcome = true,
+        Greeting = true, SectionName = true, TimeFormat = true,
+    })
+    
+    local function IsCustomizationKey(Key: any): boolean
+        return type(Key) == "string" and CUSTOMIZATION_KEYS[Key] == true
+    end
+    
+    export type HomeTabObject = typeof(setmetatable({} :: {
+        _tab: Navigation.TabObject?,
+        _dashboard: Dashboard.DashboardObject?,
+        _settings: Settings?,
+        _providers: ProviderManager.ManagerObject?,
+        _pageManager: PageManager.ManagerObject?,
+        _lastTimeSample: number?,
+        _statOrder: {Stat},
+        _statTransitions: {[string]: boolean},
+    }, HomeTab))
+    
+    -- Called before the window allocates any GUI or changes shared registries.
+    -- Always return a fresh configuration; never mutate the caller's table.
+    function HomeTab.ResolveConfig(Home: Config?, Legacy: Config?): Settings?
+        return Configuration.Resolve(Home, Legacy)
+    end
+    
+    function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings): HomeTabObject
+        -- Capture the constructor-only identity policy before any deferred work.
+        -- The banner receives the same resolved flags and retains them for life.
+        local Anonymous, ShowAvatar = Settings.Anonymous, Settings.ShowAvatar
+        local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
+        Object:_setDescription(Settings.Desc)
+        local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
+        local Pages = if #Settings.Pages > 0 then PageManager.new(Object, Settings.Pages, Object._palette) else nil
+        -- Identity is a separate banner provider, not a statistics card.
+        local Keys: {string} = {}
+        for _, Key in Settings.Stats do table.insert(Keys, Key) end
+        if ShowAvatar and not Anonymous then table.insert(Keys, "Identity") end
+        local Providers = ProviderManager.new(Keys)
+        local Self = setmetatable({
+            _tab = Object :: Navigation.TabObject?,
+            _dashboard = Layout :: Dashboard.DashboardObject?,
+            _settings = Settings :: Settings?,
+            _providers = Providers :: ProviderManager.ManagerObject?,
+            _pageManager = Pages :: PageManager.ManagerObject?,
+            _lastTimeSample = nil :: number?,
+            _statOrder = table.clone(Settings.Stats),
+            _statTransitions = {} :: {[string]: boolean},
+        }, HomeTab)
+    
+        -- Only explicit stat removal is a provider lifecycle boundary. Hiding
+        -- the Home tab/window itself leaves providers active as before.
+        Layout._onCardRemoved = function(Id)
+            local Index = table.find(Settings.Stats, Id :: Stat)
+            if not Index then return end
+            table.remove(Settings.Stats, Index)
+            if Id == "Time" then Self._lastTimeSample = nil end
+            Providers:_setKeyEnabled(Id, false)
+        end
+        Layout._onDispose = function()
+            Providers:Destroy()
+        end
+    
+        -- Separate from Navigation's detach callback, which is deliberately
+        -- cleared during bulk teardown. Runs even for direct Tab:Destroy().
+        Object._onThemeChanged = function(Palette)
+            Layout:_applyTheme(Palette)
+            if Pages then Pages:_applyTheme(Palette) end
+        end
+        Object._onDispose = function()
+            Self._tab = nil
+            Self._dashboard = nil
+            Self._settings = nil
+            Self._providers = nil
+            Self._pageManager = nil
+            Self._lastTimeSample = nil
+            table.clear(Self._statOrder)
+            Providers:Destroy()
+            if Pages then Pages:Destroy() end
+            Layout:Destroy()
+        end
+    
+        -- Preserve the original provider startup sequence; visible card order
+        -- is still the caller's configured order.
+        local StartupOrder: {Stat} = {"FPS", "Ping", "Region", "Time", "Players", "Uptime", "Executor", "Game"}
+        for _, Key in StartupOrder do
+            local Card = Layout:GetCard(Key)
+            if Card then Self:_registerStat(Key, Card) end
+        end
+        -- Privacy is decided before any thumbnail work is registered. The banner
+        -- already displays its resolved name and placeholder synchronously.
+        if ShowAvatar and not Anonymous then
+            Providers:Register("Identity", function(Context)
+                Identity.Start(Context, Anonymous, ShowAvatar)
+            end, function(Image)
+                Layout._welcome:_setAvatar(Image)
+            end)
+        end
+        Providers:Start()
+        return Self
+    end
+    
+    -- The same provider registrations and sinks serve initial creation and
+    -- restored runtime cards. Each registration captures only its own card.
+    function HomeTab:_registerStat(Key: Stat, Card: InformationCard.CardObject): boolean
+        local Providers, Settings = self._providers, self._settings
+        if not Providers or not Settings then return false end
+        if Key == "FPS" then
+            return Providers:Register("FPS", function(Context)
+                FPS.Start(Context)
+            end, function(Value)
+                if Card:IsDestroyed() then return end
+                local Text, Tone = FPS.Describe(Value)
+                Card:_setMeasurement(Text, Tone)
+            end)
+        elseif Key == "Ping" then
+            return Providers:Register("Ping", function(Context)
+                Ping.Start(Context)
+            end, function(Value)
+                if Card:IsDestroyed() then return end
+                local Text, Tone = Ping.Describe(Value)
+                Card:_setMeasurement(Text, Tone)
+            end)
+        elseif Key == "Region" then
+            local Mode = Settings.RegionMode
+            local Title = Region.DescribeResult(nil, Mode)
+            Card:SetTitle(Title)
+            return Providers:Register("Region", function(Context)
+                -- Anonymous intentionally affects identity only; explicit user
+                -- preference keeps country-level region information visible.
+                Region.Start(Context, Mode)
+            end, function(Value)
+                if Card:IsDestroyed() then return end
+                local Label, Name, Detail = Region.DescribeResult(Value, Mode)
+                if Card:GetTitle() ~= Label then Card:SetTitle(Label) end
+                Card:_setMeasurement(Name, "Default")
+                if Card:GetDetail() ~= Detail then Card:SetDetail(Detail) end
+            end)
+        elseif Key == "Time" then
+            return Providers:Register("Time", function(Context)
+                Time.Start(Context)
+            end, function(Value)
+                if Card:IsDestroyed() then return end
+                self._lastTimeSample = Time.Normalize(Value)
+                Card:_setMeasurement(Time.Format(Value, Settings.TimeFormat), "Default")
+            end)
+        elseif Key == "Players" then
+            return Providers:Register("Players", function(Context)
+                Players.Start(Context)
+            end, function(Value)
+                if Card:IsDestroyed() then return end
+                Card:_setMeasurement(Players.Describe(Value), "Default")
+            end)
+        elseif Key == "Uptime" then
+            return Providers:Register("Uptime", function(Context)
+                Uptime.Start(Context)
+            end, function(Value)
+                if Card:IsDestroyed() then return end
+                Card:_setMeasurement(Uptime.Format(Value), "Default")
+            end)
+        elseif Key == "Executor" then
+            return Providers:Register("Executor", function(Context)
+                Environment.Start(Context)
+            end, function(Result: Environment.Result)
+                if Card:IsDestroyed() then return end
+                Card:SetValue(Result.Name)
+                Card:SetDetail(if Result.Name and Result.Version then "Version: " .. Result.Version else nil)
+            end)
+        elseif Key == "Game" then
+            return Providers:Register("Game", function(Context)
+                Game.Start(Context)
+            end, function(Result: Game.Result)
+                if Card:IsDestroyed() then return end
+                Card:SetValue(Result.Name)
+                Card:SetDetail(if Result.PlaceId then "Place ID: " .. string.format("%.0f", Result.PlaceId) else nil)
+            end)
+        end
+        return false
+    end
+    
+    function HomeTab:_getVisibleStats(): {Stat}
+        local Settings, Layout = self._settings, self._dashboard
+        if not Settings or not Layout or Layout._destroyed or not self:GetTab() then return {} end
+        return table.clone(Settings.Stats)
+    end
+    
+    function HomeTab:_isStatVisible(Key: any): boolean
+        if not Configuration._isStat(Key) then return false end
+        return table.find(self:_getVisibleStats(), Key) ~= nil
+    end
+    
+    function HomeTab:_setStatVisible(Key: Stat, Visible: boolean): boolean
+        local Settings, Layout, Providers = self._settings, self._dashboard, self._providers
+        if not self:GetTab() or not Settings or not Layout or Layout._destroyed or not Providers or Providers:IsDestroyed() or Providers._stopping then
+            return false
+        end
+        assert(Configuration._isStat(Key), "[AstralFlow] Unknown Home stat: " .. tostring(Key))
+        assert(type(Visible) == "boolean", "[AstralFlow] Home stat visibility must be boolean")
+        if self._statTransitions[Key] then return false end
+        local CurrentIndex = table.find(Settings.Stats, Key)
+        if (CurrentIndex ~= nil) == Visible then return true end
+    
+        self._statTransitions[Key] = true
+        local Ok, Result = pcall(function(): boolean
+            if not Visible then
+                -- Commit visibility and invalidate the old generation before
+                -- destroying its card. Cleanup can reenter or close the window.
+                table.remove(Settings.Stats, assert(CurrentIndex))
+                if Key == "Time" then self._lastTimeSample = nil end
+                Providers:_setKeyEnabled(Key, false)
+                if not Layout._destroyed then
+                    Layout:RemoveCard(Key)
+                    Layout:_reflow()
+                end
+                return self:GetTab() ~= nil
+            end
+    
+            -- A previously omitted stat gets a stable slot at the end, while a
+            -- previously hidden one returns to its former relative position.
+            local Order = table.find(self._statOrder, Key)
+            if Layout:GetCard(Key) then return false end
+            if not Providers:_setKeyEnabled(Key, true) then return false end
+            local Card = Layout:CreateCard("Stats", Key, StatisticsGrid.ConfigFor(Key))
+            if not Order then
+                table.insert(self._statOrder, Key)
+                Order = #self._statOrder
+            end
+            local Index = #Settings.Stats + 1
+            for I, Other in Settings.Stats do
+                local OtherOrder = table.find(self._statOrder, Other)
+                if OtherOrder and OtherOrder > Order then
+                    Index = I
+                    break
+                end
+            end
+            local NextKey = Settings.Stats[Index]
+            table.insert(Settings.Stats, Index, Key)
+            if NextKey then Layout:_moveCardBefore(Key, NextKey) end
+            if not self:_registerStat(Key, Card) then
+                -- Do not leave a visible card with no corresponding registration.
+                Layout:RemoveCard(Key)
+                Providers:_setKeyEnabled(Key, false)
+                Layout:_reflow()
+                return false
+            end
+            Layout:_reflow()
+            return true
+        end)
+        self._statTransitions[Key] = nil
+        if not Ok then error(Result, 2) end
+        return Result
+    end
+    
+    function HomeTab:GetTab(): Navigation.TabObject?
+        local Object = self._tab
+        if Object and not Object:IsDestroyed() then
+            return Object
+        end
+        return nil
+    end
+    
+    function HomeTab:GetConfig(): Settings?
+        local Settings = self._settings
+        if not Settings or not self:GetTab() then return nil end
+        return Configuration.CloneSettings(Settings)
+    end
+    
+    -- Only approved string metadata is mutable through these helpers. Identity configuration,
+    -- changelog pages and provider ownership remain private.
+    function HomeTab:_getOption(Key: CustomizationKey): string?
+        local Settings = self._settings
+        if not Settings or not self:GetTab() or not IsCustomizationKey(Key) then return nil end
+        return Settings[Key]
+    end
+    
+    function HomeTab:_setOption(Key: CustomizationKey, Value: string, Navigator: Navigation.NavigationObject): boolean
+        local Object = self:GetTab()
+        local Settings, Layout = self._settings, self._dashboard
+        if not Object or not Settings or not Layout or Layout._destroyed then return false end
+        assert(IsCustomizationKey(Key), "[AstralFlow] Home option is not mutable metadata: " .. tostring(Key))
+        assert(type(Value) == "string", "[AstralFlow] Home " .. Key .. " must be a string")
+        if Key == "Name" or Key == "SectionName" then
+            assert(string.find(Value, "%S") ~= nil, "[AstralFlow] Home " .. Key .. " must be non-blank")
+        elseif Key == "TimeFormat" then
+            Configuration._resolveTimeFormat(Value)
+        end
+        if Key == "Name" then
+            local Existing = Navigator:GetTab(Value)
+            assert(not Existing or Existing == Object, "[AstralFlow] Tab already exists: " .. Value)
+        end
+        if Settings[Key] == Value then return true end
+    
+        if Key == "Name" then
+            Object:_setName(Value)
+        elseif Key == "Desc" then
+            Object:_setDescription(Value)
+        elseif Key == "Icon" then
+            Object:_setIcon(Value)
+        elseif Key == "Welcome" then
+            Layout._welcome:_setText(Value, Settings.Greeting)
+            Layout:_reflow()
+        elseif Key == "Greeting" then
+            Layout._welcome:_setText(Settings.Welcome, Value)
+            Layout:_reflow()
+        elseif Key == "SectionName" then
+            Layout._heading.Text = Value
+        elseif Key == "TimeFormat" then
+            local Card = Layout:GetCard("Time")
+            if Card and not Card:IsDestroyed() then
+                Card:_setMeasurement(Time.Format(self._lastTimeSample, Value), "Default")
+            end
+        end
+        Settings[Key] = Value
+        return true
+    end
+    
+    return HomeTab
+end
+
 -- Module: Core/InteractionManager
 __modules["Core/InteractionManager"] = function()
     
@@ -9375,7 +9900,7 @@ __modules["Core/Navigation"] = function()
         self:_updateCompactCanvas()
     
         self._connections[Object] =
-            Object.Button.Activated:Connect(function()
+            Object.NavigationButton.Activated:Connect(function()
                 if not Object:IsDestroyed() then
                     self:SelectTab(Object)
                 end
@@ -10389,20 +10914,7 @@ __modules["Core/Section"] = function()
     local Animation = __require("Utilities/Tween")
     local Icons = __require("Utilities/Icons")
     local Theme = __require("Core/Theme")
-    local BaseComponent = __require("Components/BaseComponent")
-    local Button = __require("Components/Button")
-    local Toggle = __require("Components/Toggle")
-    local Slider = __require("Components/Slider")
-    local Input = __require("Components/Input")
-    local Dropdown = __require("Components/Dropdown")
-    local Label = __require("Components/Label")
-    local Paragraph = __require("Components/Paragraph")
-    local Divider = __require("Components/Divider")
-    local Keybind = __require("Components/Keybind")
-    
-    local ColorPicker = __require("Components/ColorPicker")
-    
-    local ProgressBar = __require("Components/ProgressBar")
+    local ComponentFactory = __require("Core/ComponentFactory")
     
     local Section = {}
     Section.__index = Section
@@ -10427,45 +10939,47 @@ __modules["Core/Section"] = function()
         _stroke: UIStroke,
     
         _palette: Theme.Palette,
+        _componentParent: Instance,
+        _componentOwnerKind: string,
         _components: { ComponentObject },
         _nextComponentOrder: number,
         _onDestroyed: (() -> ())?,
     }, Section))
     
-    export type ComponentObject = BaseComponent.ComponentObject
+    export type ComponentObject = ComponentFactory.ComponentObject
     
-    export type ButtonConfig = Button.Config
-    export type ButtonObject = Button.ButtonObject
+    export type ButtonConfig = ComponentFactory.ButtonConfig
+    export type ButtonObject = ComponentFactory.ButtonObject
     
-    export type ToggleConfig = Toggle.Config
-    export type ToggleObject = Toggle.ToggleObject
+    export type ToggleConfig = ComponentFactory.ToggleConfig
+    export type ToggleObject = ComponentFactory.ToggleObject
     
-    export type SliderConfig = Slider.Config
-    export type SliderObject = Slider.SliderObject
+    export type SliderConfig = ComponentFactory.SliderConfig
+    export type SliderObject = ComponentFactory.SliderObject
     
-    export type InputConfig = Input.Config
-    export type InputObject = Input.InputObject
+    export type InputConfig = ComponentFactory.InputConfig
+    export type InputObject = ComponentFactory.InputObject
     
-    export type DropdownConfig = Dropdown.Config
-    export type DropdownObject = Dropdown.DropdownObject
+    export type DropdownConfig = ComponentFactory.DropdownConfig
+    export type DropdownObject = ComponentFactory.DropdownObject
     
-    export type LabelConfig = Label.Config
-    export type LabelObject = Label.LabelObject
+    export type LabelConfig = ComponentFactory.LabelConfig
+    export type LabelObject = ComponentFactory.LabelObject
     
-    export type ParagraphConfig = Paragraph.Config
-    export type ParagraphObject = Paragraph.ParagraphObject
+    export type ParagraphConfig = ComponentFactory.ParagraphConfig
+    export type ParagraphObject = ComponentFactory.ParagraphObject
     
-    export type DividerConfig = Divider.Config
-    export type DividerObject = Divider.DividerObject
+    export type DividerConfig = ComponentFactory.DividerConfig
+    export type DividerObject = ComponentFactory.DividerObject
     
-    export type KeybindConfig = Keybind.Config
-    export type KeybindObject = Keybind.KeybindObject
+    export type KeybindConfig = ComponentFactory.KeybindConfig
+    export type KeybindObject = ComponentFactory.KeybindObject
     
-    export type ColorPickerConfig = ColorPicker.Config
-    export type ColorPickerObject = ColorPicker.ColorPickerObject
+    export type ColorPickerConfig = ComponentFactory.ColorPickerConfig
+    export type ColorPickerObject = ComponentFactory.ColorPickerObject
     
-    export type ProgressBarConfig = ProgressBar.Config
-    export type ProgressBarObject = ProgressBar.ProgressBarObject
+    export type ProgressBarConfig = ComponentFactory.ProgressBarConfig
+    export type ProgressBarObject = ComponentFactory.ProgressBarObject
     
     function Section.new(
         Config: Config,
@@ -10621,6 +11135,8 @@ __modules["Core/Section"] = function()
             _stroke = Stroke,
     
             _palette = Palette,
+            _componentParent = Content :: Instance,
+            _componentOwnerKind = "section",
             _components = {} :: { ComponentObject },
             _nextComponentOrder = 0,
             _onDestroyed = nil :: (() -> ())?,
@@ -10679,198 +11195,33 @@ __modules["Core/Section"] = function()
         return table.clone(self._palette)
     end
     
-    function Section:CreateButton(
-        Config: ButtonConfig
-    ): ButtonObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a button in a destroyed section"
-        )
-    
-        local Object = Button.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
+    function Section:_isComponentHostDestroyed(): boolean
+        return self.IsDestroyed
     end
     
-    function Section:CreateToggle(
-        Config: ToggleConfig
-    ): ToggleObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a toggle in a destroyed section"
-        )
-    
-        local Object = Toggle.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    function Section:CreateSlider(
-        Config: SliderConfig
-    ): SliderObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a slider in a destroyed section"
-        )
-    
-        local Object = Slider.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    function Section:CreateInput(
-        Config: InputConfig
-    ): InputObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create an input in a destroyed section"
-        )
-    
-        local Object = Input.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    function Section:CreateDropdown(
-        Config: DropdownConfig
-    ): DropdownObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a Dropdown in a destroyed section"
-        )
-    
-        local Object = Dropdown.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    
-    function Section:CreateLabel(
-        Config: LabelConfig
-    ): LabelObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a Label in a destroyed section"
-        )
-    
-        local Object = Label.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    function Section:CreateParagraph(
-        Config: ParagraphConfig
-    ): ParagraphObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a Paragraph in a destroyed section"
-        )
-    
-        local Object = Paragraph.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    function Section:CreateDivider(
-        Config: DividerConfig?
-    ): DividerObject
-    
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a Divider in a destroyed section"
-        )
-    
-        local Object = Divider.new(
-            Config,
-            self.Content,
-            self._palette
-        )
-    
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    
-    function Section:CreateKeybind(
-        Config: KeybindConfig
-    ): KeybindObject
-        assert(
-            not self.IsDestroyed,
-            "[AstralFlow] Cannot create a keybind in a destroyed section"
-        )
-    
-        local Object = Keybind.new(Config, self.Content, self._palette)
-        self:_registerComponent(Object)
-    
-        return Object
-    end
-    
-    
-    function Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
-        assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ColorPicker in a destroyed section")
-        local Object = ColorPicker.new(Config, self.Content, self._palette)
-        self:_registerComponent(Object)
-        return Object
-    end
-    
+    -- Both names share the same typed factory with Tab.
+    Section.CreateButton = ComponentFactory.CreateButton
+    Section.Button = Section.CreateButton
+    Section.CreateToggle = ComponentFactory.CreateToggle
+    Section.Toggle = Section.CreateToggle
+    Section.CreateSlider = ComponentFactory.CreateSlider
+    Section.Slider = Section.CreateSlider
+    Section.CreateInput = ComponentFactory.CreateInput
+    Section.Input = Section.CreateInput
+    Section.CreateDropdown = ComponentFactory.CreateDropdown
+    Section.Dropdown = Section.CreateDropdown
+    Section.CreateLabel = ComponentFactory.CreateLabel
+    Section.Label = Section.CreateLabel
+    Section.CreateParagraph = ComponentFactory.CreateParagraph
+    Section.Paragraph = Section.CreateParagraph
+    Section.CreateDivider = ComponentFactory.CreateDivider
+    Section.Divider = Section.CreateDivider
+    Section.CreateKeybind = ComponentFactory.CreateKeybind
+    Section.Keybind = Section.CreateKeybind
+    Section.CreateColorPicker = ComponentFactory.CreateColorPicker
     Section.ColorPicker = Section.CreateColorPicker
-    
-    function Section:CreateProgressBar(Config: ProgressBarConfig): ProgressBarObject
-        assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ProgressBar in a destroyed section")
-        local Object = ProgressBar.new(Config, self.Content, self._palette)
-        self:_registerComponent(Object)
-        return Object
-    end
+    Section.CreateProgressBar = ComponentFactory.CreateProgressBar
+    Section.ProgressBar = Section.CreateProgressBar
     
     -- Component management
     
@@ -11035,6 +11386,7 @@ __modules["Core/Tab"] = function()
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Section = __require("Core/Section")
+    local ComponentFactory = __require("Core/ComponentFactory")
     
     local Tab = {}
     Tab.__index = Tab
@@ -11046,15 +11398,39 @@ __modules["Core/Tab"] = function()
     
     export type SectionConfig = Section.Config
     export type SectionObject = Section.SectionObject
+    export type ComponentObject = ComponentFactory.ComponentObject
+    export type ButtonConfig = ComponentFactory.ButtonConfig
+    export type ButtonObject = ComponentFactory.ButtonObject
+    export type ToggleConfig = ComponentFactory.ToggleConfig
+    export type ToggleObject = ComponentFactory.ToggleObject
+    export type SliderConfig = ComponentFactory.SliderConfig
+    export type SliderObject = ComponentFactory.SliderObject
+    export type InputConfig = ComponentFactory.InputConfig
+    export type InputObject = ComponentFactory.InputObject
+    export type DropdownConfig = ComponentFactory.DropdownConfig
+    export type DropdownObject = ComponentFactory.DropdownObject
+    export type LabelConfig = ComponentFactory.LabelConfig
+    export type LabelObject = ComponentFactory.LabelObject
+    export type ParagraphConfig = ComponentFactory.ParagraphConfig
+    export type ParagraphObject = ComponentFactory.ParagraphObject
+    export type DividerConfig = ComponentFactory.DividerConfig
+    export type DividerObject = ComponentFactory.DividerObject
+    export type KeybindConfig = ComponentFactory.KeybindConfig
+    export type KeybindObject = ComponentFactory.KeybindObject
+    export type ColorPickerConfig = ComponentFactory.ColorPickerConfig
+    export type ColorPickerObject = ComponentFactory.ColorPickerObject
+    export type ProgressBarConfig = ComponentFactory.ProgressBarConfig
+    export type ProgressBarObject = ComponentFactory.ProgressBarObject
     
     export type TabObject = typeof(setmetatable({} :: {
         Name: string,
         Icon: string?,
-        Button: TextButton,
+        NavigationButton: TextButton,
         Page: ScrollingFrame,
         IsSelected: boolean,
     
         _label: TextLabel,
+        _description: TextLabel?,
         _icon: ImageLabel,
         _indicator: Frame,
         _compact: boolean,
@@ -11063,8 +11439,14 @@ __modules["Core/Tab"] = function()
         _palette: Theme.Palette,
         _connections: { RBXScriptConnection },
         _sections: { SectionObject },
-        _nextSectionOrder: number,
+        _components: { ComponentObject },
+        _componentParent: Instance,
+        _componentOwnerKind: string,
+        _nextContentOrder: number,
         _onDestroyed: (() -> ())?,
+        _onDispose: (() -> ())?,
+        _onThemeChanged: ((Theme.Palette) -> ())?,
+        _onSelectionChanged: ((boolean) -> ())?,
     }, Tab))
     
     function Tab.new(
@@ -11194,11 +11576,12 @@ __modules["Core/Tab"] = function()
             Name = Config.Name,
             Icon = Config.Icon,
     
-            Button = Button,
+            NavigationButton = Button,
             Page = Page,
             IsSelected = false,
     
             _label = Label,
+            _description = nil :: TextLabel?,
             _icon = Icon,
             _indicator = Indicator,
             _compact = false,
@@ -11207,8 +11590,14 @@ __modules["Core/Tab"] = function()
             _palette = Palette,
             _connections = {} :: { RBXScriptConnection },
             _sections = {} :: { SectionObject },
-            _nextSectionOrder = 0,
+            _components = {} :: { ComponentObject },
+            _componentParent = Page :: Instance,
+            _componentOwnerKind = "tab",
+            _nextContentOrder = 0,
             _onDestroyed = nil :: (() -> ())?,
+            _onDispose = nil :: (() -> ())?,
+            _onThemeChanged = nil :: ((Theme.Palette) -> ())?,
+            _onSelectionChanged = nil :: ((boolean) -> ())?,
         }, Tab)
     
         table.insert(
@@ -11236,6 +11625,72 @@ __modules["Core/Tab"] = function()
         return Self
     end
     
+    -- Optional second line used by the built-in home tab only. Ordinary tabs
+    -- keep their exact existing dimensions, label positions and instance tree.
+    function Tab:_layoutLabels()
+        local Left = if self._icon.Visible then 42 else 15
+        local Description = self._description
+        if Description then
+            self._label.Position = UDim2.new(0, Left, 0.5, -17)
+            self._label.Size = UDim2.new(1, -Left - 8, 0, 17)
+            Description.Position = UDim2.new(0, Left, 0.5, 0)
+            Description.Size = UDim2.new(1, -Left - 8, 0, 14)
+        else
+            self._label.Position = UDim2.fromOffset(Left, 0)
+            self._label.Size = UDim2.new(1, -Left - 8, 1, 0)
+        end
+    end
+    
+    -- Internal metadata changes preserve page, registry identity and selection.
+    function Tab:_setName(Name: string)
+        if self._destroyed then return end
+        self.Name = Name
+        self.NavigationButton.Name = Name .. "Tab"
+        self.Page.Name = Name .. "Page"
+        self._label.Text = Name
+    end
+    
+    function Tab:_setIcon(Name: string)
+        if self._destroyed then return end
+        local Data = Icons.Get(Name)
+        self.Icon = Name
+        self._icon.Image = if Data then Data.Image else ""
+        self._icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+        self._icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+        self._icon.Visible = Data ~= nil
+        self:_layoutLabels()
+        self:_updateVisual(false)
+    end
+    
+    function Tab:_setDescription(Text: string)
+        if self._destroyed then return end
+        local Description = self._description
+        if Text == "" then
+            if Description then
+                self._description = nil
+                Animation.Cancel(Description)
+                Description:Destroy()
+            end
+        else
+            if not Description then
+                Description = UI.Create("TextLabel", {
+                    Name = "Description",
+                    BackgroundTransparency = 1,
+                    TextColor3 = self._palette.Muted,
+                    TextSize = 11,
+                    Font = Enum.Font.Gotham,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    RichText = false,
+                    Active = false,
+                }, self.NavigationButton) :: TextLabel
+                self._description = Description
+            end
+            Description.Text = Text
+        end
+        self:_layoutLabels()
+    end
+    
     -- Reuse the existing button/page; changing navigation direction never
     -- recreates content or changes selection.
     function Tab:_setCompact(Compact: boolean, Width: number)
@@ -11248,9 +11703,10 @@ __modules["Core/Tab"] = function()
             Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
             Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
         end
-        self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
+        self.NavigationButton.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
         self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
         self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+        self:_layoutLabels()
         self:_updateVisual(false)
     end
     
@@ -11294,7 +11750,7 @@ __modules["Core/Tab"] = function()
             end
         end
     
-        Apply(self.Button, {
+        Apply(self.NavigationButton, {
             BackgroundColor3 = BackgroundColor,
             BackgroundTransparency = BackgroundTransparency,
         })
@@ -11306,6 +11762,11 @@ __modules["Core/Tab"] = function()
         Apply(self._icon, {
             ImageColor3 = IconColor,
         })
+    
+        local Description = self._description
+        if Description then
+            Apply(Description, {TextColor3 = Palette.Muted})
+        end
     
         Apply(self._indicator, {
             BackgroundColor3 = Palette.Accent,
@@ -11332,6 +11793,11 @@ __modules["Core/Tab"] = function()
         for _, Object in self._sections do
             Object:_applyTheme(Palette)
         end
+        for _, Object in table.clone(self._components) do
+            if not Object:IsDestroyed() then Object:_applyTheme(Palette) end
+        end
+        local OnThemeChanged = self._onThemeChanged
+        if OnThemeChanged then OnThemeChanged(Palette) end
     end
     
     function Tab:_setSelected(
@@ -11341,7 +11807,8 @@ __modules["Core/Tab"] = function()
         if self._destroyed then return end
     
         self.IsSelected = Selected
-        self.Page.Visible = Selected
+        local OnSelectionChanged = self._onSelectionChanged
+        if OnSelectionChanged then OnSelectionChanged(Selected) else self.Page.Visible = Selected end
         self._palette = Palette
     
         self:_updateVisual(true)
@@ -11376,13 +11843,13 @@ __modules["Core/Tab"] = function()
             "[AstralFlow] Section already exists: " .. Config.Name
         )
     
-        self._nextSectionOrder += 1
+        self._nextContentOrder += 1
     
         local Object = Section.new(
             Config,
             self.Page,
             self._palette,
-            self._nextSectionOrder
+            self._nextContentOrder
         )
     
         table.insert(self._sections, Object)
@@ -11393,6 +11860,9 @@ __modules["Core/Tab"] = function()
     
         return Object
     end
+    
+    -- Short factory alias; sections retain their existing ownership.
+    Tab.Section = Tab.CreateSection
     
     function Tab:GetSection(Name: string): SectionObject?
         self:_cleanupSections()
@@ -11463,7 +11933,101 @@ __modules["Core/Tab"] = function()
             Object:Destroy()
         end
     
-        self._nextSectionOrder = 0
+        if #self._sections == 0 and #self._components == 0 then
+            self._nextContentOrder = 0
+        end
+    end
+    
+    -- Tab-owned components sit directly in Page, not in an invisible Section.
+    -- The mixed section/component order is monotonic while either kind remains.
+    function Tab:_isComponentHostDestroyed(): boolean
+        return self._destroyed
+    end
+    
+    Tab.CreateButton = ComponentFactory.CreateButton
+    Tab.Button = Tab.CreateButton
+    Tab.CreateToggle = ComponentFactory.CreateToggle
+    Tab.Toggle = Tab.CreateToggle
+    Tab.CreateSlider = ComponentFactory.CreateSlider
+    Tab.Slider = Tab.CreateSlider
+    Tab.CreateInput = ComponentFactory.CreateInput
+    Tab.Input = Tab.CreateInput
+    Tab.CreateDropdown = ComponentFactory.CreateDropdown
+    Tab.Dropdown = Tab.CreateDropdown
+    Tab.CreateLabel = ComponentFactory.CreateLabel
+    Tab.Label = Tab.CreateLabel
+    Tab.CreateParagraph = ComponentFactory.CreateParagraph
+    Tab.Paragraph = Tab.CreateParagraph
+    Tab.CreateDivider = ComponentFactory.CreateDivider
+    Tab.Divider = Tab.CreateDivider
+    Tab.CreateKeybind = ComponentFactory.CreateKeybind
+    Tab.Keybind = Tab.CreateKeybind
+    Tab.CreateColorPicker = ComponentFactory.CreateColorPicker
+    Tab.ColorPicker = Tab.CreateColorPicker
+    Tab.CreateProgressBar = ComponentFactory.CreateProgressBar
+    Tab.ProgressBar = Tab.CreateProgressBar
+    
+    function Tab:_registerComponent(Object: ComponentObject): ComponentObject
+        assert(not self._destroyed, "[AstralFlow] Cannot add a component to a destroyed tab")
+        assert(not Object:IsDestroyed(), "[AstralFlow] Cannot register a destroyed component")
+        assert(Object._onDestroyed == nil, "[AstralFlow] Component is already registered")
+        assert(Object.Root.Parent == self.Page, "[AstralFlow] Invalid component parent")
+    
+        self._nextContentOrder += 1
+        Object.Root.LayoutOrder = self._nextContentOrder
+        table.insert(self._components, Object)
+        Object._onDestroyed = function()
+            self:_detachComponent(Object)
+        end
+        Object:_applyTheme(self._palette)
+        return Object
+    end
+    
+    function Tab:_detachComponent(Object: ComponentObject)
+        local Index = table.find(self._components, Object)
+        if Index then table.remove(self._components, Index) end
+        Object._onDestroyed = nil
+    end
+    
+    -- These methods intentionally inspect direct components only.
+    -- Components within sections continue to belong to their respective sections.
+    function Tab:GetComponent(Name: string): ComponentObject?
+        for _, Object in self._components do
+            if not Object:IsDestroyed() and Object:GetName() == Name then return Object end
+        end
+        return nil
+    end
+    
+    function Tab:GetComponents(): { ComponentObject }
+        local Result: { ComponentObject } = {}
+        for _, Object in self._components do
+            if not Object:IsDestroyed() then table.insert(Result, Object) end
+        end
+        return Result
+    end
+    
+    function Tab:GetComponentCount(): number
+        return #self:GetComponents()
+    end
+    
+    function Tab:RemoveComponent(Target: string | ComponentObject): boolean
+        if self._destroyed then return false end
+        local Object = if type(Target) == "string" then self:GetComponent(Target) else Target
+        if not Object or Object:IsDestroyed() or not table.find(self._components, Object) then return false end
+        Object:Destroy()
+        return true
+    end
+    
+    function Tab:ClearComponents()
+        local Snapshot = table.clone(self._components)
+        table.clear(self._components)
+        for _, Object in Snapshot do
+            Object._onDestroyed = nil
+            Object:Destroy()
+        end
+        if #self._sections == 0 and #self._components == 0 then
+            self._nextContentOrder = 0
+        end
     end
     
     function Tab:IsDestroyed(): boolean
@@ -11477,21 +12041,32 @@ __modules["Core/Tab"] = function()
         self._destroyed = true
         self.IsSelected = false
     
+        local OnDispose = self._onDispose
+        self._onDispose = nil
+        self._onThemeChanged = nil
+        self._onSelectionChanged = nil
+        if OnDispose then OnDispose() end
+    
         for _, Connection in self._connections do
             Connection:Disconnect()
         end
     
         table.clear(self._connections)
     
+        self:ClearComponents()
         self:ClearSections()
     
-        Animation.Cancel(self.Button)
+        Animation.Cancel(self.NavigationButton)
         Animation.Cancel(self._label)
+        if self._description then
+            Animation.Cancel(self._description)
+            self._description = nil
+        end
         Animation.Cancel(self._icon)
         Animation.Cancel(self._indicator)
         Animation.Cancel(self.Page)
     
-        self.Button:Destroy()
+        self.NavigationButton:Destroy()
         self.Page:Destroy()
     
         local OnDestroyed = self._onDestroyed
@@ -11627,6 +12202,9 @@ __modules["Core/Window"] = function()
     local Theme = __require("Core/Theme")
     local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
+    local HomeTab = __require("Core/HomeTab")
+    local LoadingConfiguration = __require("Loading/Configuration")
+    local LoadingScreen = __require("Loading/LoadingScreen")
     local FloatingToggle = __require("Core/FloatingToggle")
     local KeybindValue = __require("Core/KeybindValue")
     local KeybindManager = __require("Core/KeybindManager")
@@ -11649,11 +12227,25 @@ __modules["Core/Window"] = function()
         MaxSize: Vector2?,
         Responsive: boolean?,
         FloatingToggle: FloatingToggle.Config?,
+        Home: HomeTab.Config?,
+        Loading: LoadingConfiguration.Config?,
+        HomeTab: HomeTab.Config?,
         Accent: Color3?,
         Theme: string?,
         MaxVisibleNotifications: number?,
     }
     
+    export type LoadingConfig = LoadingConfiguration.Config
+    export type LoadingOptions = LoadingConfiguration.Options
+    export type LoadingObject = LoadingScreen.PublicObject
+    export type HomeConfig = HomeTab.Config
+    export type HomeOptions = HomeTab.Options
+    export type HomeSettings = HomeTab.Settings
+    export type HomeStat = HomeTab.Stat
+    export type HomePageConfig = HomeTab.Page
+    export type HomeEntryConfig = HomeTab.Entry
+    export type HomeTabConfig = HomeTab.Config
+    export type HomeTabOptions = HomeTab.Options
     export type FloatingToggleConfig = FloatingToggle.Config
     export type FloatingToggleOptions = FloatingToggle.Options
     export type FloatingToggleSettings = FloatingToggle.Settings
@@ -11693,6 +12285,10 @@ __modules["Core/Window"] = function()
         _responsive: boolean,
         _compact: boolean,
         _floatingToggle: FloatingToggle.FloatingToggleObject?,
+        _loading: LoadingScreen.LoadingObject?,
+        _loadingPending: boolean,
+        _startupReady: boolean,
+        _loadingConnections: {RBXScriptConnection},
         _floatingToggleSettings: FloatingToggle.Settings,
         _savedFloatingTogglePosition: Vector2?,
         _preferredNormalPosition: UDim2,
@@ -11725,6 +12321,7 @@ __modules["Core/Window"] = function()
     	_hovered: { [TextButton]: boolean },
     	_body: Frame,
     	_navigation: NavigationObject,
+        _homeTab: HomeTab.HomeTabObject?,
     	_notificationAPI: NotificationAPI,
     	_activeDialog: DialogObject?,
     	_dialogTransition: boolean,
@@ -11920,6 +12517,9 @@ __modules["Core/Window"] = function()
         return self._navigation:CreateTab(Config)
     end
     
+    -- Short factory alias; retains normal navigation registration.
+    Window.Tab = Window.CreateTab
+    
     function Window:GetTab(Name: string): TabObject?
         return self._navigation:GetTab(Name)
     end
@@ -11957,6 +12557,118 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return end
     
         self._navigation:ClearTabs()
+    end
+    
+    -- Home API. The Home tab is still owned by the normal navigation registry.
+    -- These methods never create, resurrect, or show a window or a removed tab.
+    function Window:GetHomeTab(): TabObject?
+        if self.IsClosed then return nil end
+        local Controller = self._homeTab
+        return if Controller then Controller:GetTab() else nil
+    end
+    
+    function Window:HasHomeTab(): boolean
+        return self:GetHomeTab() ~= nil
+    end
+    
+    function Window:SelectHomeTab(): boolean
+        local Object = self:GetHomeTab()
+        if not Object then return false end
+        self:SelectTab(Object)
+        return true
+    end
+    
+    function Window:GetHomeConfig(): HomeSettings?
+        if self.IsClosed then return nil end
+        local Controller = self._homeTab
+        return if Controller then Controller:GetConfig() else nil
+    end
+    
+    -- Home configuration setters are inert when Home is disabled or removed.
+    function Window:_setHomeOption(Key: HomeTab.CustomizationKey, Value: string): boolean
+        if self.IsClosed then return false end
+        local Controller = self._homeTab
+        return if Controller then Controller:_setOption(Key, Value, self._navigation) else false
+    end
+    
+    function Window:_getHomeOption(Key: HomeTab.CustomizationKey): string?
+        if self.IsClosed then return nil end
+        local Controller = self._homeTab
+        return if Controller then Controller:_getOption(Key) else nil
+    end
+    
+    function Window:SetHomeName(Value: string): boolean
+        return self:_setHomeOption("Name", Value)
+    end
+    
+    function Window:GetHomeName(): string?
+        return self:_getHomeOption("Name")
+    end
+    
+    function Window:SetHomeDescription(Value: string): boolean
+        return self:_setHomeOption("Desc", Value)
+    end
+    
+    function Window:GetHomeDescription(): string?
+        return self:_getHomeOption("Desc")
+    end
+    
+    function Window:SetHomeIcon(Value: string): boolean
+        return self:_setHomeOption("Icon", Value)
+    end
+    
+    function Window:GetHomeIcon(): string?
+        return self:_getHomeOption("Icon")
+    end
+    
+    function Window:SetHomeWelcome(Value: string): boolean
+        return self:_setHomeOption("Welcome", Value)
+    end
+    
+    function Window:GetHomeWelcome(): string?
+        return self:_getHomeOption("Welcome")
+    end
+    
+    function Window:SetHomeGreeting(Value: string): boolean
+        return self:_setHomeOption("Greeting", Value)
+    end
+    
+    function Window:GetHomeGreeting(): string?
+        return self:_getHomeOption("Greeting")
+    end
+    
+    function Window:SetHomeSectionName(Value: string): boolean
+        return self:_setHomeOption("SectionName", Value)
+    end
+    
+    function Window:GetHomeSectionName(): string?
+        return self:_getHomeOption("SectionName")
+    end
+    
+    function Window:SetHomeTimeFormat(Value: string): boolean
+        return self:_setHomeOption("TimeFormat", Value)
+    end
+    
+    function Window:GetHomeTimeFormat(): string?
+        return self:_getHomeOption("TimeFormat")
+    end
+    
+    function Window:SetHomeStatVisible(Key: HomeStat, Visible: boolean): boolean
+        if self.IsClosed then return false end
+        local Controller = self._homeTab
+        return if Controller then Controller:_setStatVisible(Key, Visible) else false
+    end
+    
+    function Window:IsHomeStatVisible(Key: HomeStat): boolean
+        if self.IsClosed then return false end
+        local Controller = self._homeTab
+        return if Controller then Controller:_isStatVisible(Key) else false
+    end
+    
+    function Window:GetVisibleHomeStats(): {HomeStat}
+        if self.IsClosed then return {} end
+        local Controller = self._homeTab
+        return if Controller then Controller:_getVisibleStats() else {}
     end
     
     -- Dialog API
@@ -12154,6 +12866,7 @@ __modules["Core/Window"] = function()
     
     	local palette = self._palette
         if self._floatingToggle then self._floatingToggle:SetPalette(palette) end
+        if self._loading then self._loading:_applyTheme(palette) end
     
         Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
     	Animation.Play(self.Root, {
@@ -12255,6 +12968,8 @@ __modules["Core/Window"] = function()
     
     -- Floating-toggle settings are retained even when no pill is mounted.
     function Window:_mountFloatingToggle()
+        if self.IsClosed or self:_isLoading() then return end
+        if self._floatingToggle and not self._floatingToggle:IsDestroyed() then return end
         local Settings = table.clone(self._floatingToggleSettings)
         Settings.Enabled = true
         local Pill = FloatingToggle.new(self.Gui, Settings, self._palette,
@@ -12274,6 +12989,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:IsFloatingToggleEnabled(): boolean
+        if self:_isLoading() then return self._floatingToggleSettings.Enabled end
         local Pill = self._floatingToggle
         return not self.IsClosed and Pill ~= nil and not Pill:IsDestroyed()
     end
@@ -12288,6 +13004,10 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return false end
         assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Enabled must be a boolean")
         if self:IsFloatingToggleEnabled() == Enabled then return false end
+        if self:_isLoading() then
+            self._floatingToggleSettings.Enabled = Enabled
+            return true
+        end
         if Enabled then
             local Old = self._floatingToggle
             if Old then self._savedFloatingTogglePosition = Old._preferredPosition end
@@ -12371,13 +13091,85 @@ __modules["Core/Window"] = function()
         return true
     end
     
+    -- A completed controller remains queryable until its owner closes. Disabled
+    -- or closed windows have no handle; retrieval never creates a loader.
+    function Window:GetLoadingScreen(): LoadingObject?
+        if self.IsClosed then return nil end
+        local Controller = self._loading
+        return if Controller then Controller:_getPublicHandle() else nil
+    end
+    
+    -- The window owns the startup gate. It remains locked even throughout
+    -- loader disposal, until the *registered* owner accepts the handoff.
+    function Window:_isLoading(): boolean
+        return not self.IsClosed and self._loadingPending
+    end
+    
+    function Window:_hasLoadingOwner(): boolean
+        local Parent = self.Gui.Parent
+        return Parent ~= nil and (Parent:IsA("PlayerGui") or Parent:IsA("CoreGui"))
+            and self.Root.Parent == self.Gui
+    end
+    
+    function Window:_disconnectLoadingGuards()
+        for _, Connection in self._loadingConnections do Connection:Disconnect() end
+        table.clear(self._loadingConnections)
+    end
+    
+    function Window:_finishLoading(Controller: LoadingScreen.LoadingObject): boolean
+        if self.IsClosed or not self._loadingPending or not self._startupReady
+            or self._loading ~= Controller or not Controller:IsComplete() then return false end
+        if not self:_hasLoadingOwner() then
+            self:Close()
+            return false
+        end
+    
+        local function StillOwned(): boolean
+            if self.IsClosed then return false end
+            if not self:_hasLoadingOwner() then
+                self:Close()
+                return false
+            end
+            return true
+        end
+        self:_disconnectLoadingGuards()
+        self._loadingPending = false
+        self.Root.Interactable = true
+        if not StillOwned() then return false end
+        self.Root:SetAttribute("AstralFlowLoading", false)
+        if not StillOwned() then return false end
+        self:Show()
+        if not StillOwned() then return false end
+        if self._floatingToggleSettings.Enabled then self:_mountFloatingToggle() end
+        return not self.IsClosed
+    end
+    
+    -- Called only by Library:CreateWindow, after registry and shared
+    -- configuration are committed. Home/provider work is not awaited.
+    function Window:_finishStartup(): boolean
+        if self.IsClosed then return false end
+        if self._startupReady then return true end
+        self._startupReady = true
+        if not self._loadingPending then return true end
+        local Controller = self._loading
+        if not Controller or not self:_hasLoadingOwner() then
+            self:Close()
+            return false
+        end
+        if Controller:IsComplete() then
+            return self:_finishLoading(Controller)
+        end
+        if Controller._settings.AutoComplete then Controller:Complete() end
+        return not self.IsClosed
+    end
+    
     -- Visibility is independent of minimization, maximization and destruction.
     function Window:IsVisible(): boolean
-        return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
+        return not self.IsClosed and not self:_isLoading() and self.Root.Visible and self.Gui.Enabled
     end
     
     function Window:Show(): boolean
-        if self.IsClosed or self:IsVisible() then return false end
+        if self.IsClosed or self:_isLoading() or self:IsVisible() then return false end
         if self._floatingToggle then self._floatingToggle:_cancelGesture() end
         self.Gui.Enabled = true
         self.Root.Visible = true
@@ -12646,7 +13438,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Minimize()
-        if self.IsClosed or self.IsMinimized then return end
+        if self.IsClosed or self:_isLoading() or self.IsMinimized then return end
         InteractionManager.CancelWithin(self.Root)
         self._cancelGesture()
         local Position, Size = self:_normalGeometry()
@@ -12665,7 +13457,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Maximize()
-        if self.IsClosed or self.IsMaximized then return end
+        if self.IsClosed or self:_isLoading() or self.IsMaximized then return end
         InteractionManager.CancelWithin(self.Root)
         self._cancelGesture()
         self.IsMinimized = false
@@ -12679,7 +13471,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Restore()
-        if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then return end
+        if self.IsClosed or self:_isLoading() or (not self.IsMinimized and not self.IsMaximized) then return end
         InteractionManager.CancelWithin(self.Root)
         self._cancelGesture()
         local Position, Size = self:_normalGeometry()
@@ -12700,6 +13492,11 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        self._loadingPending = false
+        self:_disconnectLoadingGuards()
+        local Loading = self._loading
+        self._loading = nil
+        if Loading then Loading:_destroy() end
         local Pill = self._floatingToggle
         self._floatingToggle = nil
         self._floatingToggleSettings.Enabled = false
@@ -12727,6 +13524,7 @@ __modules["Core/Window"] = function()
         local Success, Error = pcall(function()
             self._navigation:Destroy()
         end)
+        self._homeTab = nil
     
         if not Success then
             warn(
@@ -12742,6 +13540,8 @@ __modules["Core/Window"] = function()
             Animation.Cancel(descendant)
         end
     
+        -- A detached/reparented main root is still ours to dispose.
+        if self.Root.Parent ~= self.Gui then self.Root:Destroy() end
         self.Gui:Destroy()
     end
     
@@ -12749,6 +13549,8 @@ __modules["Core/Window"] = function()
     
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
+        local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
+        local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
         local size, minimum, maximum = ResolveSizeConfig(config)
         assert(config.Responsive == nil or type(config.Responsive) == "boolean",
             "[AstralFlow] Window Responsive must be a boolean")
@@ -12783,6 +13585,8 @@ __modules["Core/Window"] = function()
     	}, requestedParent) :: ScreenGui
     	local root = make("Frame", {
     		Name = "Window",
+            Visible = LoadingSettings == nil,
+            Interactable = LoadingSettings == nil,
     		AnchorPoint = Vector2.zero,
     		Position = UDim2.fromOffset(centered.X, centered.Y),
     		Size = UDim2.fromOffset(size.X, size.Y),
@@ -12790,6 +13594,7 @@ __modules["Core/Window"] = function()
     		BorderSizePixel = 0,
     		ClipsDescendants = true,
     	}, gui) :: Frame
+        root:SetAttribute("AstralFlowLoading", LoadingSettings ~= nil)
         root:SetAttribute("AstralFlowResponsive", responsive)
         root:SetAttribute("AstralFlowCompact", false)
     	corner(root, 12)
@@ -12929,6 +13734,10 @@ __modules["Core/Window"] = function()
             _responsive = responsive,
             _compact = false,
             _floatingToggle = nil :: FloatingToggle.FloatingToggleObject?,
+            _loading = nil :: LoadingScreen.LoadingObject?,
+            _loadingPending = LoadingSettings ~= nil,
+            _startupReady = false,
+            _loadingConnections = {} :: {RBXScriptConnection},
             _floatingToggleSettings = FloatingSettings,
             _savedFloatingTogglePosition = nil :: Vector2?,
             _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
@@ -12961,6 +13770,7 @@ __modules["Core/Window"] = function()
     		_hovered = {} :: { [TextButton]: boolean },
     		_body = body,
     		_navigation = navigation,
+            _homeTab = nil :: HomeTab.HomeTabObject?,
     		_notificationAPI = Notifications,
     		_activeDialog = nil :: DialogObject?,
     		_dialogTransition = false,
@@ -12968,6 +13778,30 @@ __modules["Core/Window"] = function()
             _onClosed = nil :: (() -> ())?,
     	}, Window)
     
+        if LoadingSettings then
+            local Controller: LoadingScreen.LoadingObject? = nil
+            Controller = LoadingScreen.new(gui, LoadingSettings, palette, function()
+                if Controller then self:_finishLoading(Controller) end
+            end, function() self:Close() end)
+            self._loading = Controller
+    
+            -- Only the loading owner is guarded; no global modal lock is added.
+            local function CheckOwner()
+                if self:_isLoading() and not self:_hasLoadingOwner() then self:Close() end
+            end
+            table.insert(self._loadingConnections, gui:GetPropertyChangedSignal("Parent"):Connect(CheckOwner))
+            table.insert(self._loadingConnections, root:GetPropertyChangedSignal("Parent"):Connect(CheckOwner))
+            table.insert(self._loadingConnections, root.Destroying:Connect(function()
+                if self:_isLoading() then self:Close() end
+            end))
+            table.insert(self._loadingConnections, root:GetPropertyChangedSignal("Visible"):Connect(function()
+                if self:_isLoading() and root.Visible then root.Visible = false end
+            end))
+        end
+    
+        if HomeSettings then
+            self._homeTab = HomeTab.new(navigation, HomeSettings)
+        end
         self:SetIcon(config.Icon)
         if FloatingSettings.Enabled then self:_mountFloatingToggle() end
     
@@ -13116,6 +13950,7 @@ __modules["Core/Window"] = function()
             self:_bindViewportCamera()
         end
     
+        if self.IsClosed then return (self :: any) :: WindowObject end
         local Cleared = KeybindManager._applyReplacements(InitialConflicts)
         KeybindManager._registerWindow(self)
         if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
@@ -13123,6 +13958,4346 @@ __modules["Core/Window"] = function()
     end
     
     return Window
+end
+
+-- Module: Home/ChangelogPage
+__modules["Home/ChangelogPage"] = function()
+    
+    -- AstralFlow UI | Home/ChangelogPage.lua
+    -- Presentation-only release notes, in the exact order supplied by Home.Pages.
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Configuration = __require("Home/Configuration")
+    
+    local ChangelogPage = {}
+    ChangelogPage.__index = ChangelogPage
+    
+    type Bullet = {Root: Frame, Dot: Frame, Label: TextLabel}
+    type Card = {
+        Root: Frame, Stroke: UIStroke, Title: TextLabel,
+        Tag: TextLabel?, Date: TextLabel?, Body: TextLabel?, Bullets: {Bullet},
+    }
+    export type RendererObject = typeof(setmetatable({} :: {
+        Root: Frame, _cards: {Card}, _empty: TextLabel?, _palette: Theme.Palette,
+        _compact: boolean, _destroyed: boolean, _width: number,
+        _connection: RBXScriptConnection?,
+    }, ChangelogPage))
+    
+    local function Present(Value: string?): boolean
+        return Value ~= nil and string.find(Value, "%S") ~= nil
+    end
+    
+    local function Label(Parent: Instance, Name: string, Value: string, Font: Enum.Font, Color: Color3): TextLabel
+        return UI.Create("TextLabel", {
+            Name = Name, Text = Value, TextColor3 = Color, Font = Font, TextSize = 13,
+            TextWrapped = true, RichText = false, TextTruncate = Enum.TextTruncate.None,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Parent) :: TextLabel
+    end
+    
+    local function Measure(Value: string, Size: number, Font: Enum.Font, Width: number): Vector2
+        return TextService:GetTextSize(Value, Size, Font, Vector2.new(math.max(1, Width), 1000000))
+    end
+    
+    -- Measure only at a known width. Use a little room for font rounding so
+    -- wrapped text never needs to be truncated to fit a fixed-height row.
+    local function Place(Text: TextLabel, X: number, Y: number, Width: number, Size: number, Inset: number?): number
+        local Pad = Inset or 0
+        Width = math.max(1, Width)
+        Text.TextSize = Size
+        local Bounds = Measure(Text.Text, Size, Text.Font, Width - Pad * 2)
+        local Height = math.max(Size + 4, math.ceil(Bounds.Y) + 4) + Pad * 2
+        Text.Position = UDim2.fromOffset(X, Y)
+        Text.Size = UDim2.fromOffset(Width, Height)
+        return Height
+    end
+    
+    local function MakeCard(Parent: Frame, Entry: Configuration.Entry, Index: number, P: Theme.Palette): Card
+        local Root = UI.Create("Frame", {
+            Name = "ChangelogEntry" .. Index, LayoutOrder = Index, Size = UDim2.new(1, 0, 0, 0),
+            BackgroundColor3 = P.Input, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.Corner(Root, 8)
+        local Stroke = UI.Stroke(Root, P.Border, 1, 0.35)
+        local Title = Label(Root, "Title", Entry.Title, Enum.Font.GothamBold, P.Text)
+        local Tag: TextLabel? = nil
+        if Present(Entry.Tag) then
+            Tag = Label(Root, "Tag", Entry.Tag :: string, Enum.Font.GothamMedium, P.Accent)
+            Tag.BackgroundTransparency = 0
+            Tag.TextXAlignment = Enum.TextXAlignment.Center
+            Tag.TextYAlignment = Enum.TextYAlignment.Center
+            UI.Corner(Tag, 5)
+            UI.Padding(Tag, 5, 5, 5, 5)
+        end
+        local Date: TextLabel? = nil
+        if Present(Entry.Date) then Date = Label(Root, "Date", Entry.Date :: string, Enum.Font.Gotham, P.Muted) end
+        local Body: TextLabel? = nil
+        local Text = Entry.Text or Entry.Content
+        if Present(Text) then Body = Label(Root, "Body", Text :: string, Enum.Font.Gotham, P.Text) end
+        local Bullets: {Bullet} = {}
+        for I, Change in Entry.List or Entry.Changes or {} do
+            local Row = UI.Create("Frame", {
+                Name = "Change" .. I, BackgroundTransparency = 1, BorderSizePixel = 0,
+            }, Root) :: Frame
+            local Dot = UI.Create("Frame", {
+                Name = "Bullet", Position = UDim2.fromOffset(1, 7), Size = UDim2.fromOffset(5, 5),
+                BackgroundColor3 = P.Accent, BorderSizePixel = 0,
+            }, Row) :: Frame
+            UI.Corner(Dot, 3)
+            table.insert(Bullets, {Root = Row, Dot = Dot, Label = Label(Row, "Text", Change, Enum.Font.Gotham, P.Text)})
+        end
+        return {Root = Root, Stroke = Stroke, Title = Title, Tag = Tag, Date = Date, Body = Body, Bullets = Bullets}
+    end
+    
+    function ChangelogPage:_layout()
+        if self._destroyed then return end
+        local Width = math.floor(self.Root.AbsoluteSize.X)
+        if Width <= 0 then Width = 240 end -- first layout before the page is mounted
+        self._width = Width
+        local Compact = self._compact
+        local Pad = if Compact then 10 else 14
+        local Inner = math.max(1, Width - Pad * 2)
+        local Gap = if Compact then 8 else 10
+        local Y = 0
+        local List = self.Root:FindFirstChildOfClass("UIListLayout")
+        if List then List.Padding = UDim.new(0, Gap) end
+        for I, C in self._cards do
+            local Top = Pad
+            Top += Place(C.Title, Pad, Top, Inner, if Compact then 14 else 15)
+            local Tag, Date = C.Tag, C.Date
+            if Tag or Date then
+                Top += 5
+                local TagHeight, DateHeight, TagWidth = 0, 0, 0
+                if Tag then
+                    local Needed = math.ceil(Measure(Tag.Text, 11, Tag.Font, 100000).X) + 16
+                    -- Long tags wrap instead of forcing the date or card offscreen.
+                    local MaxWidth = if Date then math.max(1, math.floor(Inner * 0.55)) else Inner
+                    TagWidth = math.min(math.max(36, Needed), MaxWidth)
+                    TagHeight = Place(Tag, Pad, Top, TagWidth, 11, 5)
+                end
+                if Date then
+                    local Offset = if Tag then TagWidth + 8 else 0
+                    Date.TextXAlignment = if Tag then Enum.TextXAlignment.Right else Enum.TextXAlignment.Left
+                    DateHeight = Place(Date, Pad + Offset, Top, math.max(1, Inner - Offset), 12)
+                end
+                Top += math.max(TagHeight, DateHeight)
+            end
+            if C.Body then
+                Top += 8
+                Top += Place(C.Body, Pad, Top, Inner, 13)
+            elseif #C.Bullets > 0 then
+                Top += 8
+                for J, B in C.Bullets do
+                    local Height = Place(B.Label, 14, 0, math.max(1, Inner - 14), 13)
+                    B.Root.Position = UDim2.fromOffset(Pad, Top)
+                    B.Root.Size = UDim2.fromOffset(Inner, Height)
+                    Top += Height
+                    if J < #C.Bullets then Top += 4 end
+                end
+            end
+            local Height = Top + Pad
+            C.Root.Size = UDim2.new(1, 0, 0, Height)
+            Y += Height
+            if I < #self._cards then Y += Gap end
+        end
+        if self._empty then Y = Place(self._empty, 0, 0, Width, 13) end
+        self.Root.Size = UDim2.new(1, 0, 0, Y)
+    end
+    
+    function ChangelogPage:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self:_layout()
+    end
+    
+    function ChangelogPage:_applyTheme(P: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = P
+        if self._empty then self._empty.TextColor3 = P.Muted end
+        for _, C in self._cards do
+            C.Root.BackgroundColor3 = P.Input
+            C.Stroke.Color = P.Border
+            C.Title.TextColor3 = P.Text
+            if C.Tag then
+                C.Tag.TextColor3 = P.Accent
+                C.Tag.BackgroundColor3 = P.Input:Lerp(P.Accent, 0.13)
+            end
+            if C.Date then C.Date.TextColor3 = P.Muted end
+            if C.Body then C.Body.TextColor3 = P.Text end
+            for _, B in C.Bullets do B.Dot.BackgroundColor3 = P.Accent; B.Label.TextColor3 = P.Text end
+        end
+    end
+    
+    function ChangelogPage.new(Parent: Frame, Entries: {Configuration.Entry}, P: Theme.Palette): RendererObject
+        local Root = UI.Create("Frame", {
+            Name = "ChangelogPage", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.List(Root, {Padding = UDim.new(0, 10)})
+        local Self = setmetatable({
+            Root = Root, _cards = {} :: {Card}, _empty = nil :: TextLabel?, _palette = P,
+            _compact = false, _destroyed = false, _width = -1, _connection = nil :: RBXScriptConnection?,
+        }, ChangelogPage)
+        for I, Entry in Entries do table.insert(Self._cards, MakeCard(Root, Entry, I, P)) end
+        if #Entries == 0 then Self._empty = Label(Root, "EmptyState", "No changelog entries yet.", Enum.Font.Gotham, P.Muted) end
+        Self:_applyTheme(P)
+        Self:_layout()
+        Self._connection = Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local Width = math.floor(Root.AbsoluteSize.X)
+            if Width > 0 and Width ~= Self._width then Self:_layout() end
+        end)
+        return Self
+    end
+    
+    function ChangelogPage:IsDestroyed(): boolean return self._destroyed end
+    
+    function ChangelogPage:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        if self._connection then self._connection:Disconnect(); self._connection = nil end
+        table.clear(self._cards)
+        self._empty = nil
+        self.Root:Destroy()
+    end
+    
+    return ChangelogPage
+end
+
+-- Module: Home/Configuration
+__modules["Home/Configuration"] = function()
+    
+    -- AstralFlow UI | Home/Configuration.lua
+    -- Normalize and validate the full declarative Home configuration before GUI creation.
+    -- This module never creates instances, invokes Build callbacks, or starts providers.
+    
+    local Configuration = {}
+    
+    export type RegionMode = "Player" | "Server" | "Auto"
+    
+    export type Stat = "FPS" | "Ping" | "Executor" | "Game" | "Region" | "Time" | "Players" | "Uptime"
+    
+    export type Entry = {
+        Title: string,
+        Tag: string?,
+        Date: string?,
+        List: {string}?,
+        Text: string?,
+        Changes: {string}?, -- Legacy alias for List.
+        Content: string?, -- Legacy alias for Text.
+    }
+    
+    export type Page = {
+        Name: string,
+        Icon: string?,
+        Entries: {Entry}?,
+        Content: string?,
+        Build: ((Frame) -> ())?,
+    }
+    
+    export type Options = {
+        Name: string?,
+        Desc: string?,
+        Icon: string?,
+        ShowAvatar: boolean?,
+        Anonymous: boolean?,
+        RegionMode: RegionMode?,
+        Welcome: string?,
+        Greeting: string?,
+        SectionName: string?,
+        Stats: {Stat}?,
+        TimeFormat: string?,
+        Pages: {Page}?,
+    }
+    
+    export type Config = boolean | Options
+    
+    export type Settings = {
+        Name: string,
+        Desc: string,
+        Icon: string,
+        ShowAvatar: boolean,
+        Anonymous: boolean,
+        RegionMode: RegionMode,
+        Welcome: string,
+        Greeting: string,
+        SectionName: string,
+        Stats: {Stat},
+        TimeFormat: string,
+        Pages: {Page},
+    }
+    
+    local DEFAULT_STATS: {Stat} = {"FPS", "Ping", "Executor", "Game", "Region", "Time", "Players", "Uptime"}
+    table.freeze(DEFAULT_STATS)
+    local ALLOWED_STATS: {[string]: boolean} = {
+        FPS = true, Ping = true, Executor = true, Game = true, Region = true, Time = true, Players = true, Uptime = true,
+    }
+    table.freeze(ALLOWED_STATS)
+    local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, RegionMode = true, Welcome = true, Greeting = true,
+        SectionName = true, Stats = true, TimeFormat = true, Pages = true}
+    local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
+    local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, List = true, Text = true, Changes = true, Content = true}
+    
+    local function Fields(Value: any, Allowed: {[string]: boolean}, Path: string)
+        assert(type(Value) == "table", "[AstralFlow] " .. Path .. " must be a table")
+        for Key in pairs(Value) do
+            assert(type(Key) == "string" and Allowed[Key],
+                "[AstralFlow] Unknown " .. Path .. " option: " .. tostring(Key))
+        end
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    local function OptionalString(Value: any, Path: string)
+        assert(Value == nil or type(Value) == "string", "[AstralFlow] " .. Path .. " must be a string")
+    end
+    
+    -- Do not use # alone to validate arrays: sparse and mixed tables must not be
+    -- silently truncated or accepted in an arbitrary iteration order.
+    local function ArrayLength(Value: any, Path: string): number
+        assert(type(Value) == "table", "[AstralFlow] " .. Path .. " must be an array")
+        local Count, Highest = 0, 0
+        for Key in pairs(Value) do
+            assert(type(Key) == "number" and Key >= 1 and Key % 1 == 0,
+                "[AstralFlow] " .. Path .. " must be a dense array")
+            Count += 1
+            Highest = math.max(Highest, Key)
+        end
+        assert(Count == Highest, "[AstralFlow] " .. Path .. " must be a dense array")
+        return Count
+    end
+    
+    function Configuration._isStat(Key: any): boolean
+        return type(Key) == "string" and ALLOWED_STATS[Key] == true
+    end
+    
+    local function ResolveStats(Value: any): {Stat}
+        if Value == nil then return table.clone(DEFAULT_STATS) end
+        local Count = ArrayLength(Value, "HomeTab Stats")
+        local Result: {Stat} = {}
+        local Seen: {[string]: boolean} = {}
+        for Index = 1, Count do
+            local Key = Value[Index]
+            assert(Configuration._isStat(Key),
+                "[AstralFlow] Unknown HomeTab stat: " .. tostring(Key))
+            assert(not Seen[Key], "[AstralFlow] Duplicate HomeTab stat: " .. Key)
+            Seen[Key] = true
+            table.insert(Result, Key :: Stat)
+        end
+        return Result
+    end
+    
+    local function ResolveEntries(Value: any): {Entry}
+        local Count = ArrayLength(Value, "HomeTab Page Entries")
+        local Result: {Entry} = {}
+        for Index = 1, Count do
+            local Source = Value[Index]
+            Fields(Source, ENTRY_FIELDS, "HomeTab Entry")
+            assert(NonBlank(Source.Title), "[AstralFlow] HomeTab Entry Title must be a non-blank string")
+            OptionalString(Source.Tag, "HomeTab Entry Tag")
+            OptionalString(Source.Date, "HomeTab Entry Date")
+            OptionalString(Source.Text, "HomeTab Entry Text")
+            OptionalString(Source.Content, "HomeTab Entry Content")
+            local KindCount = (if Source.Text ~= nil then 1 else 0)
+                + (if Source.List ~= nil then 1 else 0)
+                + (if Source.Content ~= nil then 1 else 0)
+                + (if Source.Changes ~= nil then 1 else 0)
+            assert(KindCount == 1, "[AstralFlow] HomeTab Entry requires exactly one of Text, List, Content or Changes")
+            local ListSource = if Source.List ~= nil then Source.List else Source.Changes
+            local List: {string}? = nil
+            if ListSource ~= nil then
+                local Count = ArrayLength(ListSource, "HomeTab Entry List")
+                local Copy: {string} = {}
+                for ItemIndex = 1, Count do
+                    local Item = ListSource[ItemIndex]
+                    assert(NonBlank(Item), "[AstralFlow] HomeTab Entry List must contain non-blank strings")
+                    table.insert(Copy, Item)
+                end
+                List = Copy
+            end
+            -- Retain the caller's chosen spelling for compatible snapshots and
+            -- round-trip configuration; only one of the four fields is populated.
+            table.insert(Result, {
+                Title = Source.Title, Tag = Source.Tag, Date = Source.Date,
+                List = if Source.List ~= nil then List else nil,
+                Changes = if Source.Changes ~= nil then List else nil,
+                Text = Source.Text, Content = Source.Content,
+            })
+        end
+        return Result
+    end
+    
+    local function ResolvePages(Value: any): {Page}
+        if Value == nil then return {} end
+        local Count = ArrayLength(Value, "HomeTab Pages")
+        local Result: {Page} = {}
+        local Seen: {[string]: boolean} = {}
+        for Index = 1, Count do
+            local Source = Value[Index]
+            Fields(Source, PAGE_FIELDS, "HomeTab Page")
+            assert(NonBlank(Source.Name), "[AstralFlow] HomeTab Page Name must be a non-blank string")
+            assert(not Seen[Source.Name], "[AstralFlow] Duplicate HomeTab Page: " .. Source.Name)
+            Seen[Source.Name] = true
+            OptionalString(Source.Icon, "HomeTab Page Icon")
+            OptionalString(Source.Content, "HomeTab Page Content")
+            assert(Source.Build == nil or type(Source.Build) == "function",
+                "[AstralFlow] HomeTab Page Build must be a function")
+            local KindCount = (if Source.Entries ~= nil then 1 else 0)
+                + (if Source.Content ~= nil then 1 else 0)
+                + (if Source.Build ~= nil then 1 else 0)
+            assert(KindCount == 1, "[AstralFlow] HomeTab Page requires exactly one of Entries, Content or Build")
+            table.insert(Result, {
+                Name = Source.Name,
+                Icon = Source.Icon,
+                Entries = if Source.Entries ~= nil then ResolveEntries(Source.Entries) else nil,
+                Content = Source.Content,
+                Build = Source.Build,
+            })
+        end
+        return Result
+    end
+    
+    function Configuration._resolveTimeFormat(Value: any): string
+        if Value == nil then return "%H:%M" end
+        assert(NonBlank(Value), "[AstralFlow] HomeTab TimeFormat must be a non-blank string")
+        -- Validate using the same formatter that the future clock provider will use.
+        -- A fixed sample timestamp avoids relying on the machine's current time.
+        local OK, Sample = pcall(os.date, Value, 946684800)
+        assert(OK and type(Sample) == "string", "[AstralFlow] HomeTab TimeFormat must produce a string")
+        return Value
+    end
+    
+    function Configuration.Resolve(Home: Config?, Legacy: Config?): Settings?
+        assert(Home == nil or Legacy == nil, "[AstralFlow] Specify either Home or HomeTab, not both")
+        local Source = if Home ~= nil then Home else Legacy
+        assert(Source == nil or type(Source) == "boolean" or type(Source) == "table",
+            "[AstralFlow] HomeTab requires a boolean or options table")
+        if Source == nil or Source == false then return nil end
+    
+        local Options: Options = if type(Source) == "table" then Source else {}
+        Fields(Options, HOME_FIELDS, "HomeTab")
+        assert(Options.Name == nil or NonBlank(Options.Name), "[AstralFlow] HomeTab Name must be a non-blank string")
+        assert(Options.SectionName == nil or NonBlank(Options.SectionName), "[AstralFlow] HomeTab SectionName must be a non-blank string")
+        OptionalString(Options.Desc, "HomeTab Desc")
+        OptionalString(Options.Icon, "HomeTab Icon")
+        assert(Options.ShowAvatar == nil or type(Options.ShowAvatar) == "boolean",
+            "[AstralFlow] HomeTab ShowAvatar must be a boolean")
+        assert(Options.Anonymous == nil or type(Options.Anonymous) == "boolean",
+            "[AstralFlow] HomeTab Anonymous must be a boolean")
+        OptionalString(Options.Welcome, "HomeTab Welcome")
+        OptionalString(Options.Greeting, "HomeTab Greeting")
+    
+        local Mode = Options.RegionMode
+        assert(Mode == nil or Mode == "Player" or Mode == "Server" or Mode == "Auto",
+            "[AstralFlow] HomeTab RegionMode must be Player, Server, or Auto")
+    
+        return {
+            Name = Options.Name or "Home",
+            Desc = Options.Desc or "Session",
+            Icon = Options.Icon or "house",
+            ShowAvatar = if Options.ShowAvatar == nil then true else Options.ShowAvatar,
+            Anonymous = Options.Anonymous == true,
+            RegionMode = Mode or "Player",
+            Welcome = Options.Welcome or "Hello, ",
+            Greeting = Options.Greeting or "Good to see you.",
+            SectionName = Options.SectionName or "System info",
+            Stats = ResolveStats(Options.Stats),
+            TimeFormat = Configuration._resolveTimeFormat(Options.TimeFormat),
+            Pages = ResolvePages(Options.Pages),
+        }
+    end
+    
+    -- Return a detached snapshot of already normalized settings. Build functions
+    -- are intentionally preserved by identity, but all configuration tables are
+    -- copied. This never validates again or executes caller callbacks.
+    function Configuration.CloneSettings(Source: Settings): Settings
+        local Copy = table.clone(Source)
+        Copy.Stats = table.clone(Source.Stats)
+        Copy.Pages = {}
+        for _, Page in Source.Pages do
+            local PageCopy = table.clone(Page)
+            local Entries = Page.Entries
+            if Entries then
+                local EntryCopies: {Entry} = {}
+                for _, Entry in Entries do
+                    local EntryCopy = table.clone(Entry)
+                    if Entry.List then EntryCopy.List = table.clone(Entry.List) end
+                    local Changes = Entry.Changes
+                    if Changes then EntryCopy.Changes = table.clone(Changes) end
+                    table.insert(EntryCopies, EntryCopy)
+                end
+                PageCopy.Entries = EntryCopies
+            end
+            table.insert(Copy.Pages, PageCopy)
+        end
+        return Copy
+    end
+    
+    return Configuration
+end
+
+-- Module: Home/CustomPage
+__modules["Home/CustomPage"] = function()
+    
+    -- AstralFlow UI | Home/CustomPage.lua
+    -- Lazy, once-per-page Build execution. User GUI stays inside a dedicated host.
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    
+    local CustomPage = {}
+    CustomPage.__index = CustomPage
+    
+    export type State = "Pending" | "Scheduled" | "Building" | "Ready" | "Failed" | "Destroyed"
+    export type RendererObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        Host: Frame,
+        _status: TextLabel,
+        _name: string,
+        _build: ((Frame) -> ())?,
+        _state: State,
+        _thread: thread?,
+        _palette: Theme.Palette,
+        _compact: boolean,
+        _destroyed: boolean,
+    }, CustomPage))
+    
+    function CustomPage:GetState(): State return self._state end
+    function CustomPage:IsDestroyed(): boolean return self._destroyed end
+    
+    function CustomPage:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self._status.TextColor3 = if self._state == "Failed" then Palette.Error else Palette.Muted
+        -- Never overwrite colors/fonts/layout of user-created descendants.
+    end
+    
+    function CustomPage:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self.Root:SetAttribute("AstralFlowCompact", Compact)
+        if not self._destroyed and self.Host.Parent == self.Root then self.Host:SetAttribute("AstralFlowCompact", Compact) end
+    end
+    
+    function CustomPage:_fail(Reason: any)
+        if self._destroyed then return end
+        self._state = "Failed"
+        -- Remove partial output, including its instance-owned connections.
+        self.Host:Destroy()
+        -- A user Destroying listener may close the whole window.
+        if self._destroyed then return end
+        self._status.Text = "Unable to load custom content."
+        self._status.Visible = true
+        self:_applyTheme(self._palette)
+        warn("[AstralFlow] Home custom page '" .. self._name .. "' Build failed: " .. tostring(Reason))
+    end
+    
+    -- Schedule once, only when this internal page is first selected within Home.
+    -- Defer user work so CreateWindow, page navigation and sibling pages never wait
+    -- on the callback. A yielding callback owns the same host until teardown.
+    function CustomPage:Start(): boolean
+        if self._destroyed or self._state ~= "Pending" then return false end
+        self._state = "Scheduled"
+        local Build = self._build
+        self._build = nil
+        self._thread = task.defer(function()
+            if self._destroyed then return end
+            self._state = "Building"
+            local Ok, Err = pcall(function()
+                assert(Build ~= nil, "Missing custom Build callback")
+                Build(self.Host)
+            end)
+            self._thread = nil
+            if self._destroyed then return end
+            if not Ok then
+                self:_fail(Err)
+            elseif self.Host.Parent ~= self.Root then
+                self:_fail("Build removed its supplied frame")
+            else
+                self._state = "Ready"
+                self._status.Visible = false
+            end
+        end)
+        return true
+    end
+    
+    function CustomPage.new(Parent: Frame, Name: string, Build: (Frame) -> (), Palette: Theme.Palette): RendererObject
+        local Root = UI.Create("Frame", {
+            Name = "CustomPage", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.List(Root, {Padding = UDim.new(0, 8)})
+        Root:SetAttribute("AstralFlowCompact", false)
+        local Status = UI.Create("TextLabel", {
+            Name = "Status", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 36),
+            Text = "Loading custom content...", TextColor3 = Palette.Muted,
+            Font = Enum.Font.Gotham, TextSize = 13, RichText = false, TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Root) :: TextLabel
+        -- The caller owns this frame's internal layout. Offset-sized children or
+        -- their own layout can grow it; callers may also set an explicit height.
+        local Host = UI.Create("Frame", {
+            Name = "BuildHost", LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Root) :: Frame
+        Host:SetAttribute("AstralFlowCompact", false)
+        return setmetatable({
+            Root = Root, Host = Host, _status = Status, _name = Name,
+            _build = Build :: ((Frame) -> ())?, _state = "Pending" :: State,
+            _thread = nil :: thread?, _palette = Palette, _compact = false, _destroyed = false,
+        }, CustomPage)
+    end
+    
+    function CustomPage:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._state = "Destroyed"
+        self._build = nil
+        local Running = self._thread
+        self._thread = nil
+        -- Cancel deferred or suspended Build work, but a callback can destroy
+        -- its own window. Never cancel the currently executing coroutine.
+        if Running and Running ~= coroutine.running() and coroutine.status(Running) ~= "dead" then
+            pcall(task.cancel, Running)
+        end
+        self.Host:Destroy()
+        self.Root:Destroy()
+    end
+    
+    return CustomPage
+end
+
+-- Module: Home/Dashboard
+__modules["Home/Dashboard"] = function()
+    
+    -- AstralFlow UI | Home/Dashboard.lua
+    -- Owns the welcome banner and ordered, configurable statistics grid.
+    
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local InformationCard = __require("Home/InformationCard")
+    local Configuration = __require("Home/Configuration")
+    local WelcomeBanner = __require("Home/WelcomeBanner")
+    local StatisticsGrid = __require("Home/StatisticsGrid")
+    
+    local Dashboard = {}
+    Dashboard.__index = Dashboard
+    
+    type CardEntry = {
+        Id: string,
+        Card: InformationCard.CardObject,
+    }
+    
+    export type DashboardObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _heading: TextLabel,
+        _welcome: WelcomeBanner.BannerObject,
+        _grid: Frame,
+        _page: ScrollingFrame,
+        _compact: boolean,
+        _lastWidth: number?,
+        _palette: Theme.Palette,
+        _cards: {CardEntry},
+        _cardsById: {[string]: CardEntry},
+        _nextCardOrder: number,
+        _connections: { RBXScriptConnection },
+        _destroyed: boolean,
+        _columns: number,
+        _layingOut: boolean,
+        _queued: boolean,
+        _onCardRemoved: ((Id: string) -> ())?,
+        _onDispose: (() -> ())?,
+    }, Dashboard))
+    
+    local GAP = 10
+    local HEADING_HEIGHT = 26
+    
+    function Dashboard:_reflow()
+        if self._destroyed or self._layingOut then return end
+        self._layingOut = true
+        local Width = self.Root.AbsoluteSize.X
+        self._lastWidth = Width
+        local Compact = self._page:GetAttribute("AstralFlowCompact") == true
+        if self._compact ~= Compact then
+            self._compact = Compact
+            self._welcome:_setCompact(Compact)
+            self._heading.TextSize = if Compact then 19 else 18
+            for _, Entry in self._cards do Entry.Card:_setCompact(Compact) end
+        end
+        local BannerHeight = self._welcome:_layout(Width)
+        local Cards = self:GetCards()
+        local GridHeight, Columns = StatisticsGrid.Layout(Cards, Width)
+        self._columns = Columns
+        local HasStats = #Cards > 0
+        self._heading.Visible = HasStats
+        self._grid.Visible = HasStats
+        self._heading.Position = UDim2.fromOffset(0, BannerHeight + GAP)
+        local GridTop = BannerHeight + GAP + HEADING_HEIGHT + GAP
+        self._grid.Position = UDim2.fromOffset(0, GridTop)
+        self._grid.Size = UDim2.new(1, 0, 0, GridHeight)
+        self.Root.Size = UDim2.new(1, 0, 0, if HasStats then GridTop + GridHeight else BannerHeight)
+        self._layingOut = false
+    end
+    
+    -- Coalesce width and intrinsic card-height changes. Value-only updates
+    -- never change the layout and therefore do not schedule a reflow.
+    function Dashboard:_scheduleReflow()
+        if self._destroyed or self._queued then return end
+        self._queued = true
+        task.defer(function()
+            self._queued = false
+            if not self._destroyed then self:_reflow() end
+        end)
+    end
+    
+    function Dashboard.new(Page: ScrollingFrame, Palette: Theme.Palette, Settings: Configuration.Settings): DashboardObject
+        local Root = UI.Create("Frame", {
+            Name = "HomeDashboard",
+            LayoutOrder = 0,
+            Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, Page) :: Frame
+        local Banner = WelcomeBanner.new(Root, Palette, Settings)
+        local Heading = UI.Create("TextLabel", {
+            Name = "Heading",
+            Size = UDim2.new(1, 0, 0, HEADING_HEIGHT),
+            BackgroundTransparency = 1,
+            Text = Settings.SectionName,
+            TextColor3 = Palette.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Font = Enum.Font.GothamBold,
+            TextSize = 18,
+            Visible = false,
+        }, Root) :: TextLabel
+        local Grid = UI.Create("Frame", {
+            Name = "StatisticsGrid",
+            Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+        }, Root) :: Frame
+        local Self = setmetatable({
+            Root = Root,
+            _heading = Heading,
+            _welcome = Banner,
+            _grid = Grid,
+            _page = Page,
+            _compact = false,
+            _lastWidth = nil :: number?,
+            _palette = Palette,
+            _cards = {} :: {CardEntry},
+            _cardsById = {} :: {[string]: CardEntry},
+            _nextCardOrder = 0,
+            _connections = {} :: { RBXScriptConnection },
+            _destroyed = false,
+            _columns = 1,
+            _layingOut = false,
+            _queued = false,
+            _onCardRemoved = nil :: ((Id: string) -> ())?,
+            _onDispose = nil :: (() -> ())?,
+        }, Dashboard)
+    
+        for _, Key in Settings.Stats do
+            Self:CreateCard("Stats", Key, StatisticsGrid.ConfigFor(Key))
+        end
+        table.insert(Self._connections, Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            -- A reflow writes only the root height. Do not schedule another pass
+            -- just because our own height changed; width changes still reflow.
+            if Root.AbsoluteSize.X ~= Self._lastWidth then
+                Self:_scheduleReflow()
+            end
+        end))
+        table.insert(Self._connections, Page:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function()
+            Self:_scheduleReflow()
+        end))
+    
+        Self:_reflow()
+        return Self
+    end
+    
+    -- The new dashboard has one stats host; the previous four placeholder
+    -- regions have been retired. These helpers are private to the home system.
+    function Dashboard:GetRegion(Key: string): Frame?
+        if self._destroyed or Key ~= "Stats" then return nil end
+        return self._grid
+    end
+    
+    function Dashboard:CreateCard(RegionKey: string, Id: string, Config: InformationCard.Config): InformationCard.CardObject
+        assert(not self._destroyed, "[AstralFlow] Cannot create a card in a destroyed dashboard")
+        assert(type(Id) == "string" and string.find(Id, "%S") ~= nil, "[AstralFlow] Card Id must be a non-blank string")
+        local Host = self:GetRegion(RegionKey)
+        assert(Host, "[AstralFlow] Unknown dashboard region")
+        assert(self._cardsById[Id] == nil, "[AstralFlow] Dashboard card already exists: " .. Id)
+    
+        local Order = self._nextCardOrder + 1
+        local Card = InformationCard.new(Config, Host, self._palette, Order)
+        Card:_setCompact(self._compact)
+        self._nextCardOrder = Order
+        local Entry: CardEntry = {Id = Id, Card = Card}
+        self._cardsById[Id] = Entry
+        table.insert(self._cards, Entry)
+        Card._onLayoutChanged = function() self:_scheduleReflow() end
+        Card._onDestroyed = function()
+            self._cardsById[Id] = nil
+            local Index = table.find(self._cards, Entry)
+            if Index then table.remove(self._cards, Index) end
+            local OnCardRemoved = self._onCardRemoved
+            if OnCardRemoved then OnCardRemoved(Id) end
+            self:_scheduleReflow()
+        end
+        self:_scheduleReflow()
+        return Card
+    end
+    
+    -- Future providers look up configured stat keys instead of creating cards.
+    -- Stats omitted by the caller have no card and return nil.
+    function Dashboard:GetCard(Id: string): InformationCard.CardObject?
+        local Entry = self._cardsById[Id]
+        return if Entry then Entry.Card else nil
+    end
+    
+    function Dashboard:GetCards(RegionKey: string?): {InformationCard.CardObject}
+        local Result: {InformationCard.CardObject} = {}
+        if RegionKey ~= nil and RegionKey ~= "Stats" then return Result end
+        for _, Entry in self._cards do table.insert(Result, Entry.Card) end
+        return Result
+    end
+    
+    -- Reinsert a restored stat before its next visible sibling without replacing
+    -- any neighboring card. The grid consumes this registry order directly.
+    function Dashboard:_moveCardBefore(Id: string, BeforeId: string)
+        if self._destroyed or Id == BeforeId then return end
+        local Entry, Before = self._cardsById[Id], self._cardsById[BeforeId]
+        if not Entry or not Before then return end
+        local Index = table.find(self._cards, Entry)
+        if not Index then return end
+        table.remove(self._cards, Index)
+        table.insert(self._cards, assert(table.find(self._cards, Before)), Entry)
+        for Order, Item in self._cards do
+            Item.Card.Root.LayoutOrder = Order
+        end
+        self:_scheduleReflow()
+    end
+    
+    function Dashboard:RemoveCard(Id: string): boolean
+        local Card = self:GetCard(Id)
+        if not Card then return false end
+        Card:Destroy()
+        return true
+    end
+    
+    function Dashboard:ClearCards(RegionKey: string?)
+        for _, Card in self:GetCards(RegionKey) do Card:Destroy() end
+    end
+    
+    function Dashboard:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self._heading.TextColor3 = Palette.Text
+        self._welcome:_applyTheme(Palette)
+        for _, Entry in self._cards do Entry.Card:_applyTheme(Palette) end
+    end
+    
+    function Dashboard:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._queued = false
+        -- Invalidate providers before removing their result targets, including
+        -- direct internal dashboard destruction. Drop lifecycle hooks first.
+        local OnDispose = self._onDispose
+        self._onDispose = nil
+        self._onCardRemoved = nil
+        if OnDispose then OnDispose() end
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections)
+        self:ClearCards()
+        self._welcome:Destroy()
+        self.Root:Destroy()
+    end
+    
+    return Dashboard
+end
+
+-- Module: Home/InformationCard
+__modules["Home/InformationCard"] = function()
+    
+    -- AstralFlow UI | Home/InformationCard.lua
+    -- A presentation-only information card. Never fetches or polls for data.
+    
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Theme = __require("Core/Theme")
+    
+    local InformationCard = {}
+    InformationCard.__index = InformationCard
+    
+    export type Value = string | number
+    export type Tone = "Default" | "Accent" | "Success" | "Warning" | "Error"
+    export type Config = {
+        Title: string,
+        Value: Value?,
+        Icon: string?,
+        Detail: string?,
+        Tone: Tone?,
+    }
+    
+    export type CardObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _title: TextLabel,
+        _valueLabel: TextLabel,
+        _detail: TextLabel,
+        _icon: ImageLabel,
+        _stroke: UIStroke,
+        _value: Value?,
+        _iconName: string?,
+        _tone: Tone,
+        _palette: Theme.Palette,
+        _destroyed: boolean,
+        _onDestroyed: (() -> ())?,
+        _onLayoutChanged: (() -> ())?,
+        _preferredHeight: number,
+        _compact: boolean,
+        _gridWidth: UDim?,
+        _gridHeight: number?,
+    }, InformationCard))
+    
+    local function ValidateTitle(Title: string)
+        assert(type(Title) == "string" and string.find(Title, "%S") ~= nil,
+            "[AstralFlow] InformationCard Title must be a non-blank string")
+    end
+    local function ValidateValue(Value: Value?)
+        assert(Value == nil or type(Value) == "string"
+            or (type(Value) == "number" and Value == Value and math.abs(Value) < math.huge),
+            "[AstralFlow] InformationCard Value must be a string, finite number, or nil")
+    end
+    local function ValidateIcon(Icon: string?)
+        assert(Icon == nil or type(Icon) == "string", "[AstralFlow] InformationCard Icon must be a string or nil")
+    end
+    local function ValidateDetail(Detail: string?)
+        assert(Detail == nil or type(Detail) == "string", "[AstralFlow] InformationCard Detail must be a string or nil")
+    end
+    local function ValidateTone(Tone: Tone?)
+        assert(Tone == nil or Tone == "Default" or Tone == "Accent" or Tone == "Success" or Tone == "Warning" or Tone == "Error",
+            "[AstralFlow] Invalid InformationCard Tone")
+    end
+    
+    local function MakeLabel(Parent: Frame, Name: string, Font: Enum.Font, Size: number, Color: Color3): TextLabel
+        return UI.Create("TextLabel", {
+            Name = Name,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Font = Font,
+            TextSize = Size,
+            TextColor3 = Color,
+            Text = "",
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+        }, Parent) :: TextLabel
+    end
+    
+    function InformationCard:_layout()
+        if self._destroyed then return end
+        local Compact = self._compact
+        local Left = if self._icon.Visible then (if Compact then 39 else 36) else 11
+        local Detail = self._detail.Text ~= ""
+        self._detail.Visible = Detail
+        self._icon.Size = UDim2.fromOffset(if Compact then 20 else 18, if Compact then 20 else 18)
+        self._icon.Position = UDim2.fromOffset(10, if Compact then 12 else 10)
+        self._title.TextSize = if Compact then 13 else 12
+        self._valueLabel.TextSize = if Compact then 19 else 18
+        self._detail.TextSize = if Compact then 12 else 11
+        self._title.Position = UDim2.fromOffset(Left, if Compact then 9 else 7)
+        self._title.Size = UDim2.new(1, -Left - 10, 0, if Compact then 18 else 16)
+        self._valueLabel.Position = UDim2.fromOffset(Left, if Compact then 29 else 25)
+        self._valueLabel.Size = UDim2.new(1, -Left - 10, 0, if Compact then 26 else 23)
+        self._detail.Position = UDim2.fromOffset(Left, if Compact then 57 else 49)
+        self._detail.Size = UDim2.new(1, -Left - 10, 0, if Compact then 18 else 16)
+        local Height = if Compact then (if Detail then 83 else 64) else (if Detail then 73 else 56)
+        local Changed = Height ~= self._preferredHeight
+        self._preferredHeight = Height
+        local Width = self._gridWidth or UDim.new(1, 0)
+        self.Root.Size = UDim2.new(Width.Scale, Width.Offset, 0, math.max(Height, self._gridHeight or 0))
+        if Changed and self._onLayoutChanged then self._onLayoutChanged() end
+    end
+    
+    function InformationCard:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self:_layout()
+    end
+    
+    -- Grid dimensions do not change a card's intrinsic preferred height, so
+    -- shrinking one card's detail can also shrink its paired row correctly.
+    function InformationCard:_getPreferredHeight(): number
+        return self._preferredHeight
+    end
+    
+    function InformationCard:_setGridSize(Width: UDim, Height: number)
+        if self._destroyed then return end
+        self._gridWidth = Width
+        self._gridHeight = Height
+        self.Root.Size = UDim2.new(Width.Scale, Width.Offset, 0, math.max(self._preferredHeight, Height))
+    end
+    
+    function InformationCard:_refreshValue()
+        self._valueLabel.Text = if self._value == nil then "Unavailable" else tostring(self._value)
+        local Palette = self._palette
+        self._valueLabel.TextColor3 = if self._value == nil then Palette.Muted
+            elseif self._tone == "Default" then Palette.Text
+            else Palette[self._tone]
+    end
+    
+    function InformationCard:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.BackgroundColor3 = Palette.Input
+        self._stroke.Color = Palette.Border
+        self._title.TextColor3 = Palette.Muted
+        self._detail.TextColor3 = Palette.Muted
+        self._icon.ImageColor3 = Palette.Accent
+        self:_refreshValue()
+    end
+    
+    function InformationCard.new(Config: Config, Parent: Frame, Palette: Theme.Palette, Order: number): CardObject
+        -- Validate every field before mounting any instance.
+        assert(type(Config) == "table", "[AstralFlow] InformationCard requires a configuration table")
+        ValidateTitle(Config.Title)
+        ValidateValue(Config.Value)
+        ValidateIcon(Config.Icon)
+        ValidateDetail(Config.Detail)
+        ValidateTone(Config.Tone)
+        local Root = UI.Create("Frame", {
+            Name = "InformationCard",
+            LayoutOrder = Order,
+            Size = UDim2.new(1, 0, 0, 56),
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+        UI.Corner(Root, 6)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.35)
+        local Icon = UI.Create("ImageLabel", {
+            Name = "Icon",
+            Position = UDim2.fromOffset(10, 10),
+            Size = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1,
+            ScaleType = Enum.ScaleType.Fit,
+            Visible = false,
+            ImageColor3 = Palette.Accent,
+        }, Root) :: ImageLabel
+        local Title = MakeLabel(Root, "Title", Enum.Font.GothamMedium, 12, Palette.Muted)
+        local ValueLabel = MakeLabel(Root, "Value", Enum.Font.GothamBold, 18, Palette.Text)
+        local Detail = MakeLabel(Root, "Detail", Enum.Font.Gotham, 11, Palette.Muted)
+        Title.Text = Config.Title
+        Detail.Text = Config.Detail or ""
+        local Self = setmetatable({
+            Root = Root,
+            _title = Title,
+            _valueLabel = ValueLabel,
+            _detail = Detail,
+            _icon = Icon,
+            _stroke = Stroke,
+            _value = Config.Value,
+            _iconName = nil :: string?,
+            _tone = (Config.Tone or "Default") :: Tone,
+            _palette = Palette,
+            _destroyed = false,
+            _onDestroyed = nil :: (() -> ())?,
+            _onLayoutChanged = nil :: (() -> ())?,
+            _preferredHeight = 56,
+            _compact = false,
+            _gridWidth = nil :: UDim?,
+            _gridHeight = nil :: number?,
+        }, InformationCard)
+        Self:SetIcon(Config.Icon)
+        Self:_applyTheme(Palette)
+        return Self
+    end
+    
+    function InformationCard:GetValue(): Value? return self._value end
+    function InformationCard:SetValue(Value: Value?)
+        if self._destroyed then return end
+        ValidateValue(Value)
+        if self._value == Value then return end
+        self._value = Value
+        self:_refreshValue()
+    end
+    
+    -- Live measurements update value and semantic tone as one state change.
+    -- Validate both before mutating either, and avoid refreshing duplicate pairs.
+    -- This is private: existing setters retain their independent behavior.
+    function InformationCard:_setMeasurement(Value: Value?, Tone: Tone?)
+        if self._destroyed then return end
+        ValidateValue(Value)
+        ValidateTone(Tone)
+        local Resolved: Tone = Tone or "Default"
+        if self._value == Value and self._tone == Resolved then return end
+        self._value = Value
+        self._tone = Resolved
+        self:_refreshValue()
+    end
+    
+    function InformationCard:GetTitle(): string return self._title.Text end
+    function InformationCard:SetTitle(Title: string)
+        if self._destroyed then return end
+        ValidateTitle(Title)
+        self._title.Text = Title
+    end
+    
+    function InformationCard:GetIcon(): string? return self._iconName end
+    function InformationCard:SetIcon(Name: string?)
+        if self._destroyed then return end
+        ValidateIcon(Name)
+        self._iconName = Name
+        local Data = Icons.Get(Name)
+        self._icon.Image = if Data then Data.Image else ""
+        self._icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+        self._icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+        self._icon.Visible = Data ~= nil
+        self:_layout()
+    end
+    
+    function InformationCard:GetDetail(): string? return if self._detail.Text == "" then nil else self._detail.Text end
+    function InformationCard:SetDetail(Detail: string?)
+        if self._destroyed then return end
+        ValidateDetail(Detail)
+        self._detail.Text = Detail or ""
+        self:_layout()
+    end
+    
+    function InformationCard:GetTone(): Tone return self._tone end
+    function InformationCard:SetTone(Tone: Tone?)
+        if self._destroyed then return end
+        ValidateTone(Tone)
+        self._tone = Tone or "Default"
+        self:_refreshValue()
+    end
+    
+    function InformationCard:IsDestroyed(): boolean return self._destroyed end
+    function InformationCard:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        local OnDestroyed = self._onDestroyed
+        self._onDestroyed = nil
+        self._onLayoutChanged = nil
+        if OnDestroyed then OnDestroyed() end
+        self.Root:Destroy()
+    end
+    
+    return InformationCard
+end
+
+-- Module: Home/InformationPage
+__modules["Home/InformationPage"] = function()
+    
+    -- AstralFlow UI | Home/InformationPage.lua
+    -- Presentation-only page for literal, wrapped information text.
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    
+    local InformationPage = {}
+    InformationPage.__index = InformationPage
+    
+    export type RendererObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _body: TextLabel,
+        _stroke: UIStroke,
+        _empty: boolean,
+        _palette: Theme.Palette,
+        _compact: boolean,
+        _destroyed: boolean,
+        _width: number,
+        _connection: RBXScriptConnection?,
+    }, InformationPage))
+    
+    function InformationPage:_layout()
+        if self._destroyed then return end
+        local Width = math.floor(self.Root.AbsoluteSize.X)
+        if Width <= 0 then Width = 240 end
+        self._width = Width
+        local Pad = if self._compact then 10 else 14
+        local Inner = math.max(1, Width - Pad * 2)
+        local Body = self._body
+        local Bounds = TextService:GetTextSize(Body.Text, Body.TextSize, Body.Font, Vector2.new(Inner, 1000000))
+        local Height = math.max(Body.TextSize + 4, math.ceil(Bounds.Y) + 4)
+        Body.Position = UDim2.fromOffset(Pad, Pad)
+        Body.Size = UDim2.fromOffset(Inner, Height)
+        self.Root.Size = UDim2.new(1, 0, 0, Height + Pad * 2)
+    end
+    
+    function InformationPage:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self:_layout()
+    end
+    
+    function InformationPage:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.BackgroundColor3 = Palette.Input
+        self._stroke.Color = Palette.Border
+        self._body.TextColor3 = if self._empty then Palette.Muted else Palette.Text
+    end
+    
+    function InformationPage.new(Parent: Frame, Content: string, Palette: Theme.Palette): RendererObject
+        -- The Home configuration has already validated Content. Blank content
+        -- displays a quiet empty state instead of leaving a blank padded card.
+        local Empty = string.find(Content, "%S") == nil
+        local Root = UI.Create("Frame", {
+            Name = "InformationPage", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            BackgroundColor3 = Palette.Input, BorderSizePixel = 0,
+        }, Parent) :: Frame
+        UI.Corner(Root, 8)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.35)
+        local Body = UI.Create("TextLabel", {
+            Name = "Body", BackgroundTransparency = 1, BorderSizePixel = 0,
+            Text = if Empty then "No information provided." else Content,
+            TextColor3 = if Empty then Palette.Muted else Palette.Text,
+            Font = Enum.Font.Gotham, TextSize = 13, TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.None, RichText = false,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+        }, Root) :: TextLabel
+        local Self = setmetatable({
+            Root = Root, _body = Body, _stroke = Stroke, _empty = Empty,
+            _palette = Palette, _compact = false, _destroyed = false, _width = -1,
+            _connection = nil :: RBXScriptConnection?,
+        }, InformationPage)
+        Self:_applyTheme(Palette)
+        Self:_layout()
+        Self._connection = Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local Width = math.floor(Root.AbsoluteSize.X)
+            if Width > 0 and Width ~= Self._width then Self:_layout() end
+        end)
+        return Self
+    end
+    
+    function InformationPage:IsDestroyed(): boolean return self._destroyed end
+    
+    function InformationPage:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        if self._connection then self._connection:Disconnect(); self._connection = nil end
+        self.Root:Destroy()
+    end
+    
+    return InformationPage
+end
+
+-- Module: Home/PageManager
+__modules["Home/PageManager"] = function()
+    
+    -- AstralFlow UI | Home/PageManager.lua
+    -- Owns Home-only navigation and independently scrolling page shells.
+    local UserInputService = game:GetService("UserInputService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Tab = __require("Core/Tab")
+    local InteractionManager = __require("Core/InteractionManager")
+    local Dialog = __require("Overlays/Dialog")
+    local Configuration = __require("Home/Configuration")
+    local PageNavigation = __require("Home/PageNavigation")
+    local ChangelogPage = __require("Home/ChangelogPage")
+    local InformationPage = __require("Home/InformationPage")
+    local CustomPage = __require("Home/CustomPage")
+    
+    local PageManager = {}
+    PageManager.__index = PageManager
+    
+    export type Kind = "Overview" | "Changelog" | "Information" | "Custom"
+    export type Entry = {
+        Index: number, Name: string, Icon: string?, Kind: Kind,
+        Config: Configuration.Page?, Scroll: ScrollingFrame,
+        Content: Frame?, Placeholder: TextLabel?, Changelog: ChangelogPage.RendererObject?,
+        Information: InformationPage.RendererObject?, Custom: CustomPage.RendererObject?,
+    }
+    export type ManagerObject = typeof(setmetatable({} :: {
+        _tab: Tab.TabObject,
+        _pages: {Entry},
+        _navigation: PageNavigation.NavigationObject?,
+        _active: number,
+        _palette: Theme.Palette,
+        _connections: {RBXScriptConnection},
+        _selectionCallback: ((boolean) -> ())?,
+        _previousPosition: UDim2,
+        _previousSize: UDim2,
+        _destroyed: boolean,
+    }, PageManager))
+    
+    local function KindOf(Config: Configuration.Page): Kind
+        if Config.Entries ~= nil then return "Changelog" end
+        if Config.Content ~= nil then return "Information" end
+        return "Custom"
+    end
+    
+    local function MakePage(Parent: Instance, Config: Configuration.Page, Index: number, Palette: Theme.Palette): Entry
+        local Scroll = UI.Create("ScrollingFrame", {
+            Name = "HomeInternalPage" .. tostring(Index), BackgroundTransparency = 1, BorderSizePixel = 0,
+            Position = UDim2.fromOffset(0, 50), Size = UDim2.new(1, 0, 1, -50),
+            CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = true,
+            ScrollBarThickness = 3, ScrollBarImageColor3 = Palette.Accent, ScrollBarImageTransparency = 0.15,
+            VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar, ClipsDescendants = true, Visible = false,
+        }, Parent) :: ScrollingFrame
+        Scroll:SetAttribute("AstralFlowCompact", false)
+        UI.Padding(Scroll, 14, 14, 14, 14)
+        UI.List(Scroll, {Padding = UDim.new(0, 12)})
+        local Content = UI.Create("Frame", {
+            Name = "Content", LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, Scroll) :: Frame
+        UI.List(Content, {Padding = UDim.new(0, 8)})
+        local Changelog: ChangelogPage.RendererObject? = nil
+        local Information: InformationPage.RendererObject? = nil
+        local Custom: CustomPage.RendererObject? = nil
+        local Kind = KindOf(Config)
+        if Config.Entries ~= nil then
+            Changelog = ChangelogPage.new(Content, Config.Entries, Palette)
+        elseif Config.Content ~= nil then
+            Information = InformationPage.new(Content, Config.Content, Palette)
+        else
+            Custom = CustomPage.new(Content, Config.Name, assert(Config.Build), Palette)
+        end
+        return {Index = Index, Name = Config.Name, Icon = Config.Icon, Kind = Kind,
+            Config = Config, Scroll = Scroll, Content = Content, Placeholder = nil, Changelog = Changelog, Information = Information, Custom = Custom}
+    end
+    
+    local function EffectivelyVisible(Root: Instance): boolean
+        local Current: Instance? = Root
+        while Current do
+            if Current:IsA("GuiObject") and not Current.Visible then return false end
+            if Current:IsA("ScreenGui") and not Current.Enabled then return false end
+            Current = Current.Parent
+        end
+        return Root:IsDescendantOf(game)
+    end
+    
+    local function CancelWithin(Page: ScrollingFrame)
+        InteractionManager.CancelWithin(Page)
+        local Focused = UserInputService:GetFocusedTextBox()
+        if Focused and Focused:IsDescendantOf(Page) then Focused:ReleaseFocus() end
+    end
+    
+    function PageManager:_layout()
+        if self._destroyed then return end
+        local Nav = self._navigation
+        if not Nav then return end
+        local Compact = self._tab.Page:GetAttribute("AstralFlowCompact") == true
+        Nav:SetCompact(Compact)
+        local Top = Nav:GetInset()
+        for _, Entry in self._pages do
+            local Page = Entry.Scroll
+            Page.Position = UDim2.fromOffset(0, Top)
+            Page.Size = UDim2.new(1, 0, 1, -Top)
+            if Entry.Kind ~= "Overview" then
+                Page:SetAttribute("AstralFlowCompact", Compact)
+                if Entry.Changelog then Entry.Changelog:_setCompact(Compact) end
+                if Entry.Information then Entry.Information:_setCompact(Compact) end
+                if Entry.Custom then Entry.Custom:_setCompact(Compact) end
+                if self._destroyed then return end
+                local Padding = Page:FindFirstChildOfClass("UIPadding")
+                if Padding then
+                    local Inset = UDim.new(0, if Compact then 10 else 14)
+                    Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
+                    Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
+                end
+            end
+        end
+    end
+    
+    function PageManager:_syncVisibility()
+        if self._destroyed then return end
+        local Selected, ActiveIndex = self._tab.IsSelected, self._active
+        local function Current(): boolean
+            return not self._destroyed and self._tab.IsSelected == Selected and self._active == ActiveIndex
+        end
+        for Index, Entry in self._pages do
+            Entry.Scroll.Visible = Selected and Index == ActiveIndex
+            -- Visibility listeners may reenter selection or dispose the window.
+            if not Current() then return end
+        end
+        local Nav = self._navigation
+        if Nav then Nav:SetVisible(Selected) end
+        if Selected and Current() then
+            local Active = self._pages[ActiveIndex]
+            if Active and Active.Custom then Active.Custom:Start() end
+        end
+    end
+    
+    function PageManager:_setTabSelected(Selected: boolean)
+        if self._destroyed then return end
+        self:_syncVisibility()
+        if not self._destroyed and not Selected and not self._tab.IsSelected then
+            local Entry = self._pages[self._active]
+            if Entry then CancelWithin(Entry.Scroll) end
+        end
+    end
+    
+    function PageManager:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        local Nav = self._navigation
+        if Nav then Nav:_applyTheme(Palette) end
+        for _, Entry in self._pages do
+            if Entry.Kind ~= "Overview" then Entry.Scroll.ScrollBarImageColor3 = Palette.Accent end
+            if Entry.Placeholder then Entry.Placeholder.TextColor3 = Palette.Muted end
+            if Entry.Changelog then Entry.Changelog:_applyTheme(Palette) end
+            if Entry.Information then Entry.Information:_applyTheme(Palette) end
+            if Entry.Custom then Entry.Custom:_applyTheme(Palette) end
+        end
+    end
+    
+    function PageManager:GetPage(Index: number): Entry?
+        if self._destroyed or type(Index) ~= "number" or Index % 1 ~= 0 then return nil end
+        return self._pages[Index]
+    end
+    
+    function PageManager:GetPages(): {Entry}
+        return table.clone(self._pages)
+    end
+    
+    function PageManager:GetActivePage(): Entry?
+        return self:GetPage(self._active)
+    end
+    
+    function PageManager:GetActiveIndex(): number?
+        return if self._destroyed then nil else self._active
+    end
+    
+    -- Internal programmatic selection: valid even while Home is not the active tab.
+    -- Gesture-facing activation has a separate effective-visibility/modal guard.
+    function PageManager:Select(Index: number): boolean
+        local Target = self:GetPage(Index)
+        if not Target then return false end
+        if self._active == Index then return true end
+        local Previous = self._pages[self._active]
+        self._active = Index
+        self:_syncVisibility()
+        if self._destroyed then return false end
+        local Nav = self._navigation
+        if Nav and self._active == Index then Nav:SetSelected(Index) end
+        -- Never cancel a restored page if a visibility listener reentered selection.
+        if Previous and self._active ~= Previous.Index then CancelWithin(Previous.Scroll) end
+        return not self._destroyed and self._active == Index
+    end
+    
+    function PageManager:_activate(Index: number): boolean
+        local Nav = self._navigation
+        if self._destroyed or not self._tab.IsSelected or not Nav
+            or not EffectivelyVisible(Nav.Root) or Dialog._hasMountedModal() then return false end
+        return self:Select(Index)
+    end
+    
+    function PageManager.new(Object: Tab.TabObject, Pages: {Configuration.Page}, Palette: Theme.Palette): ManagerObject
+        assert(#Pages > 0 and not Object:IsDestroyed(), "[AstralFlow] Home page manager requires an active tab and pages")
+        local Parent = assert(Object.Page.Parent, "[AstralFlow] Home tab page is not mounted")
+        local Self = setmetatable({
+            _tab = Object, _pages = {} :: {Entry}, _navigation = nil :: PageNavigation.NavigationObject?,
+            _active = 1, _palette = Palette, _connections = {} :: {RBXScriptConnection},
+            _selectionCallback = nil :: ((boolean) -> ())?, _previousPosition = Object.Page.Position,
+            _previousSize = Object.Page.Size, _destroyed = false,
+        }, PageManager)
+        -- Index, not user-visible title, is the internal identity. A configured
+        -- page named Overview cannot replace the built-in dashboard.
+        table.insert(Self._pages, {Index = 1, Name = "Overview", Icon = "house", Kind = "Overview",
+            Config = nil, Scroll = Object.Page, Content = nil, Placeholder = nil, Changelog = nil, Information = nil, Custom = nil})
+        local Items: {PageNavigation.Item} = {{Name = "Overview", Icon = "house"}}
+        for _, Config in Pages do
+            local Entry = MakePage(Parent, Config, #Self._pages + 1, Palette)
+            table.insert(Self._pages, Entry)
+            table.insert(Items, {Name = Entry.Name, Icon = Entry.Icon})
+        end
+        Self._navigation = PageNavigation.new(Parent, Items, Palette, function(Index) return Self:_activate(Index) end)
+        local function Selected(Active: boolean) Self:_setTabSelected(Active) end
+        Self._selectionCallback = Selected
+        Object._onSelectionChanged = Selected
+        table.insert(Self._connections, Object.Page:GetAttributeChangedSignal("AstralFlowCompact"):Connect(function() Self:_layout() end))
+        Self:_layout()
+        Self:_syncVisibility()
+        return Self
+    end
+    
+    function PageManager:IsDestroyed(): boolean return self._destroyed end
+    
+    function PageManager:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        local Object = self._tab
+        if Object._onSelectionChanged == self._selectionCallback then Object._onSelectionChanged = nil end
+        self._selectionCallback = nil
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections)
+        local Nav = self._navigation
+        self._navigation = nil
+        if Nav then Nav:Destroy() end
+        local Pages = self._pages
+        self._pages = {}
+        for _, Entry in Pages do
+            if Entry.Kind ~= "Overview" then
+                Entry.Scroll.Visible = false
+                CancelWithin(Entry.Scroll)
+                if Entry.Changelog then Entry.Changelog:Destroy() end
+                if Entry.Information then Entry.Information:Destroy() end
+                if Entry.Custom then Entry.Custom:Destroy() end
+                Entry.Scroll:Destroy()
+            end
+        end
+        if not Object:IsDestroyed() then
+            Object.Page.Position = self._previousPosition
+            Object.Page.Size = self._previousSize
+            Object.Page.Visible = Object.IsSelected
+        end
+    end
+    
+    return PageManager
+end
+
+-- Module: Home/PageNavigation
+__modules["Home/PageNavigation"] = function()
+    
+    -- AstralFlow UI | Home/PageNavigation.lua
+    -- Fixed horizontal navigation strip; no changes to the main tab registry.
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Icons = __require("Utilities/Icons")
+    local Theme = __require("Core/Theme")
+    
+    local PageNavigation = {}
+    PageNavigation.__index = PageNavigation
+    
+    export type Item = {Name: string, Icon: string?}
+    type ButtonEntry = {
+        Root: TextButton, Label: TextLabel, Icon: ImageLabel, Indicator: Frame,
+        HasIcon: boolean, Hovered: boolean, Width: number, Left: number,
+    }
+    export type NavigationObject = typeof(setmetatable({} :: {
+        Root: ScrollingFrame,
+        _items: {ButtonEntry},
+        _palette: Theme.Palette,
+        _active: number,
+        _compact: boolean,
+        _destroyed: boolean,
+        _connections: {RBXScriptConnection},
+        _onSelect: ((number) -> boolean)?,
+    }, PageNavigation))
+    
+    local GAP = 5
+    local function ValidIndex(Index: number): boolean
+        return type(Index) == "number" and Index % 1 == 0 and Index >= 1
+    end
+    local function Measure(Name: string, HasIcon: boolean): number
+        local Ok, Bounds = pcall(function()
+            return TextService:GetTextSize(Name, 13, Enum.Font.GothamMedium, Vector2.new(10000, 40))
+        end)
+        local Width = if Ok then Bounds.X else 100
+        return math.clamp(math.ceil(Width + (if HasIcon then 46 else 24)), 96, 190)
+    end
+    
+    function PageNavigation:_paint(Index: number)
+        local Item = self._items[Index]
+        if not Item then return end
+        local P = self._palette
+        local Selected = self._active == Index
+        Item.Root.BackgroundColor3 = if Selected then P.Hover:Lerp(P.Accent, 0.08) else P.Hover
+        Item.Root.BackgroundTransparency = if Selected then 0 elseif Item.Hovered then 0.35 else 1
+        Item.Label.TextColor3 = if Selected or Item.Hovered then P.Text else P.Muted
+        Item.Icon.ImageColor3 = if Selected then P.Accent elseif Item.Hovered then P.Text else P.Muted
+        Item.Indicator.BackgroundColor3 = P.Accent
+        Item.Indicator.Visible = Selected
+    end
+    
+    function PageNavigation:_reveal()
+        if self._destroyed then return end
+        local Item = self._items[self._active]
+        local Width = self.Root.AbsoluteWindowSize.X
+        if not Item or Width <= 0 then return end
+        local X = self.Root.CanvasPosition.X
+        if Item.Left < X or Width < Item.Width then X = Item.Left
+        elseif Item.Left + Item.Width > X + Width then X = Item.Left + Item.Width - Width end
+        local Max = math.max(0, self.Root.CanvasSize.X.Offset - Width)
+        self.Root.CanvasPosition = Vector2.new(math.clamp(X, 0, Max), 0)
+    end
+    
+    function PageNavigation:GetInset(): number
+        return if self._compact then 56 else 50
+    end
+    
+    function PageNavigation:SetCompact(Compact: boolean)
+        if self._destroyed then return end
+        self._compact = Compact
+        local Inset = if Compact then 10 else 14
+        local Height = if Compact then 44 else 38
+        self.Root.Position = UDim2.fromOffset(Inset, 6)
+        self.Root.Size = UDim2.new(1, -Inset * 2, 0, Height)
+        local X = 0
+        for _, Item in self._items do
+            Item.Left = X
+            Item.Root.Position = UDim2.fromOffset(X, 0)
+            Item.Root.Size = UDim2.fromOffset(Item.Width, Height - 4)
+            X += Item.Width + GAP
+        end
+        self.Root.CanvasSize = UDim2.fromOffset(math.max(0, X - GAP), 0)
+        self:_reveal()
+    end
+    
+    function PageNavigation:SetSelected(Index: number)
+        if self._destroyed or not ValidIndex(Index) or not self._items[Index] then return end
+        self._active = Index
+        for I in self._items do self:_paint(I) end
+        self:_reveal()
+    end
+    
+    function PageNavigation:SetVisible(Visible: boolean)
+        if self._destroyed then return end
+        self.Root.Visible = Visible
+        if not Visible then
+            for I, Item in self._items do Item.Hovered = false; self:_paint(I) end
+        else self:_reveal() end
+    end
+    
+    function PageNavigation:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self._palette = Palette
+        self.Root.ScrollBarImageColor3 = Palette.Accent
+        for I in self._items do self:_paint(I) end
+    end
+    
+    function PageNavigation:GetButton(Index: number): TextButton?
+        if self._destroyed or not ValidIndex(Index) then return nil end
+        local Item = self._items[Index]
+        return if Item then Item.Root else nil
+    end
+    
+    function PageNavigation:_activate(Index: number): boolean
+        if self._destroyed or not self.Root.Visible or not ValidIndex(Index) or not self._items[Index] then return false end
+        local Select = self._onSelect
+        return if Select then Select(Index) else false
+    end
+    
+    function PageNavigation.new(Parent: Instance, Items: {Item}, Palette: Theme.Palette, Select: (number) -> boolean): NavigationObject
+        local Root = UI.Create("ScrollingFrame", {
+            Name = "HomePageNavigation", BackgroundTransparency = 1, BorderSizePixel = 0,
+            Position = UDim2.fromOffset(14, 6), Size = UDim2.new(1, -28, 0, 38),
+            CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.None,
+            ScrollingDirection = Enum.ScrollingDirection.X, ScrollingEnabled = true,
+            ScrollBarThickness = 3, ScrollBarImageColor3 = Palette.Accent, ScrollBarImageTransparency = 0.15,
+            HorizontalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+            ClipsDescendants = true, Visible = false,
+        }, Parent) :: ScrollingFrame
+        local Self = setmetatable({
+            Root = Root, _items = {} :: {ButtonEntry}, _palette = Palette, _active = 1,
+            _compact = false, _destroyed = false, _connections = {} :: {RBXScriptConnection},
+            _onSelect = Select :: ((number) -> boolean)?,
+        }, PageNavigation)
+        for Index, Config in Items do
+            local Data = Icons.Get(Config.Icon)
+            local HasIcon = Data ~= nil
+            local Button = UI.Create("TextButton", {
+                Name = "PageButton" .. tostring(Index), Text = "", AutoButtonColor = false,
+                BorderSizePixel = 0, BackgroundColor3 = Palette.Hover, BackgroundTransparency = 1,
+            }, Root) :: TextButton
+            UI.Corner(Button, 6)
+            local Icon = UI.Create("ImageLabel", {
+                Name = "Icon", Position = UDim2.new(0, 10, 0.5, -8), Size = UDim2.fromOffset(16, 16),
+                BackgroundTransparency = 1, Image = if Data then Data.Image else "",
+                ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero,
+                ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero,
+                ImageColor3 = Palette.Muted, ScaleType = Enum.ScaleType.Fit, Visible = HasIcon,
+            }, Button) :: ImageLabel
+            local Left = if HasIcon then 33 else 12
+            local Label = UI.Create("TextLabel", {
+                Name = "Label", Text = Config.Name, Position = UDim2.fromOffset(Left, 0),
+                Size = UDim2.new(1, -Left - 10, 1, 0), BackgroundTransparency = 1,
+                TextColor3 = Palette.Muted, TextSize = 13, Font = Enum.Font.GothamMedium,
+                TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+            }, Button) :: TextLabel
+            local Indicator = UI.Create("Frame", {
+                Name = "ActiveIndicator", AnchorPoint = Vector2.new(0.5, 1),
+                Position = UDim2.new(0.5, 0, 1, -2), Size = UDim2.fromOffset(22, 2),
+                BackgroundColor3 = Palette.Accent, BorderSizePixel = 0, Visible = false,
+            }, Button) :: Frame
+            UI.Corner(Indicator, 1)
+            local Entry: ButtonEntry = {Root = Button, Label = Label, Icon = Icon, Indicator = Indicator,
+                HasIcon = HasIcon, Hovered = false, Width = Measure(Config.Name, HasIcon), Left = 0}
+            table.insert(Self._items, Entry)
+            table.insert(Self._connections, Button.Activated:Connect(function() Self:_activate(Index) end))
+            table.insert(Self._connections, Button.MouseEnter:Connect(function()
+                if Self._destroyed then return end
+                Entry.Hovered = true; Self:_paint(Index)
+            end))
+            table.insert(Self._connections, Button.MouseLeave:Connect(function()
+                if Self._destroyed then return end
+                Entry.Hovered = false; Self:_paint(Index)
+            end))
+        end
+        table.insert(Self._connections, Root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() Self:_reveal() end))
+        Self:SetCompact(false); Self:SetSelected(1)
+        return Self
+    end
+    
+    function PageNavigation:IsDestroyed(): boolean return self._destroyed end
+    
+    function PageNavigation:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._onSelect = nil
+        for _, Connection in self._connections do Connection:Disconnect() end
+        table.clear(self._connections); table.clear(self._items)
+        self.Root:Destroy()
+    end
+    
+    return PageNavigation
+end
+
+-- Module: Home/ProviderManager
+__modules["Home/ProviderManager"] = function()
+    
+    -- AstralFlow UI | Home/ProviderManager.lua
+    -- Per-Home provider lifecycle. Payload interpretation and caching belong to
+    -- individual providers; the manager does not poll or call Roblox services.
+    
+    local ProviderManager = {}
+    ProviderManager.__index = ProviderManager
+    
+    export type Cleanup = () -> ()
+    export type Context = {
+        IsActive: () -> boolean,
+        Publish: (Payload: any) -> boolean,
+        Defer: (Callback: Cleanup) -> (),
+    }
+    export type StartProvider = (Context) -> ()
+    export type ApplyResult = (Payload: any) -> ()
+    export type State = "Registered" | "Starting" | "Active" | "Failed" | "Stopped"
+    
+    type Run = {
+        Active: boolean,
+        Cleanups: {Cleanup},
+    }
+    type Entry = {
+        Key: string,
+        Start: StartProvider,
+        Apply: ApplyResult,
+        State: State,
+        Run: Run?,
+    }
+    
+    export type ManagerObject = typeof(setmetatable({} :: {
+        _enabled: {[string]: boolean},
+        _entries: {[string]: Entry},
+        _order: {Entry},
+        _running: boolean,
+        _stopping: boolean,
+        _destroyed: boolean,
+    }, ProviderManager))
+    
+    local function ValidKey(Key: any): boolean
+        return type(Key) == "string" and string.find(Key, "%S") ~= nil
+    end
+    
+    local function CleanupSafely(Key: string, Callback: Cleanup)
+        local Ok, Err = pcall(Callback)
+        if not Ok then
+            warn("[AstralFlow] Home provider '" .. Key .. "' cleanup failed: " .. tostring(Err))
+        end
+    end
+    
+    local function Finish(Entry: Entry, State: State)
+        local Run = Entry.Run
+        -- Invalidate before any user/provider callback can reenter the manager.
+        Entry.Run = nil
+        Entry.State = State
+        if not Run then return end
+        Run.Active = false
+        local Callbacks = Run.Cleanups
+        Run.Cleanups = {}
+        for Index = #Callbacks, 1, -1 do
+            CleanupSafely(Entry.Key, Callbacks[Index])
+        end
+    end
+    
+    function ProviderManager.new(EnabledKeys: {string}): ManagerObject
+        assert(type(EnabledKeys) == "table", "[AstralFlow] Home provider keys must be an array")
+        local Enabled: {[string]: boolean} = {}
+        local Count, Highest = 0, 0
+        for Index, Key in pairs(EnabledKeys) do
+            assert(type(Index) == "number" and Index >= 1 and Index % 1 == 0,
+                "[AstralFlow] Home provider keys must be a dense array")
+            assert(ValidKey(Key) and not Enabled[Key], "[AstralFlow] Invalid or duplicate Home provider key")
+            Enabled[Key] = true
+            Count += 1
+            Highest = math.max(Highest, Index)
+        end
+        assert(Count == Highest, "[AstralFlow] Home provider keys must be a dense array")
+    
+        return setmetatable({
+            _enabled = Enabled,
+            _entries = {} :: {[string]: Entry},
+            _order = {} :: {Entry},
+            _running = false,
+            _stopping = false,
+            _destroyed = false,
+        }, ProviderManager)
+    end
+    
+    function ProviderManager:_launch(Entry: Entry)
+        if self._destroyed or not self._running or Entry.Run or self._entries[Entry.Key] ~= Entry then return end
+        local Run: Run = {Active = true, Cleanups = {}}
+        Entry.Run = Run
+        Entry.State = "Starting"
+    
+        local function Current(): boolean
+            return Run.Active and self._running and not self._destroyed
+                and self._entries[Entry.Key] == Entry and Entry.Run == Run
+        end
+    
+        local ProviderContext: Context = {
+            IsActive = Current,
+            Publish = function(Payload: any): boolean
+                if not Current() then return false end
+                -- Result sinks must be synchronous. A failed sink cannot break
+                -- the provider or other providers; a later result may recover.
+                local Ok, Err = pcall(Entry.Apply, Payload)
+                if not Ok then
+                    warn("[AstralFlow] Home provider '" .. Entry.Key .. "' result failed: " .. tostring(Err))
+                    return false
+                end
+                return Current()
+            end,
+            Defer = function(Callback: Cleanup)
+                assert(type(Callback) == "function", "[AstralFlow] Provider cleanup must be a function")
+                if Current() then
+                    table.insert(Run.Cleanups, Callback)
+                else
+                    -- A yielding Start may acquire a resource after teardown.
+                    -- Release it immediately rather than retaining it forever.
+                    CleanupSafely(Entry.Key, Callback)
+                end
+            end,
+        }
+    
+        -- Initialization never blocks CreateWindow or tab selection. Engine
+        -- requests already in flight may finish, but stale contexts cannot publish.
+        task.defer(function()
+            if not Current() then return end
+            Entry.State = "Active"
+            local Ok, Err = pcall(Entry.Start, ProviderContext)
+            if not Ok and Current() then
+                warn("[AstralFlow] Home provider '" .. Entry.Key .. "' start failed: " .. tostring(Err))
+                Finish(Entry, "Failed")
+            end
+        end)
+    end
+    
+    -- Register only enabled keys. Duplicates and disabled keys are safe no-ops.
+    -- The result sink may route a stat payload to a card or an identity payload
+    -- to the banner; the provider manager intentionally knows neither shape.
+    function ProviderManager:Register(Key: string, Start: StartProvider, Apply: ApplyResult): boolean
+        if self._destroyed or self._stopping then return false end
+        assert(ValidKey(Key), "[AstralFlow] Invalid Home provider key")
+        assert(type(Start) == "function" and type(Apply) == "function",
+            "[AstralFlow] Home provider requires start and result functions")
+        if not self._enabled[Key] or self._entries[Key] then return false end
+    
+        local Entry: Entry = {Key = Key, Start = Start, Apply = Apply, State = "Registered", Run = nil}
+        self._entries[Key] = Entry
+        table.insert(self._order, Entry)
+        if self._running then self:_launch(Entry) end
+        return true
+    end
+    
+    function ProviderManager:Start(): boolean
+        if self._destroyed or self._stopping or self._running then return false end
+        self._running = true
+        for _, Entry in self._order do
+            self:_launch(Entry)
+        end
+        return true
+    end
+    
+    function ProviderManager:Stop(): boolean
+        if self._destroyed or self._stopping or not self._running then return false end
+        self._running = false
+        self._stopping = true
+        for _, Entry in table.clone(self._order) do
+            if self._entries[Entry.Key] == Entry then Finish(Entry, "Stopped") end
+        end
+        self._stopping = false
+        return true
+    end
+    
+    function ProviderManager:Remove(Key: string): boolean
+        if self._destroyed or self._stopping then return false end
+        local Entry = self._entries[Key]
+        if not Entry then return false end
+        self._entries[Key] = nil
+        local Index = table.find(self._order, Entry)
+        if Index then table.remove(self._order, Index) end
+        Finish(Entry, "Stopped")
+        return true
+    end
+    
+    -- Only the Home owner may change the set of permitted keys. Register still
+    -- rejects omitted/disabled keys; Remove alone retains the existing contract.
+    function ProviderManager:_setKeyEnabled(Key: string, Enabled: boolean): boolean
+        if self._destroyed or self._stopping then return false end
+        assert(ValidKey(Key), "[AstralFlow] Invalid Home provider key")
+        assert(type(Enabled) == "boolean", "[AstralFlow] Provider enabled state must be boolean")
+        if Enabled then
+            self._enabled[Key] = true
+        else
+            self._enabled[Key] = nil
+            self:Remove(Key)
+        end
+        return not self._destroyed
+    end
+    
+    function ProviderManager:GetState(Key: string): State?
+        local Entry = self._entries[Key]
+        return if Entry then Entry.State else nil
+    end
+    
+    function ProviderManager:GetProviderCount(): number
+        return #self._order
+    end
+    
+    -- Includes queued starts and live contexts, not failed or stopped providers.
+    function ProviderManager:GetActiveCount(): number
+        if not self._running or self._destroyed then return 0 end
+        local Count = 0
+        for _, Entry in self._order do
+            if Entry.Run and Entry.Run.Active then Count += 1 end
+        end
+        return Count
+    end
+    
+    function ProviderManager:IsRunning(): boolean return self._running end
+    function ProviderManager:IsDestroyed(): boolean return self._destroyed end
+    
+    function ProviderManager:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._running = false
+        local Entries = self._order
+        self._order = {}
+        table.clear(self._entries)
+        table.clear(self._enabled)
+        for _, Entry in Entries do Finish(Entry, "Stopped") end
+    end
+    
+    return ProviderManager
+end
+
+-- Module: Home/Providers/CountryNames
+__modules["Home/Providers/CountryNames"] = function()
+    
+    -- ISO alpha-2 display names, from public-domain tzdb iso3166.tab.
+    -- Common English display-name adaptations. No network access.
+    local Names: {[string]: string} = {
+        AD = "Andorra",
+        AE = "United Arab Emirates",
+        AF = "Afghanistan",
+        AG = "Antigua & Barbuda",
+        AI = "Anguilla",
+        AL = "Albania",
+        AM = "Armenia",
+        AO = "Angola",
+        AQ = "Antarctica",
+        AR = "Argentina",
+        AS = "Samoa (American)",
+        AT = "Austria",
+        AU = "Australia",
+        AW = "Aruba",
+        AX = "Åland Islands",
+        AZ = "Azerbaijan",
+        BA = "Bosnia & Herzegovina",
+        BB = "Barbados",
+        BD = "Bangladesh",
+        BE = "Belgium",
+        BF = "Burkina Faso",
+        BG = "Bulgaria",
+        BH = "Bahrain",
+        BI = "Burundi",
+        BJ = "Benin",
+        BL = "St Barthelemy",
+        BM = "Bermuda",
+        BN = "Brunei",
+        BO = "Bolivia",
+        BQ = "Caribbean NL",
+        BR = "Brazil",
+        BS = "Bahamas",
+        BT = "Bhutan",
+        BV = "Bouvet Island",
+        BW = "Botswana",
+        BY = "Belarus",
+        BZ = "Belize",
+        CA = "Canada",
+        CC = "Cocos (Keeling) Islands",
+        CD = "Democratic Republic of the Congo",
+        CF = "Central African Rep.",
+        CG = "Republic of the Congo",
+        CH = "Switzerland",
+        CI = "Côte d’Ivoire",
+        CK = "Cook Islands",
+        CL = "Chile",
+        CM = "Cameroon",
+        CN = "China",
+        CO = "Colombia",
+        CR = "Costa Rica",
+        CU = "Cuba",
+        CV = "Cape Verde",
+        CW = "Curaçao",
+        CX = "Christmas Island",
+        CY = "Cyprus",
+        CZ = "Czechia",
+        DE = "Germany",
+        DJ = "Djibouti",
+        DK = "Denmark",
+        DM = "Dominica",
+        DO = "Dominican Republic",
+        DZ = "Algeria",
+        EC = "Ecuador",
+        EE = "Estonia",
+        EG = "Egypt",
+        EH = "Western Sahara",
+        ER = "Eritrea",
+        ES = "Spain",
+        ET = "Ethiopia",
+        FI = "Finland",
+        FJ = "Fiji",
+        FK = "Falkland Islands",
+        FM = "Micronesia",
+        FO = "Faroe Islands",
+        FR = "France",
+        GA = "Gabon",
+        GB = "United Kingdom",
+        GD = "Grenada",
+        GE = "Georgia",
+        GF = "French Guiana",
+        GG = "Guernsey",
+        GH = "Ghana",
+        GI = "Gibraltar",
+        GL = "Greenland",
+        GM = "Gambia",
+        GN = "Guinea",
+        GP = "Guadeloupe",
+        GQ = "Equatorial Guinea",
+        GR = "Greece",
+        GS = "South Georgia & the South Sandwich Islands",
+        GT = "Guatemala",
+        GU = "Guam",
+        GW = "Guinea-Bissau",
+        GY = "Guyana",
+        HK = "Hong Kong",
+        HM = "Heard Island & McDonald Islands",
+        HN = "Honduras",
+        HR = "Croatia",
+        HT = "Haiti",
+        HU = "Hungary",
+        ID = "Indonesia",
+        IE = "Ireland",
+        IL = "Israel",
+        IM = "Isle of Man",
+        IN = "India",
+        IO = "British Indian Ocean Territory",
+        IQ = "Iraq",
+        IR = "Iran",
+        IS = "Iceland",
+        IT = "Italy",
+        JE = "Jersey",
+        JM = "Jamaica",
+        JO = "Jordan",
+        JP = "Japan",
+        KE = "Kenya",
+        KG = "Kyrgyzstan",
+        KH = "Cambodia",
+        KI = "Kiribati",
+        KM = "Comoros",
+        KN = "St Kitts & Nevis",
+        KP = "North Korea",
+        KR = "South Korea",
+        KW = "Kuwait",
+        KY = "Cayman Islands",
+        KZ = "Kazakhstan",
+        LA = "Laos",
+        LB = "Lebanon",
+        LC = "St Lucia",
+        LI = "Liechtenstein",
+        LK = "Sri Lanka",
+        LR = "Liberia",
+        LS = "Lesotho",
+        LT = "Lithuania",
+        LU = "Luxembourg",
+        LV = "Latvia",
+        LY = "Libya",
+        MA = "Morocco",
+        MC = "Monaco",
+        MD = "Moldova",
+        ME = "Montenegro",
+        MF = "St Martin (French)",
+        MG = "Madagascar",
+        MH = "Marshall Islands",
+        MK = "North Macedonia",
+        ML = "Mali",
+        MM = "Myanmar (Burma)",
+        MN = "Mongolia",
+        MO = "Macao",
+        MP = "Northern Mariana Islands",
+        MQ = "Martinique",
+        MR = "Mauritania",
+        MS = "Montserrat",
+        MT = "Malta",
+        MU = "Mauritius",
+        MV = "Maldives",
+        MW = "Malawi",
+        MX = "Mexico",
+        MY = "Malaysia",
+        MZ = "Mozambique",
+        NA = "Namibia",
+        NC = "New Caledonia",
+        NE = "Niger",
+        NF = "Norfolk Island",
+        NG = "Nigeria",
+        NI = "Nicaragua",
+        NL = "Netherlands",
+        NO = "Norway",
+        NP = "Nepal",
+        NR = "Nauru",
+        NU = "Niue",
+        NZ = "New Zealand",
+        OM = "Oman",
+        PA = "Panama",
+        PE = "Peru",
+        PF = "French Polynesia",
+        PG = "Papua New Guinea",
+        PH = "Philippines",
+        PK = "Pakistan",
+        PL = "Poland",
+        PM = "St Pierre & Miquelon",
+        PN = "Pitcairn",
+        PR = "Puerto Rico",
+        PS = "Palestine",
+        PT = "Portugal",
+        PW = "Palau",
+        PY = "Paraguay",
+        QA = "Qatar",
+        RE = "Réunion",
+        RO = "Romania",
+        RS = "Serbia",
+        RU = "Russia",
+        RW = "Rwanda",
+        SA = "Saudi Arabia",
+        SB = "Solomon Islands",
+        SC = "Seychelles",
+        SD = "Sudan",
+        SE = "Sweden",
+        SG = "Singapore",
+        SH = "St Helena",
+        SI = "Slovenia",
+        SJ = "Svalbard & Jan Mayen",
+        SK = "Slovakia",
+        SL = "Sierra Leone",
+        SM = "San Marino",
+        SN = "Senegal",
+        SO = "Somalia",
+        SR = "Suriname",
+        SS = "South Sudan",
+        ST = "Sao Tome & Principe",
+        SV = "El Salvador",
+        SX = "St Maarten (Dutch)",
+        SY = "Syria",
+        SZ = "Eswatini (Swaziland)",
+        TC = "Turks & Caicos Is",
+        TD = "Chad",
+        TF = "French S. Terr.",
+        TG = "Togo",
+        TH = "Thailand",
+        TJ = "Tajikistan",
+        TK = "Tokelau",
+        TL = "East Timor",
+        TM = "Turkmenistan",
+        TN = "Tunisia",
+        TO = "Tonga",
+        TR = "Türkiye",
+        TT = "Trinidad & Tobago",
+        TV = "Tuvalu",
+        TW = "Taiwan",
+        TZ = "Tanzania",
+        UA = "Ukraine",
+        UG = "Uganda",
+        UM = "US minor outlying islands",
+        US = "United States",
+        UY = "Uruguay",
+        UZ = "Uzbekistan",
+        VA = "Vatican City",
+        VC = "St Vincent",
+        VE = "Venezuela",
+        VG = "Virgin Islands (UK)",
+        VI = "Virgin Islands (US)",
+        VN = "Vietnam",
+        VU = "Vanuatu",
+        WF = "Wallis & Futuna",
+        WS = "Samoa (western)",
+        YE = "Yemen",
+        YT = "Mayotte",
+        ZA = "South Africa",
+        ZM = "Zambia",
+        ZW = "Zimbabwe",
+    }
+    return table.freeze(Names)
+end
+
+-- Module: Home/Providers/Environment
+__modules["Home/Providers/Environment"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Environment.lua
+    -- Local execution environment label. No HTTP, fingerprinting, or polling.
+    local ProviderManager = __require("Home/ProviderManager")
+    
+    local Environment = {}
+    
+    export type Result = {
+        Name: string?,
+        Version: string?,
+    }
+    
+    export type Dependencies = {
+        IsStudio: () -> boolean,
+        Lookup: (Name: string) -> any,
+    }
+    
+    -- Optional names exposed by some host runtimes. Read only these two globals;
+    -- never invoke unknown hooks or treat an absent hook as proof of identity.
+    local DETECTORS = table.freeze({"identifyexecutor", "getexecutorname"})
+    
+    local function ValidText(Value: any): string?
+        if type(Value) ~= "string" then return nil end
+        local Name = string.match(Value, "^%s*(.-)%s*$")
+        if not Name or Name == "" or #Name > 128 or string.find(Name, "%c") then return nil end
+        local Ok, Length = pcall(utf8.len, Name)
+        if not Ok or Length == nil then return nil end
+        return Name
+    end
+    
+    -- Pure dependency seam for tests. Studio always takes priority. When neither
+    -- optional detector exists, Roblox Client is a generic fallback, not an
+    -- assertion that a host can never have injected code.
+    function Environment.Resolve(Deps: Dependencies): (string?, string?)
+        local Ok, Studio = pcall(Deps.IsStudio)
+        if not Ok or type(Studio) ~= "boolean" then return nil, nil end
+        if Studio then return "Roblox Studio", nil end
+    
+        local Failed = false
+        for _, Key in DETECTORS do
+            local Read, Detector = pcall(Deps.Lookup, Key)
+            if not Read then
+                Failed = true
+            elseif Detector ~= nil then
+                if type(Detector) == "function" then
+                    local Called, Value, Version = pcall(Detector)
+                    local Name = if Called then ValidText(Value) else nil
+                    -- An invalid/missing version must never discard a valid name.
+                    if Name then return Name, ValidText(Version) end
+                end
+                Failed = true
+            end
+        end
+        return (if Failed then nil else "Roblox Client"), nil
+    end
+    
+    local function DefaultDependencies(): Dependencies
+        return {
+            IsStudio = function()
+                return game:GetService("RunService"):IsStudio()
+            end,
+            Lookup = function(Name: string): any
+                -- Evaluate in this function's script environment, not a caller's
+                -- environment. Optional globals need not exist in Studio or a
+                -- normal client. Do not read or send any other host information.
+                return (getfenv(1) :: {[string]: any})[Name]
+            end,
+        }
+    end
+    
+    -- Manager schedules this once and invalidates the context on teardown.
+    -- Resolution may yield if a host's optional detector yields; recheck active
+    -- before publishing and do not schedule further work.
+    function Environment.Start(Context: ProviderManager.Context, Deps: Dependencies?)
+        if not Context.IsActive() then return end
+        local Name, Version = Environment.Resolve(Deps or DefaultDependencies())
+        local Result: Result = {Name = Name, Version = Version}
+        if Context.IsActive() then Context.Publish(Result) end
+    end
+    
+    return Environment
+end
+
+-- Module: Home/Providers/FPS
+__modules["Home/Providers/FPS"] = function()
+    
+    -- AstralFlow UI | Home/Providers/FPS.lua
+    -- Average rendered-frame rate; one shared render connection per distribution.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local FPS = {}
+    
+    export type Tone = "Default" | "Success" | "Warning" | "Error"
+    export type Connect = (OnFrame: (Delta: number) -> ()) -> SharedSampler.Cleanup
+    
+    local INTERVAL = 1
+    local EPSILON = 1e-9
+    
+    local function PositiveFinite(Value: any): boolean
+        return type(Value) == "number" and Value > 0 and Value < math.huge
+    end
+    
+    -- Count frames across a complete elapsed-time window, rather than averaging
+    -- instantaneous reciprocals which would bias variable frame rates. Invalid
+    -- deltas do not advance a measurement; there is no fabricated initial value.
+    function FPS.NewAccumulator(Interval: number?): (Delta: number) -> (boolean, number?)
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(PositiveFinite(Period) and Period >= 0.001, "[AstralFlow] Invalid FPS sample interval")
+        local Frames, Elapsed = 0, 0
+        return function(Delta: number): (boolean, number?)
+            if not PositiveFinite(Delta) then return false, nil end
+            Frames += 1
+            Elapsed += Delta
+            -- Tolerate floating point accumulation at exact sample boundaries.
+            if Elapsed + EPSILON < Period then return false, nil end
+            local Rate = Frames / Elapsed
+            Frames, Elapsed = 0, 0
+            if not PositiveFinite(Rate) then return true, nil end
+            return true, math.round(Rate)
+        end
+    end
+    
+    function FPS.Describe(Value: any): (string?, Tone)
+        if type(Value) ~= "number" or Value < 0 or Value >= math.huge or Value % 1 ~= 0 then
+            return nil, "Default"
+        end
+        local Tone: Tone = if Value >= 60 then "Success" elseif Value >= 30 then "Warning" else "Error"
+        return string.format("%.0f FPS", Value), Tone
+    end
+    
+    local function ConnectRender(OnFrame: (Delta: number) -> ()): SharedSampler.Cleanup
+        local Connection = game:GetService("RunService").PreRender:Connect(OnFrame)
+        return function() Connection:Disconnect() end
+    end
+    
+    -- Injectable connection and interval for deterministic Studio verification.
+    -- The hot render path only accumulates timing; fan-out and GUI mutations are
+    -- deferred at sample boundaries, never performed directly by the render hook.
+    function FPS.NewSampler(ConnectFrame: Connect?, Interval: number?): SharedSampler.SamplerObject
+        local Connect = ConnectFrame or ConnectRender
+        return SharedSampler.new(function(C)
+            local Accumulate = FPS.NewAccumulator(Interval)
+            local Pending: thread? = nil
+            local Latest: number? = nil
+            C.Defer(function()
+                local Task = Pending
+                Pending = nil
+                if Task then task.cancel(Task) end
+            end)
+            local Disconnect = Connect(function(Delta)
+                if not C.IsActive() then return end
+                local Ready, Value = Accumulate(Delta)
+                if not Ready then return end
+                Latest = Value
+                if Pending then return end
+                Pending = task.defer(function()
+                    Pending = nil
+                    if C.IsActive() then C.Publish(Latest) end
+                end)
+            end)
+            C.Defer(Disconnect)
+        end)
+    end
+    
+    local Sampler = FPS.NewSampler()
+    
+    function FPS.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    -- Internal diagnostics; not exposed in the public UI API.
+    function FPS.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function FPS.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return FPS
+end
+
+-- Module: Home/Providers/Game
+__modules["Home/Providers/Game"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Game.lua
+    -- One-shot place metadata. Shared successful lookup; no polling.
+    local ProviderManager = __require("Home/ProviderManager")
+    local SharedLookup = __require("Home/Providers/SharedLookup")
+    local Game = {}
+    
+    export type Result = {Name: string?, PlaceId: number?}
+    export type Dependencies = {
+        ReadPlaceId: () -> number?,
+        LookupName: (PlaceId: number) -> string?,
+    }
+    local function ValidName(Value: any): string?
+        if type(Value) ~= "string" then return nil end
+        local Name = string.match(Value, "^%s*(.-)%s*$")
+        if not Name or Name == "" or #Name > 512 or string.find(Name, "%c") then return nil end
+        local Ok, Length = pcall(utf8.len, Name)
+        if not Ok or Length == nil then return nil end
+        return Name
+    end
+    
+    -- Cache only the most recent successful lookup; concurrent callers share
+    -- one request per ID. A failed lookup is not cached across later starts.
+    function Game.NewLookup(Fetch: (number) -> any): (number) -> string?
+        return SharedLookup.new(function(Id): string?
+            local Info = Fetch(Id)
+            if type(Info) ~= "table" then return nil end
+            if Info.AssetId ~= nil and Info.AssetId ~= Id then return nil end
+            if Info.AssetTypeId ~= nil and Info.AssetTypeId ~= Enum.AssetType.Place.Value then return nil end
+            return ValidName(Info.Name)
+        end)
+    end
+    
+    local LookupName = Game.NewLookup(function(Id)
+        return game:GetService("MarketplaceService"):GetProductInfoAsync(Id, Enum.InfoType.Asset)
+    end)
+    
+    local function Defaults(): Dependencies
+        return {
+            ReadPlaceId = function()
+                -- An unpublished Studio document may expose a template PlaceId.
+                if game:GetService("RunService"):IsStudio() and game.PlaceVersion == 0 then return nil end
+                return game.PlaceId
+            end,
+            LookupName = LookupName,
+        }
+    end
+    
+    function Game.Start(Context: ProviderManager.Context, Deps: Dependencies?)
+        if not Context.IsActive() then return end
+        local Source = Deps or Defaults()
+        local Ok, Id = pcall(Source.ReadPlaceId)
+        if not Context.IsActive() then return end
+        if not Ok or Id == nil or not SharedLookup.IsValidId(Id) then
+            Context.Publish({})
+            return
+        end
+        -- Surface the known ID immediately, without waiting for MarketplaceService.
+        Context.Publish({PlaceId = Id})
+        if not Context.IsActive() then return end
+        local Found, Raw = pcall(Source.LookupName, Id)
+        if not Context.IsActive() then return end
+        local Name = if Found then ValidName(Raw) else nil
+        if Name then Context.Publish({Name = Name, PlaceId = Id}) end
+    end
+    
+    return Game
+end
+
+-- Module: Home/Providers/Identity
+__modules["Home/Providers/Identity"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Identity.lua
+    -- Local identity and optional Roblox headshot. Anonymous mode does not read
+    -- the local player or request a thumbnail. No third-party requests.
+    local ProviderManager = __require("Home/ProviderManager")
+    
+    local Identity = {}
+    
+    export type Dependencies = {
+        GetPlayer: () -> any,
+        GetThumbnail: (UserId: number) -> (string?, boolean),
+    }
+    
+    local function Defaults(): Dependencies
+        return {
+            GetPlayer = function()
+                return game:GetService("Players").LocalPlayer
+            end,
+            GetThumbnail = function(UserId)
+                return game:GetService("Players"):GetUserThumbnailAsync(
+                    UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
+                )
+            end,
+        }
+    end
+    
+    local function NonBlank(Value: any): boolean
+        return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    -- Resolve synchronously before any GUI can display a name. In anonymous
+    -- mode, never consult the dependency (including when a thumbnail is hidden).
+    function Identity.GetName(Anonymous: boolean, Deps: Dependencies?): string
+        if Anonymous then return "Anonymous" end
+        local Source = Deps or Defaults()
+        local Ok, Name = pcall(function()
+            local Player = Source.GetPlayer()
+            if Player then
+                if NonBlank(Player.DisplayName) then return Player.DisplayName end
+                if NonBlank(Player.Name) then return Player.Name end
+            end
+            return "Player"
+        end)
+        return if Ok and type(Name) == "string" then Name else "Player"
+    end
+    
+    function Identity.IsImage(Value: any): boolean
+        -- Roblox returns a content URL; keep the check independent of its
+        -- particular CDN URL format. Never accept empty/invalid/control text.
+        if type(Value) ~= "string" or #Value > 2048
+            or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
+        local Ok, Length = pcall(utf8.len, Value)
+        return Ok and Length ~= nil
+    end
+    
+    -- Only normal, avatar-enabled Home panels start this provider. Recheck the
+    -- privacy and lifecycle gates before reading the player, then before and
+    -- after the yielding thumbnail call. Publishing nil retains the placeholder.
+    function Identity.Start(Context: ProviderManager.Context, Anonymous: boolean, ShowAvatar: boolean, Deps: Dependencies?)
+        if Anonymous or not ShowAvatar or not Context.IsActive() then return end
+        local Source = Deps or Defaults()
+        local Ok, UserId = pcall(function()
+            local Player = Source.GetPlayer()
+            return if Player then Player.UserId else nil
+        end)
+        if not Context.IsActive() then return end
+        if not Ok or type(UserId) ~= "number" or UserId <= 0 or UserId % 1 ~= 0 or UserId == math.huge then
+            Context.Publish(nil)
+            return
+        end
+        local Ready, Image, IsReady = pcall(Source.GetThumbnail, UserId)
+        if not Context.IsActive() then return end
+        Context.Publish(if Ready and IsReady == true and Identity.IsImage(Image) then Image else nil)
+    end
+    
+    return Identity
+end
+
+-- Module: Home/Providers/Ping
+__modules["Home/Providers/Ping"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Ping.lua
+    -- Native round-trip network latency; shared one-second polling per distribution.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Ping = {}
+    
+    export type Tone = "Default" | "Success" | "Warning" | "Error"
+    export type Read = () -> number?
+    -- Schedule must return an idempotent cancellation function and invoke the
+    -- callback asynchronously, at most once. The production scheduler is task.delay.
+    export type Schedule = (Delay: number, Callback: () -> ()) -> SharedSampler.Cleanup
+    
+    local INTERVAL = 1
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    local function ValidMilliseconds(Value: any): boolean
+        return type(Value) == "number" and Value >= 0 and Value <= MAX_SAFE_INTEGER and Value % 1 == 0
+    end
+    
+    function Ping.ToMilliseconds(Seconds: any): number?
+        if type(Seconds) ~= "number" or Seconds < 0 or Seconds ~= Seconds or Seconds >= math.huge then return nil end
+        -- GetNetworkPing returns seconds of round-trip latency, not one-way time.
+        local Scaled = Seconds * 1000
+        if Scaled > MAX_SAFE_INTEGER then return nil end
+        local Milliseconds = math.round(Scaled)
+        return if ValidMilliseconds(Milliseconds) then Milliseconds else nil
+    end
+    
+    function Ping.Describe(Value: any): (string?, Tone)
+        if not ValidMilliseconds(Value) then return nil, "Default" end
+        local Tone: Tone = if Value < 60 then "Success" elseif Value < 120 then "Warning" else "Error"
+        return string.format("%.0f ms", Value), Tone
+    end
+    
+    local function ReadNetwork(): number?
+        local Player = game:GetService("Players").LocalPlayer
+        return if Player then Player:GetNetworkPing() else nil
+    end
+    
+    local function SchedulePoll(Delay: number, Callback: () -> ()): SharedSampler.Cleanup
+        local Pending: thread? = nil
+        Pending = task.delay(Delay, function()
+            Pending = nil
+            Callback()
+        end)
+        return function()
+            local Task = Pending
+            Pending = nil
+            if Task then task.cancel(Task) end
+        end
+    end
+    
+    -- One read per completed poll, one outstanding timer, no overlapping reads
+    -- in a generation. Read errors/invalid results publish unavailable and
+    -- recover on the next scheduled poll. No requests while unsubscribed.
+    function Ping.NewSampler(ReadSeconds: Read?, Interval: number?, Scheduler: Schedule?): SharedSampler.SamplerObject
+        local ReadValue = ReadSeconds or ReadNetwork
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(type(Period) == "number" and Period >= 0.001 and Period < math.huge, "[AstralFlow] Invalid Ping sample interval")
+        local ScheduleNext = Scheduler or SchedulePoll
+        return SharedSampler.new(function(C)
+            local Pending: SharedSampler.Cleanup? = nil
+            C.Defer(function()
+                local Cancel = Pending
+                Pending = nil
+                if Cancel then Cancel() end
+            end)
+            local function Poll()
+                Pending = nil
+                if not C.IsActive() then return end
+                local Ok, Seconds = pcall(ReadValue)
+                if not C.IsActive() then return end
+                C.Publish(if Ok then Ping.ToMilliseconds(Seconds) else nil)
+                if not C.IsActive() then return end
+                local Scheduled, Cancel = pcall(ScheduleNext, Period, Poll)
+                if not Scheduled or type(Cancel) ~= "function" then
+                    -- A scheduler failure cannot spin, silently retain stale
+                    -- latency, or crash another provider. No automatic retry.
+                    warn("[AstralFlow] Home Ping scheduler failed: " .. tostring(Cancel))
+                    C.Publish(nil)
+                    return
+                end
+                if C.IsActive() then Pending = Cancel else Cancel() end
+            end
+            Poll() -- initial sample is deferred by SharedSampler startup
+        end)
+    end
+    
+    local Sampler = Ping.NewSampler()
+    
+    function Ping.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Ping.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Ping.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Ping
+end
+
+-- Module: Home/Providers/Players
+__modules["Home/Providers/Players"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Players.lua
+    -- Event-driven client-visible population and native server capacity.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Players = {}
+    
+    export type Result = {Count: number, Capacity: number?}
+    export type ReadPlayers = () -> {any}?
+    export type ReadCapacity = () -> any
+    export type Connect = (Added: (any) -> (), Removing: (any) -> (), CapacityChanged: () -> ()) -> SharedSampler.Cleanup
+    
+    local ATTRIBUTE = "AstralFlowMaxPlayers"
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    local function NonnegativeInteger(Value: any): boolean
+        return type(Value) == "number" and Value >= 0 and Value <= MAX_SAFE_INTEGER and Value % 1 == 0
+    end
+    
+    function Players.Normalize(Count: any, Capacity: any): Result?
+        if not NonnegativeInteger(Count) then return nil end
+        -- Never invent, clamp, or misrepresent capacity. A capacity smaller
+        -- than the observed population is inconsistent and is omitted.
+        local Max = if NonnegativeInteger(Capacity) and Capacity > 0 and Capacity >= Count then Capacity else nil
+        return table.freeze({Count = Count, Capacity = Max})
+    end
+    
+    function Players.Describe(Value: any): string?
+        if type(Value) ~= "table" then return nil end
+        local Result = Players.Normalize(Value.Count, Value.Capacity)
+        if not Result then return nil end
+        if Result.Capacity then return string.format("%.0f / %.0f", Result.Count, Result.Capacity) end
+        return string.format("%.0f", Result.Count)
+    end
+    
+    local function ReadPopulation(): {Player}
+        return game:GetService("Players"):GetPlayers()
+    end
+    
+    local function ReadNativeCapacity(): any
+        -- Explicit game-owner metadata can override the engine-reported value.
+        -- The ordinary client/Studio path does not require that metadata.
+        local Ok, Override = pcall(function()
+            return game:GetService("ReplicatedStorage"):GetAttribute(ATTRIBUTE)
+        end)
+        if Ok and NonnegativeInteger(Override) and Override > 0 then
+            return Override
+        end
+        -- MaxPlayers is readable, but the engine can report a different value in
+        -- Studio or before its configuration is ready. Normalize validates it;
+        -- the provider cannot independently verify a plausible engine value.
+        return game:GetService("Players").MaxPlayers
+    end
+    
+    local function ConnectPopulation(Added: (any) -> (), Removing: (any) -> (), Changed: () -> ()): SharedSampler.Cleanup
+        local Service = game:GetService("Players")
+        local RS = game:GetService("ReplicatedStorage")
+        local Connections: {RBXScriptConnection} = {}
+        local function Disconnect()
+            for _, Connection in Connections do Connection:Disconnect() end
+            table.clear(Connections)
+        end
+        local Ok, Err = pcall(function()
+            table.insert(Connections, Service.PlayerAdded:Connect(Added))
+            table.insert(Connections, Service.PlayerRemoving:Connect(Removing))
+            table.insert(Connections, RS:GetAttributeChangedSignal(ATTRIBUTE):Connect(Changed))
+        end)
+        if not Ok then Disconnect(); error(Err, 0) end
+        -- Listen for updates when the environment exposes this property signal.
+        -- If unsupported, joins/leaves/metadata changes still refresh the value.
+        local SignalOk, Connection = pcall(function()
+            return Service:GetPropertyChangedSignal("MaxPlayers"):Connect(Changed)
+        end)
+        if SignalOk then table.insert(Connections, Connection) end
+        return Disconnect
+    end
+    
+    function Players.NewSampler(Read: ReadPlayers?, Capacity: ReadCapacity?, ConnectEvents: Connect?): SharedSampler.SamplerObject
+        local ReadList = Read or ReadPopulation
+        local ReadMax = Capacity or ReadNativeCapacity
+        local Connect = ConnectEvents or ConnectPopulation
+        return SharedSampler.new(function(C)
+            local Revision = 0
+            local Known = false
+            local Last: Result? = nil
+            -- PlayerRemoving can fire before the instance leaves GetPlayers().
+            -- Weak identity keys prevent retaining disconnected players.
+            local Departing: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+            local function Refresh()
+                if not C.IsActive() then return end
+                Revision += 1
+                local Ticket = Revision
+                local Ok, List = pcall(ReadList)
+                if not C.IsActive() or Ticket ~= Revision then return end
+                local CapacityOk, RawMax = pcall(ReadMax)
+                if not C.IsActive() or Ticket ~= Revision then return end
+                local Result: Result? = nil
+                if Ok and type(List) == "table" then
+                    local Seen: {[any]: boolean} = {}
+                    local Count = 0
+                    for _, P in List do
+                        if not Seen[P] then
+                            Seen[P] = true
+                            if not Departing[P] then Count += 1 end
+                        end
+                    end
+                    for P in Departing do
+                        if not Seen[P] then Departing[P] = nil end
+                    end
+                    Result = Players.Normalize(Count, if CapacityOk then RawMax else nil)
+                end
+                if Known and ((Last == nil and Result == nil)
+                    or (Last ~= nil and Result ~= nil and Last.Count == Result.Count and Last.Capacity == Result.Capacity)) then return end
+                Known, Last = true, Result
+                C.Publish(Result)
+            end
+            local Disconnect = Connect(function(P)
+                if not C.IsActive() then return end
+                Departing[P] = nil
+                Refresh()
+            end, function(P)
+                if not C.IsActive() then return end
+                Departing[P] = true
+                Refresh()
+            end, Refresh)
+            C.Defer(Disconnect)
+            if C.IsActive() then Refresh() end
+        end)
+    end
+    
+    local Sampler = Players.NewSampler()
+    
+    function Players.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Players.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Players.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Players
+end
+
+-- Module: Home/Providers/Region
+__modules["Home/Providers/Region"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Region.lua
+    -- Server metadata and optional native country-level player region.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Configuration = __require("Home/Configuration")
+    local CountryNames = __require("Home/Providers/CountryNames")
+    local Region = {}
+    
+    export type Read = () -> any
+    export type Connect = (Changed: () -> ()) -> SharedSampler.Cleanup
+    export type Mode = Configuration.RegionMode
+    export type Kind = "Player" | "Server"
+    export type Result = {Kind: Kind, Code: string?}
+    export type Sources = {Server: SharedSampler.SamplerObject?, Player: SharedSampler.SamplerObject?}
+    
+    local ATTRIBUTE = "AstralFlowServerRegion"
+    
+    -- ServerRegion is an uppercase, three-letter airport code. Validate its
+    -- shape, not an imagined geolocation or the existence of a specific airport.
+    function Region.Normalize(Value: any): string?
+        if type(Value) ~= "string" or not string.match(Value, "^[A-Z][A-Z][A-Z]$") then return nil end
+        return Value
+    end
+    
+    -- Curated airport-code to metropolitan-area labels. This is a display
+    -- index, not a list of active Roblox data centers or their exact addresses.
+    -- No network lookup: future codes remain explicitly unmapped.
+    type Location = {Name: string, Country: string}
+    local LOCATIONS: {[string]: Location} = {
+        IAD = {Name = "Washington, D.C. area", Country = "Virginia, United States"},
+        LAX = {Name = "Los Angeles", Country = "California, United States"},
+        SJC = {Name = "San Jose", Country = "California, United States"},
+        SFO = {Name = "San Francisco", Country = "California, United States"},
+        SEA = {Name = "Seattle", Country = "Washington, United States"},
+        DFW = {Name = "Dallas-Fort Worth", Country = "Texas, United States"},
+        DAL = {Name = "Dallas", Country = "Texas, United States"},
+        ORD = {Name = "Chicago", Country = "Illinois, United States"},
+        ATL = {Name = "Atlanta", Country = "Georgia, United States"},
+        MIA = {Name = "Miami", Country = "Florida, United States"},
+        JFK = {Name = "New York", Country = "New York, United States"},
+        LGA = {Name = "New York", Country = "New York, United States"},
+        EWR = {Name = "Newark", Country = "New Jersey, United States"},
+        YYZ = {Name = "Toronto", Country = "Ontario, Canada"},
+        YVR = {Name = "Vancouver", Country = "British Columbia, Canada"},
+        MEX = {Name = "Mexico City", Country = "Mexico"},
+        GRU = {Name = "São Paulo", Country = "Brazil"},
+        LHR = {Name = "London", Country = "United Kingdom"},
+        LGW = {Name = "London", Country = "United Kingdom"},
+        AMS = {Name = "Amsterdam", Country = "Netherlands"},
+        CDG = {Name = "Paris", Country = "France"},
+        FRA = {Name = "Frankfurt", Country = "Germany"},
+        WAW = {Name = "Warsaw", Country = "Poland"},
+        MAD = {Name = "Madrid", Country = "Spain"},
+        ARN = {Name = "Stockholm", Country = "Sweden"},
+        NRT = {Name = "Tokyo", Country = "Japan"},
+        HND = {Name = "Tokyo", Country = "Japan"},
+        ICN = {Name = "Seoul", Country = "South Korea"},
+        HKG = {Name = "Hong Kong", Country = "China"},
+        SIN = {Name = "Singapore", Country = "Singapore"},
+        BOM = {Name = "Mumbai", Country = "India"},
+        DEL = {Name = "Delhi", Country = "India"},
+        CGK = {Name = "Jakarta", Country = "Indonesia"},
+        KUL = {Name = "Kuala Lumpur", Country = "Malaysia"},
+        SYD = {Name = "Sydney", Country = "Australia"},
+        MEL = {Name = "Melbourne", Country = "Australia"},
+        DXB = {Name = "Dubai", Country = "United Arab Emirates"},
+        JNB = {Name = "Johannesburg", Country = "South Africa"},
+    }
+    for _, Location in LOCATIONS do table.freeze(Location) end
+    table.freeze(LOCATIONS)
+    
+    -- Preserve the native identifier as detail; missing and unknown are
+    -- distinct. An unmapped identifier cannot be used to invent a location.
+    function Region.Describe(Value: any): (string?, string?)
+        local Code = Region.Normalize(Value)
+        if not Code then return nil, nil end
+        local Location = LOCATIONS[Code]
+        if not Location then return "Unmapped region", "Code: " .. Code end
+        return Location.Name, Location.Country .. " (" .. Code .. ")"
+    end
+    
+    local function ReadMetadata(): any
+        return game:GetService("ReplicatedStorage"):GetAttribute(ATTRIBUTE)
+    end
+    
+    local function ConnectMetadata(Changed: () -> ()): SharedSampler.Cleanup
+        local Connection = game:GetService("ReplicatedStorage"):GetAttributeChangedSignal(ATTRIBUTE):Connect(Changed)
+        return function() Connection:Disconnect() end
+    end
+    
+    -- One event connection per distribution. Subscribe before the initial read
+    -- so late server replication can recover an initially unavailable value.
+    -- No timer, HTTP, player country lookup, or client-side ServerRegion read.
+    function Region.NewSampler(Read: Read?, Connect: Connect?): SharedSampler.SamplerObject
+        local ReadValue = Read or ReadMetadata
+        local ConnectChanged = Connect or ConnectMetadata
+        return SharedSampler.new(function(C)
+            local Revision = 0
+            local function Refresh()
+                if not C.IsActive() then return end
+                Revision += 1
+                local Current = Revision
+                local Ok, Raw = pcall(ReadValue)
+                -- An injected read may yield; reject stale results and old runs.
+                if not C.IsActive() or Current ~= Revision then return end
+                C.Publish(if Ok then Region.Normalize(Raw) else nil)
+            end
+            local Disconnect = ConnectChanged(Refresh)
+            C.Defer(Disconnect)
+            if C.IsActive() then Refresh() end
+        end)
+    end
+    
+    local ServerSampler = Region.NewSampler()
+    
+    function Region.NormalizeCountry(Value: any): string?
+        if type(Value) ~= "string" or not string.match(Value, "^[A-Z][A-Z]$") then return nil end
+        return Value
+    end
+    
+    function Region.DescribePlayer(Value: any): (string?, string?)
+        local Code = Region.NormalizeCountry(Value)
+        if not Code then return nil, nil end
+        local Name = CountryNames[Code]
+        if not Name then return "Unmapped region", "Code: " .. Code end
+        return Name, "Country code: " .. Code
+    end
+    
+    local function ReadPlayerRegion(): any
+        local Player = game:GetService("Players").LocalPlayer
+        if not Player then return nil end
+        return game:GetService("LocalizationService"):GetCountryRegionForPlayerAsync(Player)
+    end
+    
+    -- One deferred native lookup per active sampler generation. No polling.
+    -- A late result cannot publish after the final release; subsequent active
+    -- generations can retry unavailable/failed reads.
+    function Region.NewPlayerSampler(Read: Read?): SharedSampler.SamplerObject
+        local ReadValue = Read or ReadPlayerRegion
+        return SharedSampler.new(function(C)
+            local Ok, Raw = pcall(ReadValue)
+            if C.IsActive() then C.Publish(if Ok then Region.NormalizeCountry(Raw) else nil) end
+        end)
+    end
+    
+    local PlayerSampler = Region.NewPlayerSampler()
+    
+    function Region.DescribeResult(Value: any, Mode: Mode): (string, string?, string?)
+        local Kind: Kind = if Mode == "Player" then "Player" else "Server"
+        local Code: any = nil
+        if type(Value) == "table" then
+            if (Mode == "Auto" and (Value.Kind == "Player" or Value.Kind == "Server")) or Value.Kind == Kind then
+                Kind = Value.Kind
+                Code = Value.Code
+            end
+        end
+        local Name, Detail
+        if Kind == "Server" then Name, Detail = Region.Describe(Code)
+        else Name, Detail = Region.DescribePlayer(Code) end
+        return Kind .. " Region", Name, Detail
+    end
+    
+    function Region.Start(Context: ProviderManager.Context, Mode: Mode, Deps: Sources?)
+        if not Context.IsActive() then return end
+        local Server = if Deps and Deps.Server then Deps.Server else ServerSampler
+        local Player = if Deps and Deps.Player then Deps.Player else PlayerSampler
+        if Mode == "Player" or Mode == "Server" then
+            local Kind: Kind = Mode
+            local Source = if Kind == "Player" then Player else Server
+            local Release = Source:Subscribe(function(Value)
+                Context.Publish({Kind = Kind, Code = Value})
+            end)
+            Context.Defer(Release)
+            return
+        end
+    
+        -- Auto prefers server data. Subscribe to player country only while no
+        -- server code is available. A ticket prevents stale fallback publications.
+        local Active = false
+        local Revision = 0
+        local ReleasePlayer: SharedSampler.Cleanup? = nil
+        local function DropPlayer()
+            Active = false
+            Revision += 1
+            local Release = ReleasePlayer
+            ReleasePlayer = nil
+            if Release then Release() end
+        end
+        Context.Defer(DropPlayer)
+        local ReleaseServer = Server:Subscribe(function(Value)
+            if not Context.IsActive() then return end
+            local Code = Region.Normalize(Value)
+            if Code then
+                DropPlayer()
+                Context.Publish({Kind = "Server", Code = Code})
+            elseif not Active then
+                Active = true
+                Revision += 1
+                local Ticket = Revision
+                Context.Publish({Kind = "Player"})
+                if not Context.IsActive() or not Active or Revision ~= Ticket then return end
+                local Release = Player:Subscribe(function(Country)
+                    if Context.IsActive() and Active and Revision == Ticket then
+                        Context.Publish({Kind = "Player", Code = Country})
+                    end
+                end)
+                if Context.IsActive() and Active and Revision == Ticket then
+                    ReleasePlayer = Release
+                else
+                    Release()
+                end
+            end
+        end)
+        Context.Defer(ReleaseServer)
+    end
+    
+    function Region.GetSubscriberCount(Mode: Kind?): number
+        if Mode == "Server" then return ServerSampler:GetSubscriberCount() end
+        if Mode == "Player" then return PlayerSampler:GetSubscriberCount() end
+        return ServerSampler:GetSubscriberCount() + PlayerSampler:GetSubscriberCount()
+    end
+    
+    function Region.IsRunning(Mode: Kind?): boolean
+        if Mode == "Server" then return ServerSampler:IsRunning() end
+        if Mode == "Player" then return PlayerSampler:IsRunning() end
+        return ServerSampler:IsRunning() or PlayerSampler:IsRunning()
+    end
+    
+    return Region
+end
+
+-- Module: Home/Providers/SharedLookup
+__modules["Home/Providers/SharedLookup"] = function()
+    
+    -- AstralFlow UI | Home/Providers/SharedLookup.lua
+    -- Private one-shot lookup coordinator. One successful result per resolver,
+    -- with in-flight requests shared by ID. Callers validate their own payloads.
+    local SharedLookup = {}
+    
+    type Pending = {Signal: BindableEvent, Waiters: number, Value: string?}
+    
+    function SharedLookup.IsValidId(Value: any): boolean
+        return type(Value) == "number" and Value > 0 and Value <= 9007199254740991 and Value % 1 == 0
+    end
+    
+    function SharedLookup.new(Fetch: (number) -> string?): (number) -> string?
+        local CachedId: number? = nil
+        local CachedValue: string? = nil
+        local InFlight: {[number]: Pending} = {}
+        return function(Id: number): string?
+            if not SharedLookup.IsValidId(Id) then return nil end
+            if CachedId == Id then return CachedValue end
+            local Existing = InFlight[Id]
+            if Existing then
+                Existing.Waiters += 1
+                Existing.Signal.Event:Wait()
+                Existing.Waiters -= 1
+                if Existing.Waiters == 0 then Existing.Signal:Destroy() end
+                return Existing.Value
+            end
+            local Request: Pending = {Signal = Instance.new("BindableEvent"), Waiters = 0, Value = nil}
+            InFlight[Id] = Request
+            local Ok, Value = pcall(Fetch, Id)
+            -- Errors and unavailable results are not cached. A subsequent
+            -- independent caller may retry; there is no automatic polling.
+            if Ok and type(Value) == "string" and Value ~= "" then
+                CachedId, CachedValue = Id, Value
+                Request.Value = Value
+            end
+            InFlight[Id] = nil
+            -- Release all waiters regardless of success. An engine request can
+            -- outlive its initiating Home; each provider checks its own context
+            -- before publication, and one window closing cannot cancel peers.
+            if Request.Waiters > 0 then Request.Signal:Fire() else Request.Signal:Destroy() end
+            return Request.Value
+        end
+    end
+    
+    return SharedLookup
+end
+
+-- Module: Home/Providers/SharedSampler
+__modules["Home/Providers/SharedSampler"] = function()
+    
+    -- AstralFlow UI | Home/Providers/SharedSampler.lua
+    -- Private reference-counted live source. One generation per active source,
+    -- shared across subscribers. Measurement and formatting are provider concerns.
+    local SharedSampler = {}
+    SharedSampler.__index = SharedSampler
+    
+    export type Cleanup = () -> ()
+    export type Subscriber = (Value: any) -> ()
+    export type SourceContext = {
+        IsActive: () -> boolean,
+        Publish: (Value: any) -> boolean,
+        Defer: (Callback: Cleanup) -> (),
+    }
+    export type StartSource = (Context: SourceContext) -> ()
+    type Entry = {Callback: Subscriber?}
+    type Run = {Cleanups: {Cleanup}}
+    
+    export type SamplerObject = typeof(setmetatable({} :: {
+        _start: StartSource,
+        _entries: {Entry},
+        _run: Run?,
+        _hasValue: boolean,
+        _value: any,
+        _revision: number,
+        _destroyed: boolean,
+    }, SharedSampler))
+    
+    local function SafeCleanup(Callback: Cleanup)
+        local Ok, Err = pcall(Callback)
+        if not Ok then warn("[AstralFlow] Home sampler cleanup failed: " .. tostring(Err)) end
+    end
+    
+    local function ReleaseRun(Run: Run)
+        local Callbacks = Run.Cleanups
+        Run.Cleanups = {}
+        for Index = #Callbacks, 1, -1 do SafeCleanup(Callbacks[Index]) end
+    end
+    
+    local function Deliver(Entry: Entry, Value: any)
+        local Callback = Entry.Callback
+        if not Callback then return end
+        local Ok, Err = pcall(Callback, Value)
+        if not Ok then warn("[AstralFlow] Home sampler subscriber failed: " .. tostring(Err)) end
+    end
+    
+    function SharedSampler.new(Start: StartSource): SamplerObject
+        assert(type(Start) == "function", "[AstralFlow] Home sampler requires a source function")
+        return setmetatable({
+            _start = Start,
+            _entries = {} :: {Entry},
+            _run = nil :: Run?,
+            _hasValue = false,
+            _value = nil :: any,
+            _revision = 0,
+            _destroyed = false,
+        }, SharedSampler)
+    end
+    
+    function SharedSampler:_clearValue()
+        self._hasValue = false
+        self._value = nil
+        self._revision += 1
+    end
+    
+    function SharedSampler:_stop()
+        local Run = self._run
+        -- Invalidate first, even if a cleanup callback reenters the sampler.
+        self._run = nil
+        if not Run then return end
+        ReleaseRun(Run)
+    end
+    
+    function SharedSampler:_publish(Run: Run, Value: any): boolean
+        if self._destroyed or self._run ~= Run then return false end
+        -- nil is a legitimate unavailable sample, distinct from no sample yet.
+        -- Scalar equality suppresses duplicate UI updates. Tables, if used by
+        -- future providers, must be immutable and replaced when their data changes.
+        if self._hasValue and self._value == Value then return true end
+        self._hasValue = true
+        self._value = Value
+        self._revision += 1
+        local Revision = self._revision
+        for _, Entry in table.clone(self._entries) do
+            -- A reentrant publish supersedes an older fan-out. A subscriber
+            -- removed during delivery is skipped; a newly added one replays
+            -- the current sample rather than joining this snapshot.
+            if self._destroyed or self._run ~= Run or self._revision ~= Revision then break end
+            Deliver(Entry, Value)
+        end
+        return not self._destroyed and self._run == Run
+    end
+    
+    function SharedSampler:_fail(Run: Run)
+        if self._destroyed or self._run ~= Run then return end
+        -- Invalidate the generation before sending failure. A subscriber cannot
+        -- reenter the failed source and replace Unavailable with an old sample.
+        self._run = nil
+        local Changed = not self._hasValue or self._value ~= nil
+        self._hasValue = true
+        self._value = nil
+        self._revision += 1
+        local Revision = self._revision
+        local Entries = table.clone(self._entries)
+        ReleaseRun(Run)
+        if Changed then
+            for _, Entry in Entries do
+                if self._destroyed or self._revision ~= Revision then break end
+                Deliver(Entry, nil)
+            end
+        end
+    end
+    
+    function SharedSampler:_launch()
+        if self._destroyed or self._run or #self._entries == 0 then return end
+        local Run: Run = {Cleanups = {}}
+        self._run = Run
+        local function Current(): boolean
+            return not self._destroyed and self._run == Run
+        end
+        local Context: SourceContext = {
+            IsActive = Current,
+            Publish = function(Value: any): boolean
+                return self:_publish(Run, Value)
+            end,
+            Defer = function(Callback: Cleanup)
+                assert(type(Callback) == "function", "[AstralFlow] Sampler cleanup must be a function")
+                if Current() then
+                    table.insert(Run.Cleanups, Callback)
+                else
+                    SafeCleanup(Callback)
+                end
+            end,
+        }
+        -- Never block window creation or subscription on engine/service work.
+        -- Returning from Start does not stop the source; cleanup owns its lifetime.
+        task.defer(function()
+            if not Current() then return end
+            local Ok, Err = pcall(self._start, Context)
+            if not Ok and Current() then
+                warn("[AstralFlow] Home sampler start failed: " .. tostring(Err))
+                self:_fail(Run)
+                -- Existing subscribers retain unavailable; a later subscription
+                -- may try a new generation. There is no uncontrolled retry loop.
+            end
+        end)
+    end
+    
+    -- Each call owns an independent, idempotent release. Subscriber callbacks
+    -- and resource cleanup must be synchronous; sources can run async work and
+    -- must register cleanup as soon as resources are acquired.
+    function SharedSampler:Subscribe(Callback: Subscriber): Cleanup
+        assert(type(Callback) == "function", "[AstralFlow] Home sampler subscriber must be a function")
+        if self._destroyed then return function() end end
+        local Entry: Entry = {Callback = Callback}
+        table.insert(self._entries, Entry)
+        self:_launch()
+        if self._hasValue then Deliver(Entry, self._value) end
+    
+        return function()
+            if not Entry.Callback then return end
+            Entry.Callback = nil
+            local Index = table.find(self._entries, Entry)
+            if Index then table.remove(self._entries, Index) end
+            if #self._entries == 0 then
+                self:_clearValue()
+                self:_stop()
+            end
+        end
+    end
+    
+    function SharedSampler:GetSubscriberCount(): number return #self._entries end
+    -- Includes deferred startup, but not a failed/stopped generation.
+    function SharedSampler:IsRunning(): boolean return self._run ~= nil end
+    function SharedSampler:IsDestroyed(): boolean return self._destroyed end
+    function SharedSampler:GetLatest(): (boolean, any) return self._hasValue, self._value end
+    
+    function SharedSampler:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        for _, Entry in self._entries do Entry.Callback = nil end
+        table.clear(self._entries)
+        self:_clearValue()
+        self:_stop()
+    end
+    
+    return SharedSampler
+end
+
+-- Module: Home/Providers/Time
+__modules["Home/Providers/Time"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Time.lua
+    -- Shared device wall-clock samples; per-Home formatting stays in the sink.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Time = {}
+    
+    export type Read = () -> number?
+    export type Schedule = (Delay: number, Callback: () -> ()) -> SharedSampler.Cleanup
+    local INTERVAL = 1
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    function Time.Normalize(Value: any): number?
+        if type(Value) ~= "number" or math.abs(Value) > MAX_SAFE_INTEGER or Value % 1 ~= 0 then return nil end
+        return Value
+    end
+    
+    -- Existing TimeFormat is validated by Configuration.Resolve. This also
+    -- protects the sink from an invalid timestamp or injected/failed formatter.
+    function Time.Format(Value: any, Format: string): string?
+        local Timestamp = Time.Normalize(Value)
+        if Timestamp == nil or type(Format) ~= "string" then return nil end
+        local Ok, Text = pcall(os.date, Format, Timestamp)
+        if not Ok or type(Text) ~= "string" or not string.find(Text, "%S") then return nil end
+        return Text
+    end
+    
+    local function ReadClock(): number
+        return os.time()
+    end
+    
+    local function ScheduleTick(Delay: number, Callback: () -> ()): SharedSampler.Cleanup
+        local Pending: thread? = nil
+        Pending = task.delay(Delay, function()
+            Pending = nil
+            Callback()
+        end)
+        return function()
+            local Task = Pending
+            Pending = nil
+            if Task then task.cancel(Task) end
+        end
+    end
+    
+    -- A single wall-clock read per tick for all Time subscribers. Sample the
+    -- actual clock on every tick rather than incrementing an internal counter:
+    -- changes to the device clock naturally appear on the next sample.
+    function Time.NewSampler(ReadClockValue: Read?, Interval: number?, Scheduler: Schedule?): SharedSampler.SamplerObject
+        local ReadValue = ReadClockValue or ReadClock
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(type(Period) == "number" and Period >= 0.001 and Period < math.huge, "[AstralFlow] Invalid Time sample interval")
+        local ScheduleNext = Scheduler or ScheduleTick
+        return SharedSampler.new(function(C)
+            local Pending: SharedSampler.Cleanup? = nil
+            C.Defer(function()
+                local Cancel = Pending
+                Pending = nil
+                if Cancel then Cancel() end
+            end)
+            local function Tick()
+                Pending = nil
+                if not C.IsActive() then return end
+                local Ok, Raw = pcall(ReadValue)
+                if not C.IsActive() then return end
+                C.Publish(if Ok then Time.Normalize(Raw) else nil)
+                if not C.IsActive() then return end
+                local Scheduled, Cancel = pcall(ScheduleNext, Period, Tick)
+                if not Scheduled or type(Cancel) ~= "function" then
+                    warn("[AstralFlow] Home Time scheduler failed: " .. tostring(Cancel))
+                    C.Publish(nil)
+                    return
+                end
+                if C.IsActive() then Pending = Cancel else Cancel() end
+            end
+            Tick()
+        end)
+    end
+    
+    local Sampler = Time.NewSampler()
+    
+    function Time.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Time.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Time.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Time
+end
+
+-- Module: Home/Providers/Uptime
+__modules["Home/Providers/Uptime"] = function()
+    
+    -- AstralFlow UI | Home/Providers/Uptime.lua
+    -- Shared client-session elapsed time; unrelated to wall clock and UI lifetime.
+    local SharedSampler = __require("Home/Providers/SharedSampler")
+    local ProviderManager = __require("Home/ProviderManager")
+    local Uptime = {}
+    
+    export type Read = () -> number?
+    export type Schedule = (Delay: number, Callback: () -> ()) -> SharedSampler.Cleanup
+    local INTERVAL = 1
+    local MAX_SAFE_INTEGER = 9007199254740991
+    
+    function Uptime.Normalize(Value: any): number?
+        if type(Value) ~= "number" or Value ~= Value or Value < 0 or Value > MAX_SAFE_INTEGER then return nil end
+        return math.floor(Value)
+    end
+    
+    -- Duration, not a time of day: hours accumulate beyond 24.
+    function Uptime.Format(Value: any): string?
+        local Seconds = Uptime.Normalize(Value)
+        if Seconds == nil then return nil end
+        local Hours = math.floor(Seconds / 3600)
+        local Minutes = math.floor(Seconds % 3600 / 60)
+        return string.format("%02.0f:%02d:%02d", Hours, Minutes, Seconds % 60)
+    end
+    
+    local function ReadClock(): number
+        -- Roblox elapsed game time on the client, not wall clock or UI age.
+        return time()
+    end
+    
+    local function ScheduleTick(Delay: number, Callback: () -> ()): SharedSampler.Cleanup
+        local Pending: thread? = nil
+        Pending = task.delay(Delay, function()
+            Pending = nil
+            Callback()
+        end)
+        return function()
+            local Task = Pending
+            Pending = nil
+            if Task then task.cancel(Task) end
+        end
+    end
+    
+    -- One elapsed-time read per tick for all Uptime subscribers. Always sample
+    -- the actual session clock, not an incremented counter, so delayed ticks
+    -- and source teardown/restart never introduce drift or reset the duration.
+    function Uptime.NewSampler(ReadClockValue: Read?, Interval: number?, Scheduler: Schedule?): SharedSampler.SamplerObject
+        local ReadValue = ReadClockValue or ReadClock
+        local Period = if Interval == nil then INTERVAL else Interval
+        assert(type(Period) == "number" and Period >= 0.001 and Period < math.huge, "[AstralFlow] Invalid Uptime sample interval")
+        local ScheduleNext = Scheduler or ScheduleTick
+        return SharedSampler.new(function(C)
+            local Pending: SharedSampler.Cleanup? = nil
+            C.Defer(function()
+                local Cancel = Pending
+                Pending = nil
+                if Cancel then Cancel() end
+            end)
+            local function Tick()
+                Pending = nil
+                if not C.IsActive() then return end
+                local Ok, Raw = pcall(ReadValue)
+                if not C.IsActive() then return end
+                C.Publish(if Ok then Uptime.Normalize(Raw) else nil)
+                if not C.IsActive() then return end
+                local Scheduled, Cancel = pcall(ScheduleNext, Period, Tick)
+                if not Scheduled or type(Cancel) ~= "function" then
+                    warn("[AstralFlow] Home Uptime scheduler failed: " .. tostring(Cancel))
+                    C.Publish(nil)
+                    return
+                end
+                if C.IsActive() then Pending = Cancel else Cancel() end
+            end
+            Tick()
+        end)
+    end
+    
+    local Sampler = Uptime.NewSampler()
+    
+    function Uptime.Start(Context: ProviderManager.Context, Source: SharedSampler.SamplerObject?)
+        if not Context.IsActive() then return end
+        local Release = (Source or Sampler):Subscribe(function(Value)
+            Context.Publish(Value)
+        end)
+        Context.Defer(Release)
+    end
+    
+    function Uptime.GetSubscriberCount(): number return Sampler:GetSubscriberCount() end
+    function Uptime.IsRunning(): boolean return Sampler:IsRunning() end
+    
+    return Uptime
+end
+
+-- Module: Home/StatisticsGrid
+__modules["Home/StatisticsGrid"] = function()
+    
+    -- AstralFlow UI | Home/StatisticsGrid.lua
+    -- Ordered stat definitions and responsive row layout; no data collection.
+    
+    local Configuration = __require("Home/Configuration")
+    local InformationCard = __require("Home/InformationCard")
+    
+    local StatisticsGrid = {}
+    local GAP = 10
+    local TWO_COLUMN_WIDTH = 430
+    
+    local ICONS: {[string]: string} = {
+        FPS = "activity",
+        Ping = "wifi",
+        Executor = "terminal",
+        Game = "gamepad-2",
+        Region = "globe",
+        Time = "clock",
+        Players = "users",
+        Uptime = "timer",
+    }
+    table.freeze(ICONS)
+    
+    function StatisticsGrid.ConfigFor(Key: Configuration.Stat): InformationCard.Config
+        return {Title = Key, Icon = ICONS[Key]}
+    end
+    
+    -- Cards are already ordered by the dashboard registry. Both members of a row
+    -- share its tallest natural height; the last unpaired card spans the full row.
+    -- Width drives column choice only; height is intrinsic, never a Y scale.
+    function StatisticsGrid.Layout(Cards: {InformationCard.CardObject}, Width: number): (number, number)
+        local Columns = if Width >= TWO_COLUMN_WIDTH then 2 else 1
+        local Y = 0
+        local Count = #Cards
+        for First = 1, Count, Columns do
+            local Last = math.min(Count, First + Columns - 1)
+            local Paired = Last > First
+            local Height = 0
+            for Index = First, Last do
+                Height = math.max(Height, Cards[Index]:_getPreferredHeight())
+            end
+            for Index = First, Last do
+                local Card = Cards[Index]
+                local X = if Paired and Index ~= First then UDim.new(0.5, GAP / 2) else UDim.new(0, 0)
+                local CellWidth = if Paired then UDim.new(0.5, -GAP / 2) else UDim.new(1, 0)
+                Card.Root.Position = UDim2.new(X.Scale, X.Offset, 0, Y)
+                Card:_setGridSize(CellWidth, Height)
+            end
+            Y += Height
+            if Last < Count then Y += GAP end
+        end
+        return Y, Columns
+    end
+    
+    return StatisticsGrid
+end
+
+-- Module: Home/WelcomeBanner
+__modules["Home/WelcomeBanner"] = function()
+    
+    -- AstralFlow UI | Home/WelcomeBanner.lua
+    -- Local greeting and optional avatar; layout is measured, no provider tasks.
+    
+    local TextService = game:GetService("TextService")
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Configuration = __require("Home/Configuration")
+    local Icons = __require("Utilities/Icons")
+    local Identity = __require("Home/Providers/Identity")
+    
+    local WelcomeBanner = {}
+    WelcomeBanner.__index = WelcomeBanner
+    
+    export type BannerObject = typeof(setmetatable({} :: {
+        Root: Frame,
+        _title: TextLabel,
+        _greeting: TextLabel,
+        _accent: Frame,
+        _stroke: UIStroke,
+        _avatar: Frame,
+        _avatarStroke: UIStroke,
+        _headshot: ImageLabel,
+        _placeholder: ImageLabel,
+        _hasPlaceholder: boolean,
+        _showAvatar: boolean,
+        _anonymous: boolean,
+        _destroyed: boolean,
+        _lastWidth: number?,
+        _compact: boolean,
+        _height: number,
+    }, WelcomeBanner))
+    
+    local LEFT = 21
+    local RIGHT = 13
+    local INSET = 12
+    local GAP = 3
+    local MIN_TITLE = 25
+    local MIN_GREETING = 18
+    
+    local function Label(Parent: Frame, Name: string, Text: string, Font: Enum.Font, Size: number, Color: Color3): TextLabel
+        return UI.Create("TextLabel", {
+            Name = Name,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = Text,
+            Font = Font,
+            TextSize = Size,
+            TextColor3 = Color,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            TextWrapped = true,
+            RichText = false,
+        }, Parent) :: TextLabel
+    end
+    
+    local function Height(LabelObject: TextLabel, Width: number, Minimum: number): number
+        local Dimensions = TextService:GetTextSize(LabelObject.Text, LabelObject.TextSize, LabelObject.Font,
+            Vector2.new(Width, 100000))
+        return math.max(Minimum, math.ceil(Dimensions.Y) + 2)
+    end
+    
+    -- Called by the dashboard whenever its real content width changes.
+    -- No Y scale is used, so the measured height does not depend on itself.
+    function WelcomeBanner:_layout(Width: number): number
+        if self._destroyed then return 0 end
+        local Available = math.floor(if Width > 0 then Width else 260)
+        local Left = math.min(if self._compact then 20 else LEFT, math.max(0, Available - 1))
+        local Right = math.min(if self._compact then 11 else RIGHT, math.max(0, Available - Left - 1))
+        local InnerWidth = math.max(1, Available - Left - Right)
+        local AvatarSize = if self._compact then 40 else 44
+        local AvatarGap = 12
+        -- Reclaim all text width when the avatar is disabled or the panel is
+        -- exceptionally narrow. Ordinary phone widths still show the avatar.
+        local HasAvatar = self._showAvatar and InnerWidth >= AvatarSize + AvatarGap + 90
+        local TextLeft = Left + (if HasAvatar then AvatarSize + AvatarGap else 0)
+        local ContentWidth = math.max(1, Available - TextLeft - Right)
+        if self._lastWidth == Available then return self._height end
+        self._lastWidth = Available
+        local TitleHeight = Height(self._title, ContentWidth, MIN_TITLE)
+        local HasGreeting = self._greeting.Text ~= ""
+        local GreetingHeight = if HasGreeting then Height(self._greeting, ContentWidth, MIN_GREETING) else 0
+        local TextHeight = TitleHeight + (if HasGreeting then GAP + GreetingHeight else 0)
+        local InnerHeight = math.max(TextHeight, if HasAvatar then AvatarSize else 0)
+        local TextTop = INSET + math.floor((InnerHeight - TextHeight) / 2)
+        self._accent.Visible = Left >= 15
+        self._avatar.Visible = HasAvatar
+        self._avatar.Size = UDim2.fromOffset(AvatarSize, AvatarSize)
+        self._avatar.Position = UDim2.fromOffset(Left, INSET + math.floor((InnerHeight - AvatarSize) / 2))
+        self._title.Position = UDim2.fromOffset(TextLeft, TextTop)
+        self._title.Size = UDim2.new(1, -TextLeft - Right, 0, TitleHeight)
+        self._greeting.Position = UDim2.fromOffset(TextLeft, TextTop + TitleHeight + GAP)
+        self._greeting.Size = UDim2.new(1, -TextLeft - Right, 0, GreetingHeight)
+        self._greeting.Visible = HasGreeting
+        local Total = INSET * 2 + InnerHeight
+        self.Root.Size = UDim2.new(1, 0, 0, Total)
+        self._height = Total
+        return Total
+    end
+    
+    function WelcomeBanner:_setText(Welcome: string, Greeting: string)
+        if self._destroyed then return end
+        self._title.Text = Welcome .. Identity.GetName(self._anonymous)
+        self._greeting.Text = Greeting
+        self._lastWidth = nil
+    end
+    
+    function WelcomeBanner:_setCompact(Compact: boolean)
+        if self._destroyed or self._compact == Compact then return end
+        self._compact = Compact
+        self._title.TextSize = if Compact then 20 else 21
+        self._lastWidth = nil -- font and insets changed, even if width did not
+    end
+    
+    function WelcomeBanner:_applyTheme(Palette: Theme.Palette)
+        if self._destroyed then return end
+        self.Root.BackgroundColor3 = Palette.Surface:Lerp(Palette.Accent, 0.09)
+        self._stroke.Color = Palette.Border:Lerp(Palette.Accent, 0.20)
+        self._accent.BackgroundColor3 = Palette.Accent
+        self._title.TextColor3 = Palette.Text
+        self._greeting.TextColor3 = Palette.Muted
+        self._avatar.BackgroundColor3 = Palette.Input
+        self._avatarStroke.Color = Palette.Border:Lerp(Palette.Accent, 0.35)
+        self._placeholder.ImageColor3 = Palette.Accent
+        -- Never tint the actual profile image with the theme accent.
+        self._headshot.ImageColor3 = Color3.new(1, 1, 1)
+    end
+    
+    function WelcomeBanner:_setAvatar(Image: string?)
+        if self._destroyed then return end
+        -- Defense in depth: even an unexpected result cannot populate an
+        -- anonymous or avatar-disabled banner, not even in an invisible ImageLabel.
+        local Actual = if self._showAvatar and not self._anonymous and Identity.IsImage(Image) then Image else nil
+        self._headshot.Image = Actual or ""
+        self._headshot.Visible = Actual ~= nil
+        self._placeholder.Visible = Actual == nil and self._hasPlaceholder
+    end
+    
+    function WelcomeBanner.new(Parent: Frame, Palette: Theme.Palette, Settings: Configuration.Settings): BannerObject
+        local Root = UI.Create("Frame", {
+            Name = "WelcomeBanner",
+            Size = UDim2.new(1, 0, 0, 70),
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+        UI.Corner(Root, 9)
+        local Stroke = UI.Stroke(Root, Palette.Border, 1, 0.15)
+        local Accent = UI.Create("Frame", {
+            Name = "Accent",
+            Position = UDim2.fromOffset(10, INSET),
+            Size = UDim2.new(0, 3, 1, -INSET * 2),
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+        }, Root) :: Frame
+        UI.Corner(Accent, 2)
+        local Avatar = UI.Create("Frame", {
+            Name = "Avatar", BackgroundColor3 = Palette.Input, BorderSizePixel = 0,
+            Size = UDim2.fromOffset(44, 44), ClipsDescendants = true, Visible = false,
+        }, Root) :: Frame
+        UI.Corner(Avatar, 999)
+        local AvatarStroke = UI.Stroke(Avatar, Palette.Border, 1)
+        local Headshot = UI.Create("ImageLabel", {
+            Name = "Headshot", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            BorderSizePixel = 0, Image = "", ScaleType = Enum.ScaleType.Crop, Visible = false,
+        }, Avatar) :: ImageLabel
+        UI.Corner(Headshot, 999)
+        local Data = Icons.Get("user-round")
+        local Placeholder = UI.Create("ImageLabel", {
+            Name = "Placeholder", AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(24, 24),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+            Image = if Data then Data.Image else "",
+            ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero,
+            ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero,
+            Visible = Data ~= nil, ImageColor3 = Palette.Accent,
+        }, Avatar) :: ImageLabel
+        local Title = Label(Root, "Welcome", Settings.Welcome .. Identity.GetName(Settings.Anonymous), Enum.Font.GothamBold, 21, Palette.Text)
+        local Greeting = Label(Root, "Greeting", Settings.Greeting, Enum.Font.Gotham, 13, Palette.Muted)
+        local Self = setmetatable({
+            Root = Root, _title = Title, _greeting = Greeting,
+            _accent = Accent, _stroke = Stroke, _destroyed = false,
+            _avatar = Avatar, _avatarStroke = AvatarStroke, _headshot = Headshot,
+            _placeholder = Placeholder, _hasPlaceholder = Data ~= nil,
+            _showAvatar = Settings.ShowAvatar, _anonymous = Settings.Anonymous,
+            _lastWidth = nil :: number?, _height = 0, _compact = false,
+        }, WelcomeBanner)
+        Self:_applyTheme(Palette)
+        Self:_layout(Parent.AbsoluteSize.X)
+        return Self
+    end
+    
+    function WelcomeBanner:Destroy()
+        if self._destroyed then return end
+        self._destroyed = true
+        self._headshot.Image = ""
+        self._headshot.Visible = false
+        self.Root:Destroy()
+    end
+    
+    return WelcomeBanner
+end
+
+-- Module: Loading/Configuration
+__modules["Loading/Configuration"] = function()
+    
+    -- AstralFlow UI | Stage 12.6.2 | Loading configuration
+    local Configuration = {}
+    
+    export type Options = {
+        Title: string?,
+        Subtitle: string?,
+        Logo: string?,
+        Message: string?,
+        AutoComplete: boolean?,
+        MinimumDuration: number?,
+        Animations: boolean?,
+    }
+    export type Config = boolean | Options
+    export type Settings = {
+        Title: string,
+        Subtitle: string,
+        Logo: string?,
+        Message: string,
+        AutoComplete: boolean,
+        MinimumDuration: number,
+        Animations: boolean,
+    }
+    
+    local Fields = table.freeze({
+        Title = true, Subtitle = true, Logo = true, Message = true,
+        AutoComplete = true, MinimumDuration = true, Animations = true,
+    }) :: {[string]: boolean}
+    
+    function Configuration.Resolve(Value: Config?, WindowTitle: string?, WindowIcon: string?): Settings?
+        if Value == false then return nil end
+        assert(Value == nil or Value == true or type(Value) == "table",
+            "[AstralFlow] Loading must be a boolean or table")
+        local Options: Options = if type(Value) == "table" then Value else {}
+        for Key in pairs(Options) do
+            assert(type(Key) == "string" and Fields[Key], "[AstralFlow] Unknown Loading option: " .. tostring(Key))
+        end
+        for _, Key in {"Title", "Subtitle", "Logo", "Message"} do
+            local Field = (Options :: any)[Key]
+            assert(Field == nil or type(Field) == "string", "[AstralFlow] Loading " .. Key .. " must be a string")
+        end
+        for _, Key in {"AutoComplete", "Animations"} do
+            local Field = (Options :: any)[Key]
+            assert(Field == nil or type(Field) == "boolean", "[AstralFlow] Loading " .. Key .. " must be a boolean")
+        end
+        local Duration = if Options.MinimumDuration == nil then 0.8 else Options.MinimumDuration
+        assert(type(Duration) == "number" and Duration >= 0 and Duration < math.huge,
+            "[AstralFlow] Loading MinimumDuration must be a finite nonnegative number")
+        return {
+            Title = Options.Title or WindowTitle or "AstralFlow UI",
+            Subtitle = Options.Subtitle or "Preparing your workspace",
+            Logo = if Options.Logo == nil then WindowIcon else Options.Logo,
+            Message = Options.Message or "Initializing...",
+            AutoComplete = Options.AutoComplete ~= false,
+            MinimumDuration = Duration,
+            Animations = Options.Animations ~= false,
+        }
+    end
+    
+    return Configuration
+end
+
+-- Module: Loading/LoadingScreen
+__modules["Loading/LoadingScreen"] = function()
+    
+    -- AstralFlow UI | Stage 12.6.7 | Loading handoff and owner lifecycle
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
+    local Animation = __require("Utilities/Tween")
+    local Configuration = __require("Loading/Configuration")
+    
+    local LoadingScreen = {}
+    LoadingScreen.__index = LoadingScreen
+    
+    local ENTER_DURATION = 0.18
+    local EXIT_DURATION = 0.16
+    local FILL_DURATION = 0.20
+    local MOTION_OFFSET = 8
+    local ENTER_INFO = TweenInfo.new(ENTER_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local EXIT_INFO = TweenInfo.new(EXIT_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    local FILL_INFO = TweenInfo.new(FILL_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    
+    type MotionPhase = "Entering" | "Visible" | "Exiting" | "Disposed"
+    
+    -- The public handle deliberately exposes no GUI, progress, message or disposal methods.
+    export type PublicObject = {
+        Complete: (PublicObject) -> boolean,
+        IsComplete: (PublicObject) -> boolean,
+    }
+    
+    export type State = "Loading" | "Completing" | "Completed" | "Destroyed"
+    export type LoadingObject = typeof(setmetatable({} :: {
+        Root: Frame?,
+        _publicHandle: PublicObject?,
+        _status: TextLabel?,
+        _message: string,
+        _progressTrack: Frame?,
+        _progressFill: Frame?,
+        _fillConnection: RBXScriptConnection?,
+        _motionValue: NumberValue?,
+        _motionConnection: RBXScriptConnection?,
+        _motionPhase: MotionPhase,
+        _progressSegment: Frame?,
+        _percentageLabel: TextLabel?,
+        _percentage: number,
+        _indeterminate: boolean,
+        _title: TextLabel?,
+        _subtitle: TextLabel?,
+        _logoBadge: Frame?,
+        _logo: ImageLabel?,
+        _logoStroke: UIStroke?,
+        _logoIsLucide: boolean,
+        _viewportScale: UIScale?,
+        _viewportConnection: RBXScriptConnection?,
+        _stroke: UIStroke?,
+        _settings: Configuration.Settings,
+        _state: State,
+        _startedAt: number,
+        _completionTask: thread?,
+        _onCompleted: (() -> ())?,
+        _onAborted: (() -> ())?,
+        _rootConnection: RBXScriptConnection?,
+        _parentConnection: RBXScriptConnection?,
+        _ownerGui: ScreenGui?,
+    }, LoadingScreen))
+    
+    -- Preserve the caller's exact message for readback, but keep the visual
+    -- status on one line. Empty/whitespace-only messages hide the label;
+    -- its row remains reserved to avoid moving the progress track on updates.
+    local function SingleLine(Message: string): string
+        local Text = string.gsub(Message, "[\r\n\t]+", " ")
+        return Text
+    end
+    
+    function LoadingScreen:_getMessage(): string
+        return self._message
+    end
+    
+    function LoadingScreen:_setMessage(Message: string): boolean
+        if self._state ~= "Loading" then return false end
+        assert(type(Message) == "string", "[AstralFlow] Loading Message must be a string")
+        if self._message == Message then return false end
+        self._message = Message
+        local Status = self._status
+        if Status then
+            Status.Text = SingleLine(Message)
+            Status.Visible = string.find(Message, "%S") ~= nil
+        end
+        return true
+    end
+    
+    function LoadingScreen:_applyTheme(Palette: Theme.Palette)
+        if self.Root then self.Root.BackgroundColor3 = Palette.Surface end
+        if self._status then self._status.TextColor3 = Palette.Text end
+        if self._progressTrack then self._progressTrack.BackgroundColor3 = Palette.Input end
+        if self._progressFill then self._progressFill.BackgroundColor3 = Palette.Accent end
+        if self._progressSegment then self._progressSegment.BackgroundColor3 = Palette.Accent end
+        if self._percentageLabel then self._percentageLabel.TextColor3 = Palette.Accent end
+        if self._title then self._title.TextColor3 = Palette.Text end
+        if self._subtitle then self._subtitle.TextColor3 = Palette.Muted end
+        if self._logoBadge then self._logoBadge.BackgroundColor3 = Palette.Input end
+        if self._logoStroke then self._logoStroke.Color = Palette.Accent:Lerp(Palette.Border, 0.65) end
+        if self._logo then
+            self._logo.ImageColor3 = if self._logoIsLucide then Palette.Accent else Color3.new(1, 1, 1)
+        end
+        if self._stroke then self._stroke.Color = Palette.Accent:Lerp(Palette.Border, 0.7) end
+    end
+    
+    -- Animate a single alpha value, leaving viewport sizing, colors and
+    -- progress geometry under their respective owners. No CanvasGroup or
+    -- additional ScreenGui is needed, and the motion never changes hit policy.
+    function LoadingScreen:_applyMotion()
+        local Driver, Root = self._motionValue, self.Root
+        if not Driver or not Root or not self:_isLoading() then return end
+        local Alpha = math.clamp(Driver.Value, 0, 1)
+        local Fade = 1 - Alpha
+        Root.Position = UDim2.new(0.5, 0, 0.5, math.round(MOTION_OFFSET * Fade))
+        Root.BackgroundTransparency = Fade
+        if self._stroke then self._stroke.Transparency = 1 - 0.76 * Alpha end
+        if self._logoBadge then self._logoBadge.BackgroundTransparency = Fade end
+        if self._logoStroke then self._logoStroke.Transparency = 1 - 0.8 * Alpha end
+        if self._logo then self._logo.ImageTransparency = Fade end
+        if self._title then self._title.TextTransparency = Fade end
+        if self._subtitle then self._subtitle.TextTransparency = Fade end
+        if self._status then self._status.TextTransparency = Fade end
+        if self._percentageLabel then self._percentageLabel.TextTransparency = Fade end
+        if self._progressTrack then self._progressTrack.BackgroundTransparency = Fade end
+        if self._progressFill then self._progressFill.BackgroundTransparency = Fade end
+        if self._progressSegment then self._progressSegment.BackgroundTransparency = Fade end
+        if Alpha >= 1 and self._motionPhase == "Entering" then
+            self._motionPhase = "Visible"
+        end
+    end
+    
+    -- Logical progress is independent of the visual mode. No timer invents a
+    -- percentage: the owning window signals completion once startup is ready.
+    function LoadingScreen:_getProgress(): number
+        return self._percentage / 100
+    end
+    
+    function LoadingScreen:_getPercentage(): number
+        return self._percentage
+    end
+    
+    function LoadingScreen:_isIndeterminate(): boolean
+        return self._state == "Loading" and self._indeterminate
+    end
+    
+    function LoadingScreen:_refreshProgress(AnimateFill: boolean?)
+        local Fill, Segment, Display, Status = self._progressFill, self._progressSegment, self._percentageLabel, self._status
+        if not Fill or not Segment or not Display or not Status then return end
+        local Fraction = self:_getProgress()
+        local Goal = UDim2.fromScale(Fraction, 1)
+        if AnimateFill and self._settings.Animations and not self._indeterminate and Fill.Size ~= Goal then
+            Fill.Visible = true
+            Animation.Play(Fill, {Size = Goal}, FILL_INFO)
+        else
+            Animation.Cancel(Fill)
+            Fill.Size = Goal
+            Fill.Visible = not self._indeterminate and Fraction > 0
+        end
+        Display.Text = tostring(math.floor(self._percentage)) .. "%"
+        Display.Visible = not self._indeterminate
+        Status.Size = UDim2.new(1, if self._indeterminate then -40 else -104, 0, 22)
+        Segment.Visible = self._indeterminate
+        if self._indeterminate then
+            if self._settings.Animations then
+                if not Animation.IsAnimating(Segment) then
+                    Segment.Position = UDim2.fromScale(-0.3, 0)
+                    Animation.Play(Segment, {Position = UDim2.fromScale(1, 0)},
+                        TweenInfo.new(1.4, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, false))
+                end
+            else
+                Animation.Cancel(Segment)
+                Segment.Position = UDim2.fromScale(0.35, 0)
+            end
+        else
+            Animation.Cancel(Segment)
+            Segment.Position = UDim2.fromScale(0.35, 0)
+        end
+    end
+    
+    function LoadingScreen:_setPercentage(Value: number): boolean
+        if self._state ~= "Loading" then return false end
+        assert(type(Value) == "number" and Value == Value and math.abs(Value) < math.huge,
+            "[AstralFlow] Loading percentage must be a finite number")
+        local Percentage = math.clamp(Value, 0, 100)
+        if self._percentage == Percentage and not self._indeterminate then return false end
+        local WasIndeterminate = self._indeterminate
+        self._percentage = Percentage
+        self._indeterminate = false
+        self:_refreshProgress(not WasIndeterminate)
+        return true
+    end
+    
+    function LoadingScreen:_setIndeterminate(Value: boolean): boolean
+        if self._state ~= "Loading" then return false end
+        assert(type(Value) == "boolean", "[AstralFlow] Loading Indeterminate must be a boolean")
+        if self._indeterminate == Value then return false end
+        self._indeterminate = Value
+        self:_refreshProgress()
+        return true
+    end
+    
+    function LoadingScreen:_getState(): State
+        return self._state
+    end
+    
+    function LoadingScreen:_isLoading(): boolean
+        return self._state == "Loading" or self._state == "Completing"
+    end
+    
+    function LoadingScreen:IsComplete(): boolean
+        return self._state == "Completed"
+    end
+    
+    -- Cache a frozen per-controller handle so repeated access is stable. No
+    -- controller fields or internal mutators are exposed through this surface.
+    function LoadingScreen:_getPublicHandle(): PublicObject
+        local Existing = self._publicHandle
+        if Existing then return Existing end
+        local Handle: PublicObject = {
+            Complete = function(_Handle: PublicObject): boolean
+                return self:Complete()
+            end,
+            IsComplete = function(_Handle: PublicObject): boolean
+                return self:IsComplete()
+            end,
+        }
+        self._publicHandle = table.freeze(Handle)
+        return Handle
+    end
+    
+    function LoadingScreen:_removeVisual()
+        local Connection = self._rootConnection
+        self._rootConnection = nil
+        if Connection then Connection:Disconnect() end
+        local ParentConnection = self._parentConnection
+        self._parentConnection = nil
+        if ParentConnection then ParentConnection:Disconnect() end
+        self._ownerGui = nil
+        local ViewportConnection = self._viewportConnection
+        self._viewportConnection = nil
+        if ViewportConnection then ViewportConnection:Disconnect() end
+        local MotionConnection, FillConnection = self._motionConnection, self._fillConnection
+        self._motionConnection, self._fillConnection = nil, nil
+        if MotionConnection then MotionConnection:Disconnect() end
+        if FillConnection then FillConnection:Disconnect() end
+        local Motion, Fill, Segment = self._motionValue, self._progressFill, self._progressSegment
+        if Motion then Animation.Cancel(Motion) end
+        if Fill then Animation.Cancel(Fill) end
+        if Segment then Animation.Cancel(Segment) end
+        self._motionValue = nil
+        self._motionPhase = "Disposed"
+        local Root = self.Root
+        self._progressTrack, self._progressFill, self._progressSegment, self._percentageLabel = nil, nil, nil, nil
+        self.Root, self._status, self._stroke = nil, nil, nil
+        self._title, self._subtitle = nil, nil
+        self._logo, self._logoBadge, self._logoStroke = nil, nil, nil
+        self._viewportScale = nil
+        if Root then Root:Destroy() end
+    end
+    
+    -- Completion is kept in the Completing state through both the minimum
+    -- display duration and the exit motion. The owner is revealed only once.
+    function LoadingScreen:_hasOwner(): boolean
+        local Root, Gui = self.Root, self._ownerGui
+        return Root ~= nil and Gui ~= nil and Gui.Parent ~= nil and Root.Parent == Gui
+    end
+    
+    function LoadingScreen:_finishCompletion()
+        if self._state ~= "Completing" then return end
+        if not self:_hasOwner() then
+            self:_destroy()
+            return
+        end
+        self._state = "Completed"
+        local Complete = self._onCompleted
+        self._onCompleted, self._onAborted = nil, nil
+        self:_removeVisual()
+        if Complete then Complete() end
+    end
+    
+    function LoadingScreen:_beginExit()
+        if self._state ~= "Completing" then return end
+        local Motion = self._motionValue
+        if not self:_hasOwner() or not Motion or not self._settings.Animations then
+            self:_finishCompletion()
+            return
+        end
+        self._motionPhase = "Exiting"
+        -- Replace any unfinished entrance tween, starting from its current alpha.
+        Animation.Play(Motion, {Value = 0}, EXIT_INFO)
+        self._completionTask = task.delay(EXIT_DURATION, function()
+            self._completionTask = nil
+            if self._state ~= "Completing" then return end
+            local CurrentMotion = self._motionValue
+            if CurrentMotion then
+                Animation.Cancel(CurrentMotion)
+                CurrentMotion.Value = 0
+                self:_applyMotion()
+            end
+            self:_finishCompletion()
+        end)
+    end
+    
+    function LoadingScreen:Complete(): boolean
+        if self._state ~= "Loading" then return false end
+        -- Real startup is already ready. Snap the terminal value (even if a
+        -- manual fill tween is running) rather than simulating extra progress.
+        self._percentage = 100
+        self._indeterminate = false
+        self:_refreshProgress(false)
+        self._state = "Completing"
+        local Minimum = self._settings.MinimumDuration
+        if self._settings.Animations then
+            Minimum = math.max(Minimum, ENTER_DURATION)
+        end
+        local Remaining = math.max(0, Minimum - (os.clock() - self._startedAt))
+        -- Keep completion deferred even with animations off and zero duration.
+        self._completionTask = task.delay(Remaining, function()
+            self._completionTask = nil
+            self:_beginExit()
+        end)
+        return true
+    end
+    
+    function LoadingScreen:_destroy()
+        if self._state == "Destroyed" then return end
+        local Abort = if self:_isLoading() then self._onAborted else nil
+        self._state = "Destroyed"
+        self._indeterminate = false
+        local Pending = self._completionTask
+        self._completionTask = nil
+        if Pending then task.cancel(Pending) end
+        self._onCompleted, self._onAborted = nil, nil
+        self:_removeVisual()
+        -- Active disposal is an abort, never a successful handoff.
+        if Abort then Abort() end
+    end
+    
+    function LoadingScreen.new(Parent: ScreenGui, Settings: Configuration.Settings, Palette: Theme.Palette,
+        OnCompleted: () -> (), OnAborted: () -> ()): LoadingObject
+        -- Assets are resolved locally through the same Lucide/custom-asset
+        -- utility as the window title icon. A missing logo is genuinely omitted.
+        local LogoData = Icons.Get(Settings.Logo)
+        local HasTitle = string.find(Settings.Title, "%S") ~= nil
+        local HasSubtitle = string.find(Settings.Subtitle, "%S") ~= nil
+        local LogoIsLucide = LogoData ~= nil and LogoData.ImageRectSize ~= Vector2.zero
+    
+        local Y = 20
+        local LogoY = Y
+        if LogoData then Y += 68 end
+        local TitleY = Y
+        if HasTitle then Y += 32 end
+        local SubtitleY = Y
+        if HasSubtitle then Y += 40 end
+        local StatusY = Y + 6
+        local TrackY = StatusY + 30
+        local Height = TrackY + 8 + 20
+    
+        local Root = UI.Create("Frame", {
+            Name = "LoadingScreen",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0.88, 0, 0, Height),
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+            Active = true,
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+        UI.Corner(Root, 12)
+        UI.Create("UISizeConstraint", {MaxSize = Vector2.new(420, Height)}, Root)
+        local Stroke = UI.Stroke(Root, Palette.Accent:Lerp(Palette.Border, 0.7), 1, 0.24)
+    
+        -- The card is width-responsive without changing text sizes on normal
+        -- mobile screens. Very short viewports scale the whole card to fit.
+        -- Entrance/exit offsets and transparency never alter this scale.
+        local ViewportScale = UI.Create("UIScale", {Name = "ViewportScale", Scale = 1}, Root) :: UIScale
+        local function FitHeight()
+            local Viewport = Parent.AbsoluteSize
+            if Viewport.Y > 0 then
+                ViewportScale.Scale = math.clamp((Viewport.Y - 24) / Height, 0.01, 1)
+            else
+                ViewportScale.Scale = 1
+            end
+        end
+    
+        local LogoBadge: Frame? = nil
+        local Logo: ImageLabel? = nil
+        local LogoStroke: UIStroke? = nil
+        if LogoData then
+            LogoBadge = UI.Create("Frame", {
+                Name = "LogoBadge",
+                AnchorPoint = Vector2.new(0.5, 0),
+                Position = UDim2.new(0.5, 0, 0, LogoY),
+                Size = UDim2.fromOffset(56, 56),
+                BackgroundColor3 = Palette.Input,
+                BorderSizePixel = 0,
+            }, Root) :: Frame
+            UI.Corner(LogoBadge, 14)
+            LogoStroke = UI.Stroke(LogoBadge, Palette.Accent:Lerp(Palette.Border, 0.65), 1, 0.2)
+            Logo = UI.Create("ImageLabel", {
+                Name = "Logo",
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(36, 36),
+                BackgroundTransparency = 1,
+                Image = LogoData.Image,
+                ImageRectSize = LogoData.ImageRectSize,
+                ImageRectOffset = LogoData.ImageRectOffset,
+                ImageColor3 = if LogoIsLucide then Palette.Accent else Color3.new(1, 1, 1),
+                ScaleType = Enum.ScaleType.Fit,
+            }, LogoBadge) :: ImageLabel
+        end
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, TitleY),
+            Size = UDim2.new(1, -40, 0, 28),
+            BackgroundTransparency = 1,
+            Text = Settings.Title,
+            TextColor3 = Palette.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 22,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+            Visible = HasTitle,
+        }, Root) :: TextLabel
+        local Subtitle = UI.Create("TextLabel", {
+            Name = "Subtitle",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, SubtitleY),
+            Size = UDim2.new(1, -40, 0, 36),
+            BackgroundTransparency = 1,
+            Text = Settings.Subtitle,
+            TextColor3 = Palette.Muted,
+            Font = Enum.Font.Gotham,
+            TextSize = 14,
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            RichText = false,
+            Visible = HasSubtitle,
+        }, Root) :: TextLabel
+        -- Status is literal, single-line, and independent of the progress value.
+        local Status = UI.Create("TextLabel", {
+            Name = "Status",
+            AnchorPoint = Vector2.zero,
+            Position = UDim2.new(0, 20, 0, StatusY),
+            Size = UDim2.new(1, -104, 0, 22),
+            BackgroundTransparency = 1,
+            Text = SingleLine(Settings.Message),
+            Visible = string.find(Settings.Message, "%S") ~= nil,
+            TextWrapped = false,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextColor3 = Palette.Text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+        }, Root) :: TextLabel
+        local PercentageLabel = UI.Create("TextLabel", {
+            Name = "Percentage",
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -20, 0, StatusY),
+            Size = UDim2.fromOffset(56, 22),
+            BackgroundTransparency = 1,
+            Text = "0%",
+            TextColor3 = Palette.Accent,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+            Visible = not Settings.AutoComplete,
+        }, Root) :: TextLabel
+        local Track = UI.Create("Frame", {
+            Name = "ProgressTrack",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, TrackY),
+            Size = UDim2.new(1, -40, 0, 8),
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, Root) :: Frame
+        UI.Corner(Track, 4)
+        local Fill = UI.Create("Frame", {
+            Name = "Fill",
+            Size = UDim2.fromScale(0, 1),
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+            Visible = false,
+        }, Track) :: Frame
+        UI.Corner(Fill, 4)
+        local Segment = UI.Create("Frame", {
+            Name = "Indeterminate",
+            Position = UDim2.fromScale(0.35, 0),
+            Size = UDim2.fromScale(0.3, 1),
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+            Visible = Settings.AutoComplete,
+        }, Track) :: Frame
+        UI.Corner(Segment, 4)
+    
+        local MotionValue: NumberValue? = nil
+        if Settings.Animations then
+            MotionValue = UI.Create("NumberValue", {Name = "MotionAlpha", Value = 0}, Root) :: NumberValue
+        end
+    
+        FitHeight()
+        local Self = setmetatable({
+            _publicHandle = nil :: PublicObject?,
+            Root = Root, _status = Status, _stroke = Stroke, _message = Settings.Message,
+            _progressTrack = Track, _progressFill = Fill, _progressSegment = Segment, _percentageLabel = PercentageLabel,
+            _percentage = 0, _indeterminate = Settings.AutoComplete,
+            _motionValue = MotionValue, _motionConnection = nil :: RBXScriptConnection?,
+            _motionPhase = (if MotionValue then "Entering" else "Visible") :: MotionPhase,
+            _fillConnection = nil :: RBXScriptConnection?,
+            _title = Title, _subtitle = Subtitle,
+            _logoBadge = LogoBadge, _logo = Logo, _logoStroke = LogoStroke,
+            _logoIsLucide = LogoIsLucide, _viewportScale = ViewportScale,
+            _viewportConnection = nil :: RBXScriptConnection?,
+            _settings = table.clone(Settings), _state = "Loading" :: State,
+            _startedAt = os.clock(), _completionTask = nil :: thread?,
+            _onCompleted = OnCompleted, _onAborted = OnAborted,
+            _rootConnection = nil :: RBXScriptConnection?,
+            _parentConnection = nil :: RBXScriptConnection?,
+            _ownerGui = Parent,
+        }, LoadingScreen) :: any
+        Self._viewportConnection = Parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if Self:_isLoading() then FitHeight() end
+        end)
+        Self._rootConnection = Root.Destroying:Connect(function()
+            if not Self:_isLoading() then return end
+            -- Do not recursively destroy the instance already being destroyed.
+            Self.Root, Self._status, Self._stroke = nil, nil, nil
+            Self:_destroy()
+        end)
+        Self._parentConnection = Root:GetPropertyChangedSignal("Parent"):Connect(function()
+            if Self:_isLoading() and not Self:_hasOwner() then Self:_destroy() end
+        end)
+        -- The size listener only hides a fill once the latest zero target is
+        -- reached. It does not schedule callbacks that could outlive retargeting.
+        Self._fillConnection = Fill:GetPropertyChangedSignal("Size"):Connect(function()
+            if Self:_isLoading() and not Self._indeterminate and Self._percentage == 0
+                and Fill.Size.X.Scale <= 0 and Fill.Size.X.Offset == 0 then
+                Fill.Visible = false
+            end
+        end)
+        Self:_refreshProgress(false)
+        if MotionValue then
+            Self._motionConnection = MotionValue:GetPropertyChangedSignal("Value"):Connect(function()
+                Self:_applyMotion()
+            end)
+            Self:_applyMotion()
+            Animation.Play(MotionValue, {Value = 1}, ENTER_INFO)
+        end
+        return Self
+    end
+    
+    return LoadingScreen
 end
 
 -- Module: Overlays/Dialog
@@ -19721,6 +24896,17 @@ __modules["init"] = function()
     
     export type WindowConfig = Window.Config
     export type WindowObject = Window.WindowObject
+    export type LoadingConfig = Window.LoadingConfig
+    export type LoadingOptions = Window.LoadingOptions
+    export type LoadingObject = Window.LoadingObject
+    export type HomeConfig = Window.HomeConfig
+    export type HomeOptions = Window.HomeOptions
+    export type HomeSettings = Window.HomeSettings
+    export type HomeStat = Window.HomeStat
+    export type HomePageConfig = Window.HomePageConfig
+    export type HomeEntryConfig = Window.HomeEntryConfig
+    export type HomeTabConfig = Window.HomeTabConfig
+    export type HomeTabOptions = Window.HomeTabOptions
     export type FloatingToggleConfig = Window.FloatingToggleConfig
     export type FloatingToggleOptions = Window.FloatingToggleOptions
     export type FloatingToggleSettings = Window.FloatingToggleSettings
@@ -19790,7 +24976,7 @@ __modules["init"] = function()
         end
     
         local Object = Window.new(Settings, SharedNotificationAPI)
-        if Generation ~= DestroyGeneration or DestroyingAll then
+        if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
             Object:Close()
             error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
         end
@@ -19810,8 +24996,16 @@ __modules["init"] = function()
             self:SetMaxVisibleNotifications(RequestedCapacity)
         end
     
+        if Generation ~= DestroyGeneration or DestroyingAll or not Object:_finishStartup() then
+            Object:Close()
+            error("[AstralFlow] Window creation was interrupted before startup completed", 2)
+        end
+    
         return Object
     end
+    
+    -- Short factory alias: same implementation and return type.
+    Library.Window = Library.CreateWindow
     
     function Library:GetWindows(): { WindowObject }
         CleanupWindows()

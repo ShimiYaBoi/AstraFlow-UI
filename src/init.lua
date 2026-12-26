@@ -24,6 +24,17 @@ export type KeybindConflict = KeybindManager.Conflict
 
 export type WindowConfig = Window.Config
 export type WindowObject = Window.WindowObject
+export type LoadingConfig = Window.LoadingConfig
+export type LoadingOptions = Window.LoadingOptions
+export type LoadingObject = Window.LoadingObject
+export type HomeConfig = Window.HomeConfig
+export type HomeOptions = Window.HomeOptions
+export type HomeSettings = Window.HomeSettings
+export type HomeStat = Window.HomeStat
+export type HomePageConfig = Window.HomePageConfig
+export type HomeEntryConfig = Window.HomeEntryConfig
+export type HomeTabConfig = Window.HomeTabConfig
+export type HomeTabOptions = Window.HomeTabOptions
 export type FloatingToggleConfig = Window.FloatingToggleConfig
 export type FloatingToggleOptions = Window.FloatingToggleOptions
 export type FloatingToggleSettings = Window.FloatingToggleSettings
@@ -93,7 +104,7 @@ function Library:CreateWindow(
     end
 
     local Object = Window.new(Settings, SharedNotificationAPI)
-    if Generation ~= DestroyGeneration or DestroyingAll then
+    if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
         Object:Close()
         error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
     end
@@ -113,8 +124,16 @@ function Library:CreateWindow(
         self:SetMaxVisibleNotifications(RequestedCapacity)
     end
 
+    if Generation ~= DestroyGeneration or DestroyingAll or not Object:_finishStartup() then
+        Object:Close()
+        error("[AstralFlow] Window creation was interrupted before startup completed", 2)
+    end
+
     return Object
 end
+
+-- Short factory alias: same implementation and return type.
+Library.Window = Library.CreateWindow
 
 function Library:GetWindows(): { WindowObject }
     CleanupWindows()

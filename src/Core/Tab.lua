@@ -7,6 +7,7 @@ local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Section = require(script.Parent.Section)
+local ComponentFactory = require(script.Parent.ComponentFactory)
 
 local Tab = {}
 Tab.__index = Tab
@@ -18,15 +19,39 @@ export type Config = {
 
 export type SectionConfig = Section.Config
 export type SectionObject = Section.SectionObject
+export type ComponentObject = ComponentFactory.ComponentObject
+export type ButtonConfig = ComponentFactory.ButtonConfig
+export type ButtonObject = ComponentFactory.ButtonObject
+export type ToggleConfig = ComponentFactory.ToggleConfig
+export type ToggleObject = ComponentFactory.ToggleObject
+export type SliderConfig = ComponentFactory.SliderConfig
+export type SliderObject = ComponentFactory.SliderObject
+export type InputConfig = ComponentFactory.InputConfig
+export type InputObject = ComponentFactory.InputObject
+export type DropdownConfig = ComponentFactory.DropdownConfig
+export type DropdownObject = ComponentFactory.DropdownObject
+export type LabelConfig = ComponentFactory.LabelConfig
+export type LabelObject = ComponentFactory.LabelObject
+export type ParagraphConfig = ComponentFactory.ParagraphConfig
+export type ParagraphObject = ComponentFactory.ParagraphObject
+export type DividerConfig = ComponentFactory.DividerConfig
+export type DividerObject = ComponentFactory.DividerObject
+export type KeybindConfig = ComponentFactory.KeybindConfig
+export type KeybindObject = ComponentFactory.KeybindObject
+export type ColorPickerConfig = ComponentFactory.ColorPickerConfig
+export type ColorPickerObject = ComponentFactory.ColorPickerObject
+export type ProgressBarConfig = ComponentFactory.ProgressBarConfig
+export type ProgressBarObject = ComponentFactory.ProgressBarObject
 
 export type TabObject = typeof(setmetatable({} :: {
     Name: string,
     Icon: string?,
-    Button: TextButton,
+    NavigationButton: TextButton,
     Page: ScrollingFrame,
     IsSelected: boolean,
 
     _label: TextLabel,
+    _description: TextLabel?,
     _icon: ImageLabel,
     _indicator: Frame,
     _compact: boolean,
@@ -35,8 +60,14 @@ export type TabObject = typeof(setmetatable({} :: {
     _palette: Theme.Palette,
     _connections: { RBXScriptConnection },
     _sections: { SectionObject },
-    _nextSectionOrder: number,
+    _components: { ComponentObject },
+    _componentParent: Instance,
+    _componentOwnerKind: string,
+    _nextContentOrder: number,
     _onDestroyed: (() -> ())?,
+    _onDispose: (() -> ())?,
+    _onThemeChanged: ((Theme.Palette) -> ())?,
+    _onSelectionChanged: ((boolean) -> ())?,
 }, Tab))
 
 function Tab.new(
@@ -166,11 +197,12 @@ function Tab.new(
         Name = Config.Name,
         Icon = Config.Icon,
 
-        Button = Button,
+        NavigationButton = Button,
         Page = Page,
         IsSelected = false,
 
         _label = Label,
+        _description = nil :: TextLabel?,
         _icon = Icon,
         _indicator = Indicator,
         _compact = false,
@@ -179,8 +211,14 @@ function Tab.new(
         _palette = Palette,
         _connections = {} :: { RBXScriptConnection },
         _sections = {} :: { SectionObject },
-        _nextSectionOrder = 0,
+        _components = {} :: { ComponentObject },
+        _componentParent = Page :: Instance,
+        _componentOwnerKind = "tab",
+        _nextContentOrder = 0,
         _onDestroyed = nil :: (() -> ())?,
+        _onDispose = nil :: (() -> ())?,
+        _onThemeChanged = nil :: ((Theme.Palette) -> ())?,
+        _onSelectionChanged = nil :: ((boolean) -> ())?,
     }, Tab)
 
     table.insert(
@@ -208,6 +246,72 @@ function Tab.new(
     return Self
 end
 
+-- Optional second line used by the built-in home tab only. Ordinary tabs
+-- keep their exact existing dimensions, label positions and instance tree.
+function Tab:_layoutLabels()
+    local Left = if self._icon.Visible then 42 else 15
+    local Description = self._description
+    if Description then
+        self._label.Position = UDim2.new(0, Left, 0.5, -17)
+        self._label.Size = UDim2.new(1, -Left - 8, 0, 17)
+        Description.Position = UDim2.new(0, Left, 0.5, 0)
+        Description.Size = UDim2.new(1, -Left - 8, 0, 14)
+    else
+        self._label.Position = UDim2.fromOffset(Left, 0)
+        self._label.Size = UDim2.new(1, -Left - 8, 1, 0)
+    end
+end
+
+-- Internal metadata changes preserve page, registry identity and selection.
+function Tab:_setName(Name: string)
+    if self._destroyed then return end
+    self.Name = Name
+    self.NavigationButton.Name = Name .. "Tab"
+    self.Page.Name = Name .. "Page"
+    self._label.Text = Name
+end
+
+function Tab:_setIcon(Name: string)
+    if self._destroyed then return end
+    local Data = Icons.Get(Name)
+    self.Icon = Name
+    self._icon.Image = if Data then Data.Image else ""
+    self._icon.ImageRectSize = if Data then Data.ImageRectSize else Vector2.zero
+    self._icon.ImageRectOffset = if Data then Data.ImageRectOffset else Vector2.zero
+    self._icon.Visible = Data ~= nil
+    self:_layoutLabels()
+    self:_updateVisual(false)
+end
+
+function Tab:_setDescription(Text: string)
+    if self._destroyed then return end
+    local Description = self._description
+    if Text == "" then
+        if Description then
+            self._description = nil
+            Animation.Cancel(Description)
+            Description:Destroy()
+        end
+    else
+        if not Description then
+            Description = UI.Create("TextLabel", {
+                Name = "Description",
+                BackgroundTransparency = 1,
+                TextColor3 = self._palette.Muted,
+                TextSize = 11,
+                Font = Enum.Font.Gotham,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                RichText = false,
+                Active = false,
+            }, self.NavigationButton) :: TextLabel
+            self._description = Description
+        end
+        Description.Text = Text
+    end
+    self:_layoutLabels()
+end
+
 -- Reuse the existing button/page; changing navigation direction never
 -- recreates content or changes selection.
 function Tab:_setCompact(Compact: boolean, Width: number)
@@ -220,9 +324,10 @@ function Tab:_setCompact(Compact: boolean, Width: number)
         Padding.PaddingLeft, Padding.PaddingRight = Inset, Inset
         Padding.PaddingTop, Padding.PaddingBottom = Inset, Inset
     end
-    self.Button.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
+    self.NavigationButton.Size = if Compact then UDim2.fromOffset(Width, 44) else UDim2.new(1, 0, 0, 38)
     self._indicator.AnchorPoint = if Compact then Vector2.new(0.5, 1) else Vector2.new(0, 0.5)
     self._indicator.Position = if Compact then UDim2.new(0.5, 0, 1, -3) else UDim2.new(0, 3, 0.5, 0)
+    self:_layoutLabels()
     self:_updateVisual(false)
 end
 
@@ -266,7 +371,7 @@ function Tab:_updateVisual(Animated: boolean)
         end
     end
 
-    Apply(self.Button, {
+    Apply(self.NavigationButton, {
         BackgroundColor3 = BackgroundColor,
         BackgroundTransparency = BackgroundTransparency,
     })
@@ -278,6 +383,11 @@ function Tab:_updateVisual(Animated: boolean)
     Apply(self._icon, {
         ImageColor3 = IconColor,
     })
+
+    local Description = self._description
+    if Description then
+        Apply(Description, {TextColor3 = Palette.Muted})
+    end
 
     Apply(self._indicator, {
         BackgroundColor3 = Palette.Accent,
@@ -304,6 +414,11 @@ function Tab:_applyTheme(Palette: Theme.Palette)
     for _, Object in self._sections do
         Object:_applyTheme(Palette)
     end
+    for _, Object in table.clone(self._components) do
+        if not Object:IsDestroyed() then Object:_applyTheme(Palette) end
+    end
+    local OnThemeChanged = self._onThemeChanged
+    if OnThemeChanged then OnThemeChanged(Palette) end
 end
 
 function Tab:_setSelected(
@@ -313,7 +428,8 @@ function Tab:_setSelected(
     if self._destroyed then return end
 
     self.IsSelected = Selected
-    self.Page.Visible = Selected
+    local OnSelectionChanged = self._onSelectionChanged
+    if OnSelectionChanged then OnSelectionChanged(Selected) else self.Page.Visible = Selected end
     self._palette = Palette
 
     self:_updateVisual(true)
@@ -348,13 +464,13 @@ function Tab:CreateSection(
         "[AstralFlow] Section already exists: " .. Config.Name
     )
 
-    self._nextSectionOrder += 1
+    self._nextContentOrder += 1
 
     local Object = Section.new(
         Config,
         self.Page,
         self._palette,
-        self._nextSectionOrder
+        self._nextContentOrder
     )
 
     table.insert(self._sections, Object)
@@ -365,6 +481,9 @@ function Tab:CreateSection(
 
     return Object
 end
+
+-- Short factory alias; sections retain their existing ownership.
+Tab.Section = Tab.CreateSection
 
 function Tab:GetSection(Name: string): SectionObject?
     self:_cleanupSections()
@@ -435,7 +554,101 @@ function Tab:ClearSections()
         Object:Destroy()
     end
 
-    self._nextSectionOrder = 0
+    if #self._sections == 0 and #self._components == 0 then
+        self._nextContentOrder = 0
+    end
+end
+
+-- Tab-owned components sit directly in Page, not in an invisible Section.
+-- The mixed section/component order is monotonic while either kind remains.
+function Tab:_isComponentHostDestroyed(): boolean
+    return self._destroyed
+end
+
+Tab.CreateButton = ComponentFactory.CreateButton
+Tab.Button = Tab.CreateButton
+Tab.CreateToggle = ComponentFactory.CreateToggle
+Tab.Toggle = Tab.CreateToggle
+Tab.CreateSlider = ComponentFactory.CreateSlider
+Tab.Slider = Tab.CreateSlider
+Tab.CreateInput = ComponentFactory.CreateInput
+Tab.Input = Tab.CreateInput
+Tab.CreateDropdown = ComponentFactory.CreateDropdown
+Tab.Dropdown = Tab.CreateDropdown
+Tab.CreateLabel = ComponentFactory.CreateLabel
+Tab.Label = Tab.CreateLabel
+Tab.CreateParagraph = ComponentFactory.CreateParagraph
+Tab.Paragraph = Tab.CreateParagraph
+Tab.CreateDivider = ComponentFactory.CreateDivider
+Tab.Divider = Tab.CreateDivider
+Tab.CreateKeybind = ComponentFactory.CreateKeybind
+Tab.Keybind = Tab.CreateKeybind
+Tab.CreateColorPicker = ComponentFactory.CreateColorPicker
+Tab.ColorPicker = Tab.CreateColorPicker
+Tab.CreateProgressBar = ComponentFactory.CreateProgressBar
+Tab.ProgressBar = Tab.CreateProgressBar
+
+function Tab:_registerComponent(Object: ComponentObject): ComponentObject
+    assert(not self._destroyed, "[AstralFlow] Cannot add a component to a destroyed tab")
+    assert(not Object:IsDestroyed(), "[AstralFlow] Cannot register a destroyed component")
+    assert(Object._onDestroyed == nil, "[AstralFlow] Component is already registered")
+    assert(Object.Root.Parent == self.Page, "[AstralFlow] Invalid component parent")
+
+    self._nextContentOrder += 1
+    Object.Root.LayoutOrder = self._nextContentOrder
+    table.insert(self._components, Object)
+    Object._onDestroyed = function()
+        self:_detachComponent(Object)
+    end
+    Object:_applyTheme(self._palette)
+    return Object
+end
+
+function Tab:_detachComponent(Object: ComponentObject)
+    local Index = table.find(self._components, Object)
+    if Index then table.remove(self._components, Index) end
+    Object._onDestroyed = nil
+end
+
+-- These methods intentionally inspect direct components only.
+-- Components within sections continue to belong to their respective sections.
+function Tab:GetComponent(Name: string): ComponentObject?
+    for _, Object in self._components do
+        if not Object:IsDestroyed() and Object:GetName() == Name then return Object end
+    end
+    return nil
+end
+
+function Tab:GetComponents(): { ComponentObject }
+    local Result: { ComponentObject } = {}
+    for _, Object in self._components do
+        if not Object:IsDestroyed() then table.insert(Result, Object) end
+    end
+    return Result
+end
+
+function Tab:GetComponentCount(): number
+    return #self:GetComponents()
+end
+
+function Tab:RemoveComponent(Target: string | ComponentObject): boolean
+    if self._destroyed then return false end
+    local Object = if type(Target) == "string" then self:GetComponent(Target) else Target
+    if not Object or Object:IsDestroyed() or not table.find(self._components, Object) then return false end
+    Object:Destroy()
+    return true
+end
+
+function Tab:ClearComponents()
+    local Snapshot = table.clone(self._components)
+    table.clear(self._components)
+    for _, Object in Snapshot do
+        Object._onDestroyed = nil
+        Object:Destroy()
+    end
+    if #self._sections == 0 and #self._components == 0 then
+        self._nextContentOrder = 0
+    end
 end
 
 function Tab:IsDestroyed(): boolean
@@ -449,21 +662,32 @@ function Tab:Destroy()
     self._destroyed = true
     self.IsSelected = false
 
+    local OnDispose = self._onDispose
+    self._onDispose = nil
+    self._onThemeChanged = nil
+    self._onSelectionChanged = nil
+    if OnDispose then OnDispose() end
+
     for _, Connection in self._connections do
         Connection:Disconnect()
     end
 
     table.clear(self._connections)
 
+    self:ClearComponents()
     self:ClearSections()
 
-    Animation.Cancel(self.Button)
+    Animation.Cancel(self.NavigationButton)
     Animation.Cancel(self._label)
+    if self._description then
+        Animation.Cancel(self._description)
+        self._description = nil
+    end
     Animation.Cancel(self._icon)
     Animation.Cancel(self._indicator)
     Animation.Cancel(self.Page)
 
-    self.Button:Destroy()
+    self.NavigationButton:Destroy()
     self.Page:Destroy()
 
     local OnDestroyed = self._onDestroyed

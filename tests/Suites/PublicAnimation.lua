@@ -177,7 +177,7 @@ return function(Context)
 				== (Target == Context.Settings)
 
 				and Near(
-					Target.Button.BackgroundTransparency,
+					Target.NavigationButton.BackgroundTransparency,
 					0
 				)
 		end, "Tab selection animation mismatch")

@@ -10,6 +10,9 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Theme = require(script.Parent.Theme)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Navigation = require(script.Parent.Navigation)
+local HomeTab = require(script.Parent.HomeTab)
+local LoadingConfiguration = require(script.Parent.Parent.Loading.Configuration)
+local LoadingScreen = require(script.Parent.Parent.Loading.LoadingScreen)
 local FloatingToggle = require(script.Parent.FloatingToggle)
 local KeybindValue = require(script.Parent.KeybindValue)
 local KeybindManager = require(script.Parent.KeybindManager)
@@ -32,11 +35,25 @@ export type Config = {
     MaxSize: Vector2?,
     Responsive: boolean?,
     FloatingToggle: FloatingToggle.Config?,
+    Home: HomeTab.Config?,
+    Loading: LoadingConfiguration.Config?,
+    HomeTab: HomeTab.Config?,
     Accent: Color3?,
     Theme: string?,
     MaxVisibleNotifications: number?,
 }
 
+export type LoadingConfig = LoadingConfiguration.Config
+export type LoadingOptions = LoadingConfiguration.Options
+export type LoadingObject = LoadingScreen.PublicObject
+export type HomeConfig = HomeTab.Config
+export type HomeOptions = HomeTab.Options
+export type HomeSettings = HomeTab.Settings
+export type HomeStat = HomeTab.Stat
+export type HomePageConfig = HomeTab.Page
+export type HomeEntryConfig = HomeTab.Entry
+export type HomeTabConfig = HomeTab.Config
+export type HomeTabOptions = HomeTab.Options
 export type FloatingToggleConfig = FloatingToggle.Config
 export type FloatingToggleOptions = FloatingToggle.Options
 export type FloatingToggleSettings = FloatingToggle.Settings
@@ -76,6 +93,10 @@ export type WindowObject = typeof(setmetatable({} :: {
     _responsive: boolean,
     _compact: boolean,
     _floatingToggle: FloatingToggle.FloatingToggleObject?,
+    _loading: LoadingScreen.LoadingObject?,
+    _loadingPending: boolean,
+    _startupReady: boolean,
+    _loadingConnections: {RBXScriptConnection},
     _floatingToggleSettings: FloatingToggle.Settings,
     _savedFloatingTogglePosition: Vector2?,
     _preferredNormalPosition: UDim2,
@@ -108,6 +129,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_hovered: { [TextButton]: boolean },
 	_body: Frame,
 	_navigation: NavigationObject,
+    _homeTab: HomeTab.HomeTabObject?,
 	_notificationAPI: NotificationAPI,
 	_activeDialog: DialogObject?,
 	_dialogTransition: boolean,
@@ -303,6 +325,9 @@ function Window:CreateTab(Config: TabConfig): TabObject
     return self._navigation:CreateTab(Config)
 end
 
+-- Short factory alias; retains normal navigation registration.
+Window.Tab = Window.CreateTab
+
 function Window:GetTab(Name: string): TabObject?
     return self._navigation:GetTab(Name)
 end
@@ -340,6 +365,118 @@ function Window:ClearTabs()
     if self.IsClosed then return end
 
     self._navigation:ClearTabs()
+end
+
+-- Home API. The Home tab is still owned by the normal navigation registry.
+-- These methods never create, resurrect, or show a window or a removed tab.
+function Window:GetHomeTab(): TabObject?
+    if self.IsClosed then return nil end
+    local Controller = self._homeTab
+    return if Controller then Controller:GetTab() else nil
+end
+
+function Window:HasHomeTab(): boolean
+    return self:GetHomeTab() ~= nil
+end
+
+function Window:SelectHomeTab(): boolean
+    local Object = self:GetHomeTab()
+    if not Object then return false end
+    self:SelectTab(Object)
+    return true
+end
+
+function Window:GetHomeConfig(): HomeSettings?
+    if self.IsClosed then return nil end
+    local Controller = self._homeTab
+    return if Controller then Controller:GetConfig() else nil
+end
+
+-- Home configuration setters are inert when Home is disabled or removed.
+function Window:_setHomeOption(Key: HomeTab.CustomizationKey, Value: string): boolean
+    if self.IsClosed then return false end
+    local Controller = self._homeTab
+    return if Controller then Controller:_setOption(Key, Value, self._navigation) else false
+end
+
+function Window:_getHomeOption(Key: HomeTab.CustomizationKey): string?
+    if self.IsClosed then return nil end
+    local Controller = self._homeTab
+    return if Controller then Controller:_getOption(Key) else nil
+end
+
+function Window:SetHomeName(Value: string): boolean
+    return self:_setHomeOption("Name", Value)
+end
+
+function Window:GetHomeName(): string?
+    return self:_getHomeOption("Name")
+end
+
+function Window:SetHomeDescription(Value: string): boolean
+    return self:_setHomeOption("Desc", Value)
+end
+
+function Window:GetHomeDescription(): string?
+    return self:_getHomeOption("Desc")
+end
+
+function Window:SetHomeIcon(Value: string): boolean
+    return self:_setHomeOption("Icon", Value)
+end
+
+function Window:GetHomeIcon(): string?
+    return self:_getHomeOption("Icon")
+end
+
+function Window:SetHomeWelcome(Value: string): boolean
+    return self:_setHomeOption("Welcome", Value)
+end
+
+function Window:GetHomeWelcome(): string?
+    return self:_getHomeOption("Welcome")
+end
+
+function Window:SetHomeGreeting(Value: string): boolean
+    return self:_setHomeOption("Greeting", Value)
+end
+
+function Window:GetHomeGreeting(): string?
+    return self:_getHomeOption("Greeting")
+end
+
+function Window:SetHomeSectionName(Value: string): boolean
+    return self:_setHomeOption("SectionName", Value)
+end
+
+function Window:GetHomeSectionName(): string?
+    return self:_getHomeOption("SectionName")
+end
+
+function Window:SetHomeTimeFormat(Value: string): boolean
+    return self:_setHomeOption("TimeFormat", Value)
+end
+
+function Window:GetHomeTimeFormat(): string?
+    return self:_getHomeOption("TimeFormat")
+end
+
+function Window:SetHomeStatVisible(Key: HomeStat, Visible: boolean): boolean
+    if self.IsClosed then return false end
+    local Controller = self._homeTab
+    return if Controller then Controller:_setStatVisible(Key, Visible) else false
+end
+
+function Window:IsHomeStatVisible(Key: HomeStat): boolean
+    if self.IsClosed then return false end
+    local Controller = self._homeTab
+    return if Controller then Controller:_isStatVisible(Key) else false
+end
+
+function Window:GetVisibleHomeStats(): {HomeStat}
+    if self.IsClosed then return {} end
+    local Controller = self._homeTab
+    return if Controller then Controller:_getVisibleStats() else {}
 end
 
 -- Dialog API
@@ -537,6 +674,7 @@ function Window:_applyTheme()
 
 	local palette = self._palette
     if self._floatingToggle then self._floatingToggle:SetPalette(palette) end
+    if self._loading then self._loading:_applyTheme(palette) end
 
     Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
 	Animation.Play(self.Root, {
@@ -638,6 +776,8 @@ end
 
 -- Floating-toggle settings are retained even when no pill is mounted.
 function Window:_mountFloatingToggle()
+    if self.IsClosed or self:_isLoading() then return end
+    if self._floatingToggle and not self._floatingToggle:IsDestroyed() then return end
     local Settings = table.clone(self._floatingToggleSettings)
     Settings.Enabled = true
     local Pill = FloatingToggle.new(self.Gui, Settings, self._palette,
@@ -657,6 +797,7 @@ function Window:_mountFloatingToggle()
 end
 
 function Window:IsFloatingToggleEnabled(): boolean
+    if self:_isLoading() then return self._floatingToggleSettings.Enabled end
     local Pill = self._floatingToggle
     return not self.IsClosed and Pill ~= nil and not Pill:IsDestroyed()
 end
@@ -671,6 +812,10 @@ function Window:SetFloatingToggleEnabled(Enabled: boolean): boolean
     if self.IsClosed then return false end
     assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Enabled must be a boolean")
     if self:IsFloatingToggleEnabled() == Enabled then return false end
+    if self:_isLoading() then
+        self._floatingToggleSettings.Enabled = Enabled
+        return true
+    end
     if Enabled then
         local Old = self._floatingToggle
         if Old then self._savedFloatingTogglePosition = Old._preferredPosition end
@@ -754,13 +899,85 @@ function Window:ResetFloatingTogglePosition(): boolean
     return true
 end
 
+-- A completed controller remains queryable until its owner closes. Disabled
+-- or closed windows have no handle; retrieval never creates a loader.
+function Window:GetLoadingScreen(): LoadingObject?
+    if self.IsClosed then return nil end
+    local Controller = self._loading
+    return if Controller then Controller:_getPublicHandle() else nil
+end
+
+-- The window owns the startup gate. It remains locked even throughout
+-- loader disposal, until the *registered* owner accepts the handoff.
+function Window:_isLoading(): boolean
+    return not self.IsClosed and self._loadingPending
+end
+
+function Window:_hasLoadingOwner(): boolean
+    local Parent = self.Gui.Parent
+    return Parent ~= nil and (Parent:IsA("PlayerGui") or Parent:IsA("CoreGui"))
+        and self.Root.Parent == self.Gui
+end
+
+function Window:_disconnectLoadingGuards()
+    for _, Connection in self._loadingConnections do Connection:Disconnect() end
+    table.clear(self._loadingConnections)
+end
+
+function Window:_finishLoading(Controller: LoadingScreen.LoadingObject): boolean
+    if self.IsClosed or not self._loadingPending or not self._startupReady
+        or self._loading ~= Controller or not Controller:IsComplete() then return false end
+    if not self:_hasLoadingOwner() then
+        self:Close()
+        return false
+    end
+
+    local function StillOwned(): boolean
+        if self.IsClosed then return false end
+        if not self:_hasLoadingOwner() then
+            self:Close()
+            return false
+        end
+        return true
+    end
+    self:_disconnectLoadingGuards()
+    self._loadingPending = false
+    self.Root.Interactable = true
+    if not StillOwned() then return false end
+    self.Root:SetAttribute("AstralFlowLoading", false)
+    if not StillOwned() then return false end
+    self:Show()
+    if not StillOwned() then return false end
+    if self._floatingToggleSettings.Enabled then self:_mountFloatingToggle() end
+    return not self.IsClosed
+end
+
+-- Called only by Library:CreateWindow, after registry and shared
+-- configuration are committed. Home/provider work is not awaited.
+function Window:_finishStartup(): boolean
+    if self.IsClosed then return false end
+    if self._startupReady then return true end
+    self._startupReady = true
+    if not self._loadingPending then return true end
+    local Controller = self._loading
+    if not Controller or not self:_hasLoadingOwner() then
+        self:Close()
+        return false
+    end
+    if Controller:IsComplete() then
+        return self:_finishLoading(Controller)
+    end
+    if Controller._settings.AutoComplete then Controller:Complete() end
+    return not self.IsClosed
+end
+
 -- Visibility is independent of minimization, maximization and destruction.
 function Window:IsVisible(): boolean
-    return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
+    return not self.IsClosed and not self:_isLoading() and self.Root.Visible and self.Gui.Enabled
 end
 
 function Window:Show(): boolean
-    if self.IsClosed or self:IsVisible() then return false end
+    if self.IsClosed or self:_isLoading() or self:IsVisible() then return false end
     if self._floatingToggle then self._floatingToggle:_cancelGesture() end
     self.Gui.Enabled = true
     self.Root.Visible = true
@@ -1029,7 +1246,7 @@ function Window:SetMaxSize(Size: Vector2?): boolean
 end
 
 function Window:Minimize()
-    if self.IsClosed or self.IsMinimized then return end
+    if self.IsClosed or self:_isLoading() or self.IsMinimized then return end
     InteractionManager.CancelWithin(self.Root)
     self._cancelGesture()
     local Position, Size = self:_normalGeometry()
@@ -1048,7 +1265,7 @@ function Window:Minimize()
 end
 
 function Window:Maximize()
-    if self.IsClosed or self.IsMaximized then return end
+    if self.IsClosed or self:_isLoading() or self.IsMaximized then return end
     InteractionManager.CancelWithin(self.Root)
     self._cancelGesture()
     self.IsMinimized = false
@@ -1062,7 +1279,7 @@ function Window:Maximize()
 end
 
 function Window:Restore()
-    if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then return end
+    if self.IsClosed or self:_isLoading() or (not self.IsMinimized and not self.IsMaximized) then return end
     InteractionManager.CancelWithin(self.Root)
     self._cancelGesture()
     local Position, Size = self:_normalGeometry()
@@ -1083,6 +1300,11 @@ function Window:Close()
     end
 
     self.IsClosed = true
+    self._loadingPending = false
+    self:_disconnectLoadingGuards()
+    local Loading = self._loading
+    self._loading = nil
+    if Loading then Loading:_destroy() end
     local Pill = self._floatingToggle
     self._floatingToggle = nil
     self._floatingToggleSettings.Enabled = false
@@ -1110,6 +1332,7 @@ function Window:Close()
     local Success, Error = pcall(function()
         self._navigation:Destroy()
     end)
+    self._homeTab = nil
 
     if not Success then
         warn(
@@ -1125,6 +1348,8 @@ function Window:Close()
         Animation.Cancel(descendant)
     end
 
+    -- A detached/reparented main root is still ours to dispose.
+    if self.Root.Parent ~= self.Gui then self.Root:Destroy() end
     self.Gui:Destroy()
 end
 
@@ -1132,6 +1357,8 @@ Window.Destroy = Window.Close
 
 function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
     config = config or {}
+    local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
+    local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
     local size, minimum, maximum = ResolveSizeConfig(config)
     assert(config.Responsive == nil or type(config.Responsive) == "boolean",
         "[AstralFlow] Window Responsive must be a boolean")
@@ -1166,6 +1393,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	}, requestedParent) :: ScreenGui
 	local root = make("Frame", {
 		Name = "Window",
+        Visible = LoadingSettings == nil,
+        Interactable = LoadingSettings == nil,
 		AnchorPoint = Vector2.zero,
 		Position = UDim2.fromOffset(centered.X, centered.Y),
 		Size = UDim2.fromOffset(size.X, size.Y),
@@ -1173,6 +1402,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 	}, gui) :: Frame
+    root:SetAttribute("AstralFlowLoading", LoadingSettings ~= nil)
     root:SetAttribute("AstralFlowResponsive", responsive)
     root:SetAttribute("AstralFlowCompact", false)
 	corner(root, 12)
@@ -1312,6 +1542,10 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
         _responsive = responsive,
         _compact = false,
         _floatingToggle = nil :: FloatingToggle.FloatingToggleObject?,
+        _loading = nil :: LoadingScreen.LoadingObject?,
+        _loadingPending = LoadingSettings ~= nil,
+        _startupReady = false,
+        _loadingConnections = {} :: {RBXScriptConnection},
         _floatingToggleSettings = FloatingSettings,
         _savedFloatingTogglePosition = nil :: Vector2?,
         _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
@@ -1344,6 +1578,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_hovered = {} :: { [TextButton]: boolean },
 		_body = body,
 		_navigation = navigation,
+        _homeTab = nil :: HomeTab.HomeTabObject?,
 		_notificationAPI = Notifications,
 		_activeDialog = nil :: DialogObject?,
 		_dialogTransition = false,
@@ -1351,6 +1586,30 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
         _onClosed = nil :: (() -> ())?,
 	}, Window)
 
+    if LoadingSettings then
+        local Controller: LoadingScreen.LoadingObject? = nil
+        Controller = LoadingScreen.new(gui, LoadingSettings, palette, function()
+            if Controller then self:_finishLoading(Controller) end
+        end, function() self:Close() end)
+        self._loading = Controller
+
+        -- Only the loading owner is guarded; no global modal lock is added.
+        local function CheckOwner()
+            if self:_isLoading() and not self:_hasLoadingOwner() then self:Close() end
+        end
+        table.insert(self._loadingConnections, gui:GetPropertyChangedSignal("Parent"):Connect(CheckOwner))
+        table.insert(self._loadingConnections, root:GetPropertyChangedSignal("Parent"):Connect(CheckOwner))
+        table.insert(self._loadingConnections, root.Destroying:Connect(function()
+            if self:_isLoading() then self:Close() end
+        end))
+        table.insert(self._loadingConnections, root:GetPropertyChangedSignal("Visible"):Connect(function()
+            if self:_isLoading() and root.Visible then root.Visible = false end
+        end))
+    end
+
+    if HomeSettings then
+        self._homeTab = HomeTab.new(navigation, HomeSettings)
+    end
     self:SetIcon(config.Icon)
     if FloatingSettings.Enabled then self:_mountFloatingToggle() end
 
@@ -1499,6 +1758,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
         self:_bindViewportCamera()
     end
 
+    if self.IsClosed then return (self :: any) :: WindowObject end
     local Cleared = KeybindManager._applyReplacements(InitialConflicts)
     KeybindManager._registerWindow(self)
     if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end

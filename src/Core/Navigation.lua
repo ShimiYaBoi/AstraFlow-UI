@@ -184,7 +184,7 @@ function Navigation:CreateTab(
     self:_updateCompactCanvas()
 
     self._connections[Object] =
-        Object.Button.Activated:Connect(function()
+        Object.NavigationButton.Activated:Connect(function()
             if not Object:IsDestroyed() then
                 self:SelectTab(Object)
             end

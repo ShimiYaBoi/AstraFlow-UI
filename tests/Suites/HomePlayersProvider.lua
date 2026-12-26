@@ -1,0 +1,282 @@
+-- Stage 12.4.7 | Permanent Modular-only regression.
+return function(Context)
+    local RS=game:GetService("ReplicatedStorage")
+    local Root=RS:WaitForChild("AstralFlow")
+    local L=Context.Library
+    local Players=require(Root.Home.Providers.Players)
+    local Manager=require(Root.Home.ProviderManager)
+    local Attribute="AstralFlowMaxPlayers"
+    local Original=RS:GetAttribute(Attribute)
+    local Policy=L:GetKeybindConflictPolicy()
+    local Sources,Managers={},{}
+    local function Clear()
+        L:DestroyAll()
+        for _,M in Managers do M:Destroy() end
+        for _,S in Sources do S:Destroy() end
+        table.clear(Managers); table.clear(Sources)
+        RS:SetAttribute(Attribute,nil)
+        L:SetKeybindConflictPolicy("Allow"); task.wait()
+        assert(L:GetWindowCount()==0 and L:GetKeybindCount()==0)
+        assert(Players.GetSubscriberCount()==0 and not Players.IsRunning())
+    end
+    Context:Defer(function()
+        local Ok,Err=xpcall(Clear,debug.traceback)
+        RS:SetAttribute(Attribute,Original)
+        L:SetKeybindConflictPolicy(Policy)
+        if not Ok then error(Err,0) end
+    end)
+    local function Test(Name,Run)
+        Context:Test(Name,function()
+            local Ok,Err=xpcall(function() Clear(); Run() end,debug.traceback)
+            local Clean,CleanupErr=xpcall(Clear,debug.traceback)
+            if not Ok then error(Err,0) end
+            if not Clean then error(CleanupErr,0) end
+        end)
+    end
+    local function Wait(F)
+        local Deadline=os.clock()+6
+        repeat task.wait(); if F() then return end until os.clock()>=Deadline
+        error("Players provider timed out",2)
+    end
+    local function Source(Reader,MaxReader,Connector)
+        local T={List={{},{}},Max=20,Reads=0,MaxReads=0,Starts=0,Stops=0}
+        local S=Players.NewSampler(function()
+            T.Reads+=1; if Reader then return Reader(T) end; return T.List
+        end,function()
+            T.MaxReads+=1; if MaxReader then return MaxReader(T) end; return T.Max
+        end,function(A,R,C)
+            T.Starts+=1; T.Added=A; T.Removing=R; T.Changed=C
+            if Connector then return Connector(T,A,R,C) end
+            return function() T.Stops+=1; T.Added=nil; T.Removing=nil; T.Changed=nil end
+        end)
+        table.insert(Sources,S)
+        return S,T
+    end
+    local function Record()
+        local R={Calls=0}
+        return R,function(V) R.Calls+=1; R.Value=V end
+    end
+    local function Ready(T) Wait(function() return T.Reads>0 and T.Changed~=nil end) end
+    local function Text(R) return Players.Describe(R.Value) end
+    local function New(Stats,Extra)
+        local C={Title="Players test",Theme="Dark",Home={Anonymous=true,Stats=Stats},
+            FloatingToggle=false,Responsive=false,Size=Vector2.new(720,440),MinSize=Vector2.new(200,150)}
+        for K,V in pairs(Extra or {}) do C[K]=V end
+        local W=L:CreateWindow(C); local H=W._homeTab
+        return W,H and H._providers,H and H._dashboard
+    end
+    local function Replace(M,S)
+        local Apply=assert(M._entries.Players).Apply
+        assert(M:Remove("Players"))
+        assert(M:Register("Players",function(C) Players.Start(C,S) end,Apply))
+    end
+    local function Check(W,D,Value)
+        local C=assert(D:GetCard("Players")); local P=W:GetPalette()
+        assert(C:GetValue()==Value and C:GetTone()=="Default" and C:GetDetail()==nil)
+        assert(C.Root.Value.Text==(Value or "Unavailable") and C.Root.Value.TextColor3==(if Value==nil then P.Muted else P.Text))
+    end
+    local function Native(W,D,Capacity)
+        local Service=game:GetService("Players")
+        local function Expected()
+            local Cap=Capacity
+            if Cap==nil then
+                local Ok,Value=pcall(function() return Service.MaxPlayers end)
+                if Ok then Cap=Value end
+            end
+            return Players.Describe({Count=#Service:GetPlayers(),Capacity=Cap})
+        end
+        Wait(function() return D:GetCard("Players"):GetValue()==Expected() end)
+        Check(W,D,Expected())
+    end
+    local function Noop() end
+    Test("01 | Known capacity formats count slash maximum",function()
+        assert(Players.Describe({Count=12,Capacity=20})=="12 / 20")
+    end)
+    Test("02 | Unknown capacity preserves count only",function()
+        assert(Players.Describe({Count=12})=="12")
+    end)
+    Test("03 | Zero players is valid; full server retains count",function()
+        assert(Players.Describe({Count=0,Capacity=20})=="0 / 20")
+        assert(Players.Describe({Count=20,Capacity=20})=="20 / 20")
+    end)
+    Test("04 | Invalid and inconsistent capacity is omitted",function()
+        for _,Bad in {0,-1,1,1.5,"20",false,math.huge,0/0,1e30} do
+            assert(Players.Describe({Count=2,Capacity=Bad})=="2")
+        end
+    end)
+    Test("05 | Invalid count is unavailable and never fabricated",function()
+        assert(Players.Describe(nil)==nil and Players.Describe({})==nil)
+        for _,Bad in {-1,1.5,"2",false,math.huge,0/0,1e30} do
+            assert(Players.Describe({Count=Bad,Capacity=20})==nil)
+        end
+    end)
+    Test("06 | Idle source has no reads or listeners",function()
+        local S,T=Source(); task.wait()
+        assert(T.Starts==0 and T.Reads==0 and T.MaxReads==0 and not S:IsRunning())
+    end)
+    Test("07 | Deferred initial snapshot counts current players",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); assert(T.Starts==0)
+        Ready(T); assert(T.Starts==1 and T.Reads==1 and T.MaxReads==1 and Text(R)=="2 / 20")
+    end)
+    Test("08 | Join event adds player to initial snapshot",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); Ready(T)
+        local P={}; table.insert(T.List,P); T.Added(P)
+        assert(Text(R)=="3 / 20" and R.Calls==2)
+    end)
+    Test("09 | Leave event excludes departing player before removal",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); Ready(T)
+        local P=T.List[1]; T.Removing(P)
+        assert(Text(R)=="1 / 20" and #T.List==2)
+        table.remove(T.List,1); T.Changed(); assert(Text(R)=="1 / 20" and R.Calls==2)
+    end)
+    Test("10 | Leave after list removal is not double-subtracted",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); Ready(T)
+        local P=table.remove(T.List,1); T.Removing(P)
+        assert(Text(R)=="1 / 20" and R.Calls==2)
+    end)
+    Test("11 | Duplicate joins and leaves do not inflate or reduce count",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); Ready(T)
+        local P=T.List[1]; T.Added(P); T.Added(P); assert(R.Calls==1)
+        T.Removing(P); T.Removing(P); assert(Text(R)=="1 / 20" and R.Calls==2)
+    end)
+    Test("12 | A later join of same identity clears departure marker",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); Ready(T)
+        local P=T.List[1]; T.Removing(P); T.Added(P)
+        assert(Text(R)=="2 / 20" and R.Calls==3)
+    end)
+    Test("13 | Duplicate snapshot entries are counted once",function()
+        local S,T=Source(); table.insert(T.List,T.List[1]); local R,F=Record(); S:Subscribe(F); Ready(T)
+        assert(Text(R)=="2 / 20")
+    end)
+    Test("14 | No polling when population and metadata stay unchanged",function()
+        local S,T=Source(); S:Subscribe(Noop); Ready(T); task.wait(1.1)
+        assert(T.Reads==1 and T.MaxReads==1 and T.Starts==1)
+    end)
+    Test("15 | Two subscribers share one listener set and snapshot",function()
+        local S,T=Source(); local A,F=Record(); local B,G=Record()
+        S:Subscribe(F); S:Subscribe(G); Ready(T); assert(T.Starts==1 and T.Reads==1)
+        T.Max=30; T.Changed(); assert(Text(A)=="2 / 30" and Text(B)=="2 / 30" and T.Reads==2)
+    end)
+    Test("16 | Late subscriber replays snapshot without rereading",function()
+        local S,T=Source(); S:Subscribe(Noop); Ready(T)
+        local R,F=Record(); S:Subscribe(F); assert(Text(R)=="2 / 20" and T.Reads==1)
+    end)
+    Test("17 | Changing or removing capacity updates count display",function()
+        local S,T=Source(); local R,F=Record(); S:Subscribe(F); Ready(T)
+        T.Max=nil; T.Changed(); assert(Text(R)=="2")
+        T.Max=40; T.Changed(); assert(Text(R)=="2 / 40")
+        T.Max=1; T.Changed(); assert(Text(R)=="2")
+    end)
+    Test("18 | Failed capacity read leaves count and recovers",function()
+        local S,T=Source(nil,function(State) if State.MaxReads==2 then error("Expected capacity read error") end; return State.Max end)
+        local R,F=Record(); S:Subscribe(F); Ready(T); T.Changed(); assert(Text(R)=="2")
+        T.Changed(); assert(Text(R)=="2 / 20")
+    end)
+    Test("19 | Failed population read displays unavailable and recovers on event",function()
+        local S,T=Source(function(State) if State.Reads==2 then error("Expected population error") end; return State.List end)
+        local R,F=Record(); S:Subscribe(F); Ready(T)
+        T.Changed(); assert(R.Value==nil); T.Changed(); assert(Text(R)=="2 / 20")
+    end)
+    Test("20 | Listener startup failure reports unavailable",function()
+        local S=Source(nil,nil,function() error("Expected listener warning") end)
+        local R,F=Record(); S:Subscribe(F)
+        Wait(function() return R.Calls==1 and not S:IsRunning() end); assert(R.Value==nil)
+    end)
+    Test("21 | Last removal disconnects, clears sample and ignores old events",function()
+        local S,T=Source(); local Drop=S:Subscribe(Noop); Ready(T); local Old=T.Changed
+        Drop(); Drop(); Old()
+        local Known=S:GetLatest(); assert(T.Stops==1 and T.Reads==1 and not S:IsRunning() and not Known)
+    end)
+    Test("22 | Release before deferred launch does not connect",function()
+        local S,T=Source(); local Drop=S:Subscribe(Noop); Drop(); task.wait(); task.wait()
+        assert(T.Starts==0 and T.Reads==0)
+    end)
+    Test("23 | Yielding stale snapshot cannot overwrite newer result",function()
+        local Entered,Release,Done=false,false,false
+        local S,T=Source(function(State)
+            if State.Reads==2 then Entered=true; Wait(function() return Release end); Done=true; return {{}} end
+            return State.List
+        end)
+        local R,F=Record(); S:Subscribe(F); Ready(T)
+        task.spawn(T.Changed); Wait(function() return Entered end)
+        table.insert(T.List,{}); T.Changed()
+        Release=true; Wait(function() return Done end); task.wait()
+        assert(Text(R)=="3 / 20" and R.Calls==2)
+    end)
+    Test("24 | Teardown during yielding snapshot ignores result",function()
+        local Entered,Release,Done=false,false,false
+        local S,T=Source(function(State)
+            Entered=true; Wait(function() return Release end); Done=true; return State.List
+        end)
+        local R,F=Record(); local Drop=S:Subscribe(F); Wait(function() return Entered end)
+        Drop(); Release=true; Wait(function() return Done end); task.wait()
+        assert(R.Calls==0 and T.Stops==1 and T.MaxReads==0)
+    end)
+    Test("25 | Manager stop and restart refreshes initial population",function()
+        local S,T=Source(); local M=Manager.new({"Players"}); table.insert(Managers,M); local R,F=Record()
+        M:Register("Players",function(C) Players.Start(C,S) end,F); M:Start(); Ready(T)
+        M:Stop(); assert(T.Stops==1 and not S:IsRunning())
+        table.insert(T.List,{}); M:Start(); Wait(function() return Text(R)=="3 / 20" end)
+        assert(T.Starts==2 and T.Reads==2)
+    end)
+    Test("26 | Disabled or omitted statistic never subscribes",function()
+        local W,M,D=New(nil,{Home=false}); assert(not W:HasHomeTab() and M==nil and D==nil)
+        local _,A,B=New({"FPS"}); task.wait()
+        assert(A:GetState("Players")==nil and B:GetCard("Players")==nil and not Players.IsRunning())
+    end)
+    Test("27 | Native population uses Players.MaxPlayers without metadata",function()
+        local W,M,D=New({"Players"}); Native(W,D,nil)
+        assert(M:GetState("Players")=="Active" and Players.GetSubscriberCount()==1)
+    end)
+    Test("28 | Published override changes and removal restore native capacity",function()
+        local W,M,D=New({"Players"}); Native(W,D,nil)
+        local Count=#game:GetService("Players"):GetPlayers()
+        local Cap=Count+12; RS:SetAttribute(Attribute,Cap); Native(W,D,Cap)
+        RS:SetAttribute(Attribute,Cap+20); Native(W,D,Cap+20)
+        RS:SetAttribute(Attribute,"invalid"); Native(W,D,nil)
+        RS:SetAttribute(Attribute,nil); Native(W,D,nil)
+        assert(M:GetProviderCount()==1)
+    end)
+    Test("29 | Mock joins/leaves update card without replacement or reflow",function()
+        local W,M,D=New({"Players"}); local S,T=Source(); Replace(M,S); Ready(T)
+        local C=D:GetCard("Players"); Wait(function() return not D._queued and C.Root.AbsoluteSize.X>0 end)
+        local Size=C.Root.Size; Check(W,D,"2 / 20")
+        local P={}; table.insert(T.List,P); T.Added(P); Check(W,D,"3 / 20")
+        T.Removing(P); Check(W,D,"2 / 20")
+        assert(C==D:GetCard("Players") and C.Root.Size==Size and not D._queued)
+    end)
+    Test("30 | Theme and unavailable population preserve card identity",function()
+        local W,M,D=New({"Players"}); local S,T=Source(); Replace(M,S); Ready(T)
+        W:SetTheme("Light"); W:SetAccent(Color3.fromRGB(30,150,180)); Check(W,D,"2 / 20")
+        T.List=nil; T.Changed(); Check(W,D,nil)
+        T.List={{}}; T.Changed(); Check(W,D,"1 / 20")
+    end)
+    Test("31 | Window visibility and navigation retain subscription",function()
+        local W,M,D=New({"Players"}); local S,T=Source(); Replace(M,S); Ready(T)
+        W:Hide(); local P={}; table.insert(T.List,P); T.Added(P); W:Show()
+        local Other=W:CreateTab({Name="Other"}); W:SelectTab(Other); W:Minimize()
+        T.Removing(P); W:Restore(); W:SelectHomeTab(); Check(W,D,"2 / 20")
+        assert(T.Starts==1 and T.Stops==0)
+    end)
+    Test("32 | Native windows share source and release independently",function()
+        local A,_,D=New({"Players"}); local B,_,E=New({"Players"})
+        Native(A,D,nil); Native(B,E,nil); assert(Players.GetSubscriberCount()==2)
+        A:Close(); assert(Players.GetSubscriberCount()==1 and Players.IsRunning())
+        B:Close(); assert(not Players.IsRunning())
+    end)
+    Test("33 | Remove Players card leaves other providers registered",function()
+        local _,M,D=New({"Players","FPS"}); Wait(function() return Players.GetSubscriberCount()==1 end)
+        D:RemoveCard("Players"); assert(M:GetState("Players")==nil and M:GetState("FPS")~=nil and not Players.IsRunning())
+    end)
+    Test("34 | Remove Home invalidates source before dashboard teardown",function()
+        local W,M,D=New({"Players"}); local S,T=Source(); Replace(M,S); Ready(T); local Old=T.Changed
+        assert(W:RemoveTab(W:GetHomeTab())); Old()
+        assert(M:IsDestroyed() and D._destroyed and T.Stops==1 and T.Reads==1)
+    end)
+    Test("35 | DestroyAll releases source and fresh windows restart",function()
+        local _,M=New({"Players"}); local _,N=New({"Players"})
+        Wait(function() return Players.GetSubscriberCount()==2 end)
+        L:DestroyAll(); assert(M:IsDestroyed() and N:IsDestroyed() and not Players.IsRunning())
+        local W,_,D=New({"Players"}); Native(W,D,nil); assert(Players.GetSubscriberCount()==1 and Players.IsRunning())
+    end)
+end
