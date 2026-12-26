@@ -197,6 +197,10 @@ for _, Entry in {
 	{"HomeIdentityPolicy", 25, true, true},
 	{"LoadingPublicAPI", 30, false, true},
 	{"PublicAPIRefinementIntegration", 35, false, true},
+	-- Stage 13.1 theme architecture regression
+	{"ThemeSchema", 30, true, true},
+	{"ThemeInheritance", 30, true, true},
+	{"ThemeRegistry", 30, false, true},
 
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
