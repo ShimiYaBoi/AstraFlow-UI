@@ -4656,6 +4656,13 @@ __modules["Components/Keybind"] = function()
         -- Internal activation path used by the shared keyboard dispatcher.
         function Object:_activateKey(Key: Key): boolean
             if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording then return false end
+            -- Ordinary hidden windows retain their existing activation policy.
+            -- Loading is a distinct startup state and must not activate bindings.
+            local Ancestor: Instance? = Root
+            while Ancestor do
+                if Ancestor:GetAttribute("AstralFlowLoading") == true then return false end
+                Ancestor = Ancestor.Parent
+            end
             return Model:Activate(Key)
         end
         function Object:SetVisible(Visible: boolean)
@@ -11907,6 +11914,8 @@ __modules["Core/Window"] = function()
     local Icons = __require("Utilities/Icons")
     local Navigation = __require("Core/Navigation")
     local HomeTab = __require("Core/HomeTab")
+    local LoadingConfiguration = __require("Loading/Configuration")
+    local LoadingScreen = __require("Loading/LoadingScreen")
     local FloatingToggle = __require("Core/FloatingToggle")
     local KeybindValue = __require("Core/KeybindValue")
     local KeybindManager = __require("Core/KeybindManager")
@@ -11930,6 +11939,7 @@ __modules["Core/Window"] = function()
         Responsive: boolean?,
         FloatingToggle: FloatingToggle.Config?,
         Home: HomeTab.Config?,
+        Loading: LoadingConfiguration.Config?,
         HomeTab: HomeTab.Config?,
         Accent: Color3?,
         Theme: string?,
@@ -11983,6 +11993,10 @@ __modules["Core/Window"] = function()
         _responsive: boolean,
         _compact: boolean,
         _floatingToggle: FloatingToggle.FloatingToggleObject?,
+        _loading: LoadingScreen.LoadingObject?,
+        _loadingPending: boolean,
+        _startupReady: boolean,
+        _loadingConnections: {RBXScriptConnection},
         _floatingToggleSettings: FloatingToggle.Settings,
         _savedFloatingTogglePosition: Vector2?,
         _preferredNormalPosition: UDim2,
@@ -12470,6 +12484,7 @@ __modules["Core/Window"] = function()
     
     	local palette = self._palette
         if self._floatingToggle then self._floatingToggle:SetPalette(palette) end
+        if self._loading then self._loading:_applyTheme(palette) end
     
         Animation.Play(self._titleIcon, {ImageColor3 = palette.Accent}, "Normal")
     	Animation.Play(self.Root, {
@@ -12571,6 +12586,8 @@ __modules["Core/Window"] = function()
     
     -- Floating-toggle settings are retained even when no pill is mounted.
     function Window:_mountFloatingToggle()
+        if self.IsClosed or self:_isLoading() then return end
+        if self._floatingToggle and not self._floatingToggle:IsDestroyed() then return end
         local Settings = table.clone(self._floatingToggleSettings)
         Settings.Enabled = true
         local Pill = FloatingToggle.new(self.Gui, Settings, self._palette,
@@ -12590,6 +12607,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:IsFloatingToggleEnabled(): boolean
+        if self:_isLoading() then return self._floatingToggleSettings.Enabled end
         local Pill = self._floatingToggle
         return not self.IsClosed and Pill ~= nil and not Pill:IsDestroyed()
     end
@@ -12604,6 +12622,10 @@ __modules["Core/Window"] = function()
         if self.IsClosed then return false end
         assert(type(Enabled) == "boolean", "[AstralFlow] FloatingToggle Enabled must be a boolean")
         if self:IsFloatingToggleEnabled() == Enabled then return false end
+        if self:_isLoading() then
+            self._floatingToggleSettings.Enabled = Enabled
+            return true
+        end
         if Enabled then
             local Old = self._floatingToggle
             if Old then self._savedFloatingTogglePosition = Old._preferredPosition end
@@ -12687,13 +12709,77 @@ __modules["Core/Window"] = function()
         return true
     end
     
+    -- The window owns the startup gate. It remains locked even throughout
+    -- loader disposal, until the *registered* owner accepts the handoff.
+    function Window:_isLoading(): boolean
+        return not self.IsClosed and self._loadingPending
+    end
+    
+    function Window:_hasLoadingOwner(): boolean
+        local Parent = self.Gui.Parent
+        return Parent ~= nil and (Parent:IsA("PlayerGui") or Parent:IsA("CoreGui"))
+            and self.Root.Parent == self.Gui
+    end
+    
+    function Window:_disconnectLoadingGuards()
+        for _, Connection in self._loadingConnections do Connection:Disconnect() end
+        table.clear(self._loadingConnections)
+    end
+    
+    function Window:_finishLoading(Controller: LoadingScreen.LoadingObject): boolean
+        if self.IsClosed or not self._loadingPending or not self._startupReady
+            or self._loading ~= Controller or not Controller:IsComplete() then return false end
+        if not self:_hasLoadingOwner() then
+            self:Close()
+            return false
+        end
+    
+        local function StillOwned(): boolean
+            if self.IsClosed then return false end
+            if not self:_hasLoadingOwner() then
+                self:Close()
+                return false
+            end
+            return true
+        end
+        self:_disconnectLoadingGuards()
+        self._loadingPending = false
+        self.Root.Interactable = true
+        if not StillOwned() then return false end
+        self.Root:SetAttribute("AstralFlowLoading", false)
+        if not StillOwned() then return false end
+        self:Show()
+        if not StillOwned() then return false end
+        if self._floatingToggleSettings.Enabled then self:_mountFloatingToggle() end
+        return not self.IsClosed
+    end
+    
+    -- Called only by Library:CreateWindow, after registry and shared
+    -- configuration are committed. Home/provider work is not awaited.
+    function Window:_finishStartup(): boolean
+        if self.IsClosed then return false end
+        if self._startupReady then return true end
+        self._startupReady = true
+        if not self._loadingPending then return true end
+        local Controller = self._loading
+        if not Controller or not self:_hasLoadingOwner() then
+            self:Close()
+            return false
+        end
+        if Controller:IsComplete() then
+            return self:_finishLoading(Controller)
+        end
+        if Controller._settings.AutoComplete then Controller:Complete() end
+        return not self.IsClosed
+    end
+    
     -- Visibility is independent of minimization, maximization and destruction.
     function Window:IsVisible(): boolean
-        return not self.IsClosed and self.Root.Visible and self.Gui.Enabled
+        return not self.IsClosed and not self:_isLoading() and self.Root.Visible and self.Gui.Enabled
     end
     
     function Window:Show(): boolean
-        if self.IsClosed or self:IsVisible() then return false end
+        if self.IsClosed or self:_isLoading() or self:IsVisible() then return false end
         if self._floatingToggle then self._floatingToggle:_cancelGesture() end
         self.Gui.Enabled = true
         self.Root.Visible = true
@@ -12962,7 +13048,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Minimize()
-        if self.IsClosed or self.IsMinimized then return end
+        if self.IsClosed or self:_isLoading() or self.IsMinimized then return end
         InteractionManager.CancelWithin(self.Root)
         self._cancelGesture()
         local Position, Size = self:_normalGeometry()
@@ -12981,7 +13067,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Maximize()
-        if self.IsClosed or self.IsMaximized then return end
+        if self.IsClosed or self:_isLoading() or self.IsMaximized then return end
         InteractionManager.CancelWithin(self.Root)
         self._cancelGesture()
         self.IsMinimized = false
@@ -12995,7 +13081,7 @@ __modules["Core/Window"] = function()
     end
     
     function Window:Restore()
-        if self.IsClosed or (not self.IsMinimized and not self.IsMaximized) then return end
+        if self.IsClosed or self:_isLoading() or (not self.IsMinimized and not self.IsMaximized) then return end
         InteractionManager.CancelWithin(self.Root)
         self._cancelGesture()
         local Position, Size = self:_normalGeometry()
@@ -13016,6 +13102,11 @@ __modules["Core/Window"] = function()
         end
     
         self.IsClosed = true
+        self._loadingPending = false
+        self:_disconnectLoadingGuards()
+        local Loading = self._loading
+        self._loading = nil
+        if Loading then Loading:Destroy() end
         local Pill = self._floatingToggle
         self._floatingToggle = nil
         self._floatingToggleSettings.Enabled = false
@@ -13059,6 +13150,8 @@ __modules["Core/Window"] = function()
             Animation.Cancel(descendant)
         end
     
+        -- A detached/reparented main root is still ours to dispose.
+        if self.Root.Parent ~= self.Gui then self.Root:Destroy() end
         self.Gui:Destroy()
     end
     
@@ -13067,6 +13160,7 @@ __modules["Core/Window"] = function()
     function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
         config = config or {}
         local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
+        local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
         local size, minimum, maximum = ResolveSizeConfig(config)
         assert(config.Responsive == nil or type(config.Responsive) == "boolean",
             "[AstralFlow] Window Responsive must be a boolean")
@@ -13101,6 +13195,8 @@ __modules["Core/Window"] = function()
     	}, requestedParent) :: ScreenGui
     	local root = make("Frame", {
     		Name = "Window",
+            Visible = LoadingSettings == nil,
+            Interactable = LoadingSettings == nil,
     		AnchorPoint = Vector2.zero,
     		Position = UDim2.fromOffset(centered.X, centered.Y),
     		Size = UDim2.fromOffset(size.X, size.Y),
@@ -13108,6 +13204,7 @@ __modules["Core/Window"] = function()
     		BorderSizePixel = 0,
     		ClipsDescendants = true,
     	}, gui) :: Frame
+        root:SetAttribute("AstralFlowLoading", LoadingSettings ~= nil)
         root:SetAttribute("AstralFlowResponsive", responsive)
         root:SetAttribute("AstralFlowCompact", false)
     	corner(root, 12)
@@ -13247,6 +13344,10 @@ __modules["Core/Window"] = function()
             _responsive = responsive,
             _compact = false,
             _floatingToggle = nil :: FloatingToggle.FloatingToggleObject?,
+            _loading = nil :: LoadingScreen.LoadingObject?,
+            _loadingPending = LoadingSettings ~= nil,
+            _startupReady = false,
+            _loadingConnections = {} :: {RBXScriptConnection},
             _floatingToggleSettings = FloatingSettings,
             _savedFloatingTogglePosition = nil :: Vector2?,
             _preferredNormalPosition = UDim2.fromOffset(preferredPosition.X, preferredPosition.Y),
@@ -13286,6 +13387,27 @@ __modules["Core/Window"] = function()
     		_cancelGesture = function() end,
             _onClosed = nil :: (() -> ())?,
     	}, Window)
+    
+        if LoadingSettings then
+            local Controller: LoadingScreen.LoadingObject? = nil
+            Controller = LoadingScreen.new(gui, LoadingSettings, palette, function()
+                if Controller then self:_finishLoading(Controller) end
+            end, function() self:Close() end)
+            self._loading = Controller
+    
+            -- Only the loading owner is guarded; no global modal lock is added.
+            local function CheckOwner()
+                if self:_isLoading() and not self:_hasLoadingOwner() then self:Close() end
+            end
+            table.insert(self._loadingConnections, gui:GetPropertyChangedSignal("Parent"):Connect(CheckOwner))
+            table.insert(self._loadingConnections, root:GetPropertyChangedSignal("Parent"):Connect(CheckOwner))
+            table.insert(self._loadingConnections, root.Destroying:Connect(function()
+                if self:_isLoading() then self:Close() end
+            end))
+            table.insert(self._loadingConnections, root:GetPropertyChangedSignal("Visible"):Connect(function()
+                if self:_isLoading() and root.Visible then root.Visible = false end
+            end))
+        end
     
         if HomeSettings then
             self._homeTab = HomeTab.new(navigation, HomeSettings)
@@ -13438,6 +13560,7 @@ __modules["Core/Window"] = function()
             self:_bindViewportCamera()
         end
     
+        if self.IsClosed then return (self :: any) :: WindowObject end
         local Cleared = KeybindManager._applyReplacements(InitialConflicts)
         KeybindManager._registerWindow(self)
         if #Cleared > 0 then task.defer(KeybindManager._notifyReplacements, Cleared) end
@@ -17102,6 +17225,609 @@ __modules["Home/WelcomeBanner"] = function()
     end
     
     return WelcomeBanner
+end
+
+-- Module: Loading/Configuration
+__modules["Loading/Configuration"] = function()
+    
+    -- AstralFlow UI | Stage 12.6.2 | Loading configuration
+    local Configuration = {}
+    
+    export type Options = {
+        Title: string?,
+        Subtitle: string?,
+        Logo: string?,
+        Message: string?,
+        AutoComplete: boolean?,
+        MinimumDuration: number?,
+        Animations: boolean?,
+    }
+    export type Config = boolean | Options
+    export type Settings = {
+        Title: string,
+        Subtitle: string,
+        Logo: string?,
+        Message: string,
+        AutoComplete: boolean,
+        MinimumDuration: number,
+        Animations: boolean,
+    }
+    
+    local Fields = table.freeze({
+        Title = true, Subtitle = true, Logo = true, Message = true,
+        AutoComplete = true, MinimumDuration = true, Animations = true,
+    }) :: {[string]: boolean}
+    
+    function Configuration.Resolve(Value: Config?, WindowTitle: string?, WindowIcon: string?): Settings?
+        if Value == false then return nil end
+        assert(Value == nil or Value == true or type(Value) == "table",
+            "[AstralFlow] Loading must be a boolean or table")
+        local Options: Options = if type(Value) == "table" then Value else {}
+        for Key in pairs(Options) do
+            assert(type(Key) == "string" and Fields[Key], "[AstralFlow] Unknown Loading option: " .. tostring(Key))
+        end
+        for _, Key in {"Title", "Subtitle", "Logo", "Message"} do
+            local Field = (Options :: any)[Key]
+            assert(Field == nil or type(Field) == "string", "[AstralFlow] Loading " .. Key .. " must be a string")
+        end
+        for _, Key in {"AutoComplete", "Animations"} do
+            local Field = (Options :: any)[Key]
+            assert(Field == nil or type(Field) == "boolean", "[AstralFlow] Loading " .. Key .. " must be a boolean")
+        end
+        local Duration = if Options.MinimumDuration == nil then 0.8 else Options.MinimumDuration
+        assert(type(Duration) == "number" and Duration >= 0 and Duration < math.huge,
+            "[AstralFlow] Loading MinimumDuration must be a finite nonnegative number")
+        return {
+            Title = Options.Title or WindowTitle or "AstralFlow UI",
+            Subtitle = Options.Subtitle or "Preparing your workspace",
+            Logo = if Options.Logo == nil then WindowIcon else Options.Logo,
+            Message = Options.Message or "Initializing...",
+            AutoComplete = Options.AutoComplete ~= false,
+            MinimumDuration = Duration,
+            Animations = Options.Animations ~= false,
+        }
+    end
+    
+    return Configuration
+end
+
+-- Module: Loading/LoadingScreen
+__modules["Loading/LoadingScreen"] = function()
+    
+    -- AstralFlow UI | Stage 12.6.7 | Loading handoff and owner lifecycle
+    local UI = __require("Utilities/Instance")
+    local Theme = __require("Core/Theme")
+    local Icons = __require("Utilities/Icons")
+    local Animation = __require("Utilities/Tween")
+    local Configuration = __require("Loading/Configuration")
+    
+    local LoadingScreen = {}
+    LoadingScreen.__index = LoadingScreen
+    
+    local ENTER_DURATION = 0.18
+    local EXIT_DURATION = 0.16
+    local FILL_DURATION = 0.20
+    local MOTION_OFFSET = 8
+    local ENTER_INFO = TweenInfo.new(ENTER_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local EXIT_INFO = TweenInfo.new(EXIT_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    local FILL_INFO = TweenInfo.new(FILL_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    
+    type MotionPhase = "Entering" | "Visible" | "Exiting" | "Disposed"
+    
+    export type State = "Loading" | "Completing" | "Completed" | "Destroyed"
+    export type LoadingObject = typeof(setmetatable({} :: {
+        Root: Frame?,
+        _status: TextLabel?,
+        _message: string,
+        _progressTrack: Frame?,
+        _progressFill: Frame?,
+        _fillConnection: RBXScriptConnection?,
+        _motionValue: NumberValue?,
+        _motionConnection: RBXScriptConnection?,
+        _motionPhase: MotionPhase,
+        _progressSegment: Frame?,
+        _percentageLabel: TextLabel?,
+        _percentage: number,
+        _indeterminate: boolean,
+        _title: TextLabel?,
+        _subtitle: TextLabel?,
+        _logoBadge: Frame?,
+        _logo: ImageLabel?,
+        _logoStroke: UIStroke?,
+        _logoIsLucide: boolean,
+        _viewportScale: UIScale?,
+        _viewportConnection: RBXScriptConnection?,
+        _stroke: UIStroke?,
+        _settings: Configuration.Settings,
+        _state: State,
+        _startedAt: number,
+        _completionTask: thread?,
+        _onCompleted: (() -> ())?,
+        _onAborted: (() -> ())?,
+        _rootConnection: RBXScriptConnection?,
+        _parentConnection: RBXScriptConnection?,
+        _ownerGui: ScreenGui?,
+    }, LoadingScreen))
+    
+    -- Preserve the caller's exact message for readback, but keep the visual
+    -- status on one line. Empty/whitespace-only messages hide the label;
+    -- its row remains reserved to avoid moving the progress track on updates.
+    local function SingleLine(Message: string): string
+        local Text = string.gsub(Message, "[\r\n\t]+", " ")
+        return Text
+    end
+    
+    function LoadingScreen:GetMessage(): string
+        return self._message
+    end
+    
+    function LoadingScreen:SetMessage(Message: string): boolean
+        if self._state ~= "Loading" then return false end
+        assert(type(Message) == "string", "[AstralFlow] Loading Message must be a string")
+        if self._message == Message then return false end
+        self._message = Message
+        local Status = self._status
+        if Status then
+            Status.Text = SingleLine(Message)
+            Status.Visible = string.find(Message, "%S") ~= nil
+        end
+        return true
+    end
+    
+    function LoadingScreen:_applyTheme(Palette: Theme.Palette)
+        if self.Root then self.Root.BackgroundColor3 = Palette.Surface end
+        if self._status then self._status.TextColor3 = Palette.Text end
+        if self._progressTrack then self._progressTrack.BackgroundColor3 = Palette.Input end
+        if self._progressFill then self._progressFill.BackgroundColor3 = Palette.Accent end
+        if self._progressSegment then self._progressSegment.BackgroundColor3 = Palette.Accent end
+        if self._percentageLabel then self._percentageLabel.TextColor3 = Palette.Accent end
+        if self._title then self._title.TextColor3 = Palette.Text end
+        if self._subtitle then self._subtitle.TextColor3 = Palette.Muted end
+        if self._logoBadge then self._logoBadge.BackgroundColor3 = Palette.Input end
+        if self._logoStroke then self._logoStroke.Color = Palette.Accent:Lerp(Palette.Border, 0.65) end
+        if self._logo then
+            self._logo.ImageColor3 = if self._logoIsLucide then Palette.Accent else Color3.new(1, 1, 1)
+        end
+        if self._stroke then self._stroke.Color = Palette.Accent:Lerp(Palette.Border, 0.7) end
+    end
+    
+    -- Animate a single alpha value, leaving viewport sizing, colors and
+    -- progress geometry under their respective owners. No CanvasGroup or
+    -- additional ScreenGui is needed, and the motion never changes hit policy.
+    function LoadingScreen:_applyMotion()
+        local Driver, Root = self._motionValue, self.Root
+        if not Driver or not Root or not self:IsLoading() then return end
+        local Alpha = math.clamp(Driver.Value, 0, 1)
+        local Fade = 1 - Alpha
+        Root.Position = UDim2.new(0.5, 0, 0.5, math.round(MOTION_OFFSET * Fade))
+        Root.BackgroundTransparency = Fade
+        if self._stroke then self._stroke.Transparency = 1 - 0.76 * Alpha end
+        if self._logoBadge then self._logoBadge.BackgroundTransparency = Fade end
+        if self._logoStroke then self._logoStroke.Transparency = 1 - 0.8 * Alpha end
+        if self._logo then self._logo.ImageTransparency = Fade end
+        if self._title then self._title.TextTransparency = Fade end
+        if self._subtitle then self._subtitle.TextTransparency = Fade end
+        if self._status then self._status.TextTransparency = Fade end
+        if self._percentageLabel then self._percentageLabel.TextTransparency = Fade end
+        if self._progressTrack then self._progressTrack.BackgroundTransparency = Fade end
+        if self._progressFill then self._progressFill.BackgroundTransparency = Fade end
+        if self._progressSegment then self._progressSegment.BackgroundTransparency = Fade end
+        if Alpha >= 1 and self._motionPhase == "Entering" then
+            self._motionPhase = "Visible"
+        end
+    end
+    
+    -- Logical progress is independent of the visual mode. No timer invents a
+    -- percentage: the owning window signals completion once startup is ready.
+    function LoadingScreen:GetProgress(): number
+        return self._percentage / 100
+    end
+    
+    function LoadingScreen:GetPercentage(): number
+        return self._percentage
+    end
+    
+    function LoadingScreen:IsIndeterminate(): boolean
+        return self._state == "Loading" and self._indeterminate
+    end
+    
+    function LoadingScreen:_refreshProgress(AnimateFill: boolean?)
+        local Fill, Segment, Display, Status = self._progressFill, self._progressSegment, self._percentageLabel, self._status
+        if not Fill or not Segment or not Display or not Status then return end
+        local Fraction = self:GetProgress()
+        local Goal = UDim2.fromScale(Fraction, 1)
+        if AnimateFill and self._settings.Animations and not self._indeterminate and Fill.Size ~= Goal then
+            Fill.Visible = true
+            Animation.Play(Fill, {Size = Goal}, FILL_INFO)
+        else
+            Animation.Cancel(Fill)
+            Fill.Size = Goal
+            Fill.Visible = not self._indeterminate and Fraction > 0
+        end
+        Display.Text = tostring(math.floor(self._percentage)) .. "%"
+        Display.Visible = not self._indeterminate
+        Status.Size = UDim2.new(1, if self._indeterminate then -40 else -104, 0, 22)
+        Segment.Visible = self._indeterminate
+        if self._indeterminate then
+            if self._settings.Animations then
+                if not Animation.IsAnimating(Segment) then
+                    Segment.Position = UDim2.fromScale(-0.3, 0)
+                    Animation.Play(Segment, {Position = UDim2.fromScale(1, 0)},
+                        TweenInfo.new(1.4, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, false))
+                end
+            else
+                Animation.Cancel(Segment)
+                Segment.Position = UDim2.fromScale(0.35, 0)
+            end
+        else
+            Animation.Cancel(Segment)
+            Segment.Position = UDim2.fromScale(0.35, 0)
+        end
+    end
+    
+    function LoadingScreen:SetPercentage(Value: number): boolean
+        if self._state ~= "Loading" then return false end
+        assert(type(Value) == "number" and Value == Value and math.abs(Value) < math.huge,
+            "[AstralFlow] Loading percentage must be a finite number")
+        local Percentage = math.clamp(Value, 0, 100)
+        if self._percentage == Percentage and not self._indeterminate then return false end
+        local WasIndeterminate = self._indeterminate
+        self._percentage = Percentage
+        self._indeterminate = false
+        self:_refreshProgress(not WasIndeterminate)
+        return true
+    end
+    
+    function LoadingScreen:SetIndeterminate(Value: boolean): boolean
+        if self._state ~= "Loading" then return false end
+        assert(type(Value) == "boolean", "[AstralFlow] Loading Indeterminate must be a boolean")
+        if self._indeterminate == Value then return false end
+        self._indeterminate = Value
+        self:_refreshProgress()
+        return true
+    end
+    
+    function LoadingScreen:GetState(): State
+        return self._state
+    end
+    
+    function LoadingScreen:IsLoading(): boolean
+        return self._state == "Loading" or self._state == "Completing"
+    end
+    
+    function LoadingScreen:IsComplete(): boolean
+        return self._state == "Completed"
+    end
+    
+    function LoadingScreen:_removeVisual()
+        local Connection = self._rootConnection
+        self._rootConnection = nil
+        if Connection then Connection:Disconnect() end
+        local ParentConnection = self._parentConnection
+        self._parentConnection = nil
+        if ParentConnection then ParentConnection:Disconnect() end
+        self._ownerGui = nil
+        local ViewportConnection = self._viewportConnection
+        self._viewportConnection = nil
+        if ViewportConnection then ViewportConnection:Disconnect() end
+        local MotionConnection, FillConnection = self._motionConnection, self._fillConnection
+        self._motionConnection, self._fillConnection = nil, nil
+        if MotionConnection then MotionConnection:Disconnect() end
+        if FillConnection then FillConnection:Disconnect() end
+        local Motion, Fill, Segment = self._motionValue, self._progressFill, self._progressSegment
+        if Motion then Animation.Cancel(Motion) end
+        if Fill then Animation.Cancel(Fill) end
+        if Segment then Animation.Cancel(Segment) end
+        self._motionValue = nil
+        self._motionPhase = "Disposed"
+        local Root = self.Root
+        self._progressTrack, self._progressFill, self._progressSegment, self._percentageLabel = nil, nil, nil, nil
+        self.Root, self._status, self._stroke = nil, nil, nil
+        self._title, self._subtitle = nil, nil
+        self._logo, self._logoBadge, self._logoStroke = nil, nil, nil
+        self._viewportScale = nil
+        if Root then Root:Destroy() end
+    end
+    
+    -- Completion is kept in the Completing state through both the minimum
+    -- display duration and the exit motion. The owner is revealed only once.
+    function LoadingScreen:_hasOwner(): boolean
+        local Root, Gui = self.Root, self._ownerGui
+        return Root ~= nil and Gui ~= nil and Gui.Parent ~= nil and Root.Parent == Gui
+    end
+    
+    function LoadingScreen:_finishCompletion()
+        if self._state ~= "Completing" then return end
+        if not self:_hasOwner() then
+            self:Destroy()
+            return
+        end
+        self._state = "Completed"
+        local Complete = self._onCompleted
+        self._onCompleted, self._onAborted = nil, nil
+        self:_removeVisual()
+        if Complete then Complete() end
+    end
+    
+    function LoadingScreen:_beginExit()
+        if self._state ~= "Completing" then return end
+        local Motion = self._motionValue
+        if not self:_hasOwner() or not Motion or not self._settings.Animations then
+            self:_finishCompletion()
+            return
+        end
+        self._motionPhase = "Exiting"
+        -- Replace any unfinished entrance tween, starting from its current alpha.
+        Animation.Play(Motion, {Value = 0}, EXIT_INFO)
+        self._completionTask = task.delay(EXIT_DURATION, function()
+            self._completionTask = nil
+            if self._state ~= "Completing" then return end
+            local CurrentMotion = self._motionValue
+            if CurrentMotion then
+                Animation.Cancel(CurrentMotion)
+                CurrentMotion.Value = 0
+                self:_applyMotion()
+            end
+            self:_finishCompletion()
+        end)
+    end
+    
+    function LoadingScreen:Complete(): boolean
+        if self._state ~= "Loading" then return false end
+        -- Real startup is already ready. Snap the terminal value (even if a
+        -- manual fill tween is running) rather than simulating extra progress.
+        self._percentage = 100
+        self._indeterminate = false
+        self:_refreshProgress(false)
+        self._state = "Completing"
+        local Minimum = self._settings.MinimumDuration
+        if self._settings.Animations then
+            Minimum = math.max(Minimum, ENTER_DURATION)
+        end
+        local Remaining = math.max(0, Minimum - (os.clock() - self._startedAt))
+        -- Keep completion deferred even with animations off and zero duration.
+        self._completionTask = task.delay(Remaining, function()
+            self._completionTask = nil
+            self:_beginExit()
+        end)
+        return true
+    end
+    
+    function LoadingScreen:Destroy()
+        if self._state == "Destroyed" then return end
+        local Abort = if self:IsLoading() then self._onAborted else nil
+        self._state = "Destroyed"
+        self._indeterminate = false
+        local Pending = self._completionTask
+        self._completionTask = nil
+        if Pending then task.cancel(Pending) end
+        self._onCompleted, self._onAborted = nil, nil
+        self:_removeVisual()
+        -- Active disposal is an abort, never a successful handoff.
+        if Abort then Abort() end
+    end
+    
+    function LoadingScreen.new(Parent: ScreenGui, Settings: Configuration.Settings, Palette: Theme.Palette,
+        OnCompleted: () -> (), OnAborted: () -> ()): LoadingObject
+        -- Assets are resolved locally through the same Lucide/custom-asset
+        -- utility as the window title icon. A missing logo is genuinely omitted.
+        local LogoData = Icons.Get(Settings.Logo)
+        local HasTitle = string.find(Settings.Title, "%S") ~= nil
+        local HasSubtitle = string.find(Settings.Subtitle, "%S") ~= nil
+        local LogoIsLucide = LogoData ~= nil and LogoData.ImageRectSize ~= Vector2.zero
+    
+        local Y = 20
+        local LogoY = Y
+        if LogoData then Y += 68 end
+        local TitleY = Y
+        if HasTitle then Y += 32 end
+        local SubtitleY = Y
+        if HasSubtitle then Y += 40 end
+        local StatusY = Y + 6
+        local TrackY = StatusY + 30
+        local Height = TrackY + 8 + 20
+    
+        local Root = UI.Create("Frame", {
+            Name = "LoadingScreen",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0.88, 0, 0, Height),
+            BackgroundColor3 = Palette.Surface,
+            BorderSizePixel = 0,
+            Active = true,
+            ClipsDescendants = true,
+        }, Parent) :: Frame
+        UI.Corner(Root, 12)
+        UI.Create("UISizeConstraint", {MaxSize = Vector2.new(420, Height)}, Root)
+        local Stroke = UI.Stroke(Root, Palette.Accent:Lerp(Palette.Border, 0.7), 1, 0.24)
+    
+        -- The card is width-responsive without changing text sizes on normal
+        -- mobile screens. Very short viewports scale the whole card to fit.
+        -- Entrance/exit offsets and transparency never alter this scale.
+        local ViewportScale = UI.Create("UIScale", {Name = "ViewportScale", Scale = 1}, Root) :: UIScale
+        local function FitHeight()
+            local Viewport = Parent.AbsoluteSize
+            if Viewport.Y > 0 then
+                ViewportScale.Scale = math.clamp((Viewport.Y - 24) / Height, 0.01, 1)
+            else
+                ViewportScale.Scale = 1
+            end
+        end
+    
+        local LogoBadge: Frame? = nil
+        local Logo: ImageLabel? = nil
+        local LogoStroke: UIStroke? = nil
+        if LogoData then
+            LogoBadge = UI.Create("Frame", {
+                Name = "LogoBadge",
+                AnchorPoint = Vector2.new(0.5, 0),
+                Position = UDim2.new(0.5, 0, 0, LogoY),
+                Size = UDim2.fromOffset(56, 56),
+                BackgroundColor3 = Palette.Input,
+                BorderSizePixel = 0,
+            }, Root) :: Frame
+            UI.Corner(LogoBadge, 14)
+            LogoStroke = UI.Stroke(LogoBadge, Palette.Accent:Lerp(Palette.Border, 0.65), 1, 0.2)
+            Logo = UI.Create("ImageLabel", {
+                Name = "Logo",
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(36, 36),
+                BackgroundTransparency = 1,
+                Image = LogoData.Image,
+                ImageRectSize = LogoData.ImageRectSize,
+                ImageRectOffset = LogoData.ImageRectOffset,
+                ImageColor3 = if LogoIsLucide then Palette.Accent else Color3.new(1, 1, 1),
+                ScaleType = Enum.ScaleType.Fit,
+            }, LogoBadge) :: ImageLabel
+        end
+    
+        local Title = UI.Create("TextLabel", {
+            Name = "Title",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, TitleY),
+            Size = UDim2.new(1, -40, 0, 28),
+            BackgroundTransparency = 1,
+            Text = Settings.Title,
+            TextColor3 = Palette.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 22,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+            Visible = HasTitle,
+        }, Root) :: TextLabel
+        local Subtitle = UI.Create("TextLabel", {
+            Name = "Subtitle",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, SubtitleY),
+            Size = UDim2.new(1, -40, 0, 36),
+            BackgroundTransparency = 1,
+            Text = Settings.Subtitle,
+            TextColor3 = Palette.Muted,
+            Font = Enum.Font.Gotham,
+            TextSize = 14,
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            RichText = false,
+            Visible = HasSubtitle,
+        }, Root) :: TextLabel
+        -- Status is literal, single-line, and independent of the progress value.
+        local Status = UI.Create("TextLabel", {
+            Name = "Status",
+            AnchorPoint = Vector2.zero,
+            Position = UDim2.new(0, 20, 0, StatusY),
+            Size = UDim2.new(1, -104, 0, 22),
+            BackgroundTransparency = 1,
+            Text = SingleLine(Settings.Message),
+            Visible = string.find(Settings.Message, "%S") ~= nil,
+            TextWrapped = false,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextColor3 = Palette.Text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+        }, Root) :: TextLabel
+        local PercentageLabel = UI.Create("TextLabel", {
+            Name = "Percentage",
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -20, 0, StatusY),
+            Size = UDim2.fromOffset(56, 22),
+            BackgroundTransparency = 1,
+            Text = "0%",
+            TextColor3 = Palette.Accent,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+            Visible = not Settings.AutoComplete,
+        }, Root) :: TextLabel
+        local Track = UI.Create("Frame", {
+            Name = "ProgressTrack",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, TrackY),
+            Size = UDim2.new(1, -40, 0, 8),
+            BackgroundColor3 = Palette.Input,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, Root) :: Frame
+        UI.Corner(Track, 4)
+        local Fill = UI.Create("Frame", {
+            Name = "Fill",
+            Size = UDim2.fromScale(0, 1),
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+            Visible = false,
+        }, Track) :: Frame
+        UI.Corner(Fill, 4)
+        local Segment = UI.Create("Frame", {
+            Name = "Indeterminate",
+            Position = UDim2.fromScale(0.35, 0),
+            Size = UDim2.fromScale(0.3, 1),
+            BackgroundColor3 = Palette.Accent,
+            BorderSizePixel = 0,
+            Visible = Settings.AutoComplete,
+        }, Track) :: Frame
+        UI.Corner(Segment, 4)
+    
+        local MotionValue: NumberValue? = nil
+        if Settings.Animations then
+            MotionValue = UI.Create("NumberValue", {Name = "MotionAlpha", Value = 0}, Root) :: NumberValue
+        end
+    
+        FitHeight()
+        local Self = setmetatable({
+            Root = Root, _status = Status, _stroke = Stroke, _message = Settings.Message,
+            _progressTrack = Track, _progressFill = Fill, _progressSegment = Segment, _percentageLabel = PercentageLabel,
+            _percentage = 0, _indeterminate = Settings.AutoComplete,
+            _motionValue = MotionValue, _motionConnection = nil :: RBXScriptConnection?,
+            _motionPhase = (if MotionValue then "Entering" else "Visible") :: MotionPhase,
+            _fillConnection = nil :: RBXScriptConnection?,
+            _title = Title, _subtitle = Subtitle,
+            _logoBadge = LogoBadge, _logo = Logo, _logoStroke = LogoStroke,
+            _logoIsLucide = LogoIsLucide, _viewportScale = ViewportScale,
+            _viewportConnection = nil :: RBXScriptConnection?,
+            _settings = table.clone(Settings), _state = "Loading" :: State,
+            _startedAt = os.clock(), _completionTask = nil :: thread?,
+            _onCompleted = OnCompleted, _onAborted = OnAborted,
+            _rootConnection = nil :: RBXScriptConnection?,
+            _parentConnection = nil :: RBXScriptConnection?,
+            _ownerGui = Parent,
+        }, LoadingScreen) :: any
+        Self._viewportConnection = Parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if Self:IsLoading() then FitHeight() end
+        end)
+        Self._rootConnection = Root.Destroying:Connect(function()
+            if not Self:IsLoading() then return end
+            -- Do not recursively destroy the instance already being destroyed.
+            Self.Root, Self._status, Self._stroke = nil, nil, nil
+            Self:Destroy()
+        end)
+        Self._parentConnection = Root:GetPropertyChangedSignal("Parent"):Connect(function()
+            if Self:IsLoading() and not Self:_hasOwner() then Self:Destroy() end
+        end)
+        -- The size listener only hides a fill once the latest zero target is
+        -- reached. It does not schedule callbacks that could outlive retargeting.
+        Self._fillConnection = Fill:GetPropertyChangedSignal("Size"):Connect(function()
+            if Self:IsLoading() and not Self._indeterminate and Self._percentage == 0
+                and Fill.Size.X.Scale <= 0 and Fill.Size.X.Offset == 0 then
+                Fill.Visible = false
+            end
+        end)
+        Self:_refreshProgress(false)
+        if MotionValue then
+            Self._motionConnection = MotionValue:GetPropertyChangedSignal("Value"):Connect(function()
+                Self:_applyMotion()
+            end)
+            Self:_applyMotion()
+            Animation.Play(MotionValue, {Value = 1}, ENTER_INFO)
+        end
+        return Self
+    end
+    
+    return LoadingScreen
 end
 
 -- Module: Overlays/Dialog
@@ -23777,7 +24503,7 @@ __modules["init"] = function()
         end
     
         local Object = Window.new(Settings, SharedNotificationAPI)
-        if Generation ~= DestroyGeneration or DestroyingAll then
+        if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
             Object:Close()
             error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
         end
@@ -23795,6 +24521,11 @@ __modules["init"] = function()
     
         if RequestedCapacity ~= nil then
             self:SetMaxVisibleNotifications(RequestedCapacity)
+        end
+    
+        if Generation ~= DestroyGeneration or DestroyingAll or not Object:_finishStartup() then
+            Object:Close()
+            error("[AstralFlow] Window creation was interrupted before startup completed", 2)
         end
     
         return Object
