@@ -178,12 +178,24 @@ for _, Entry in {
 	{"HomePagesIntegration", 35, true},
 	{"HomePagesCrossDistribution", 30},
 
+	-- Stage 12.6 loading regression. Fourth field true opts out of the
+	-- legacy test-only constructor policy and exercises the real default.
+	{"LoadingLegacyCompatibility", 8},
+	{"LoadingFoundation", 30, true, true},
+	{"LoadingVisual", 30, true, true},
+	{"LoadingProgress", 30, true, true},
+	{"LoadingMessages", 30, true, true},
+	{"LoadingAnimation", 30, true, true},
+	{"LoadingIntegration", 30, true, true},
+	{"LoadingCrossDistribution", 30, false, true},
+
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
 	Runner:RegisterSuite({
 		Name = Entry[1],
 		ExpectedTests = Entry[2],
 		ModularOnly = Entry[3],
+		LegacyImmediateWindows = Entry[4] ~= true,
 		Run = require(Suites[Entry[1]]),
 	})
 end
