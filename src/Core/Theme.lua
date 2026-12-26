@@ -3,6 +3,12 @@
 
 local Dark = require(script.Parent.Parent.Themes.Dark)
 local Light = require(script.Parent.Parent.Themes.Light)
+local Midnight = require(script.Parent.Parent.Themes.Midnight)
+local AMOLED = require(script.Parent.Parent.Themes.AMOLED)
+local Nord = require(script.Parent.Parent.Themes.Nord)
+local Rose = require(script.Parent.Parent.Themes.Rose)
+local Ocean = require(script.Parent.Parent.Themes.Ocean)
+local Forest = require(script.Parent.Parent.Themes.Forest)
 
 local Theme = {}
 
@@ -62,10 +68,22 @@ end
 -- Fail immediately if a built-in palette drifts from the shared schema.
 ValidateColors(Dark, true)
 ValidateColors(Light, true)
+ValidateColors(Midnight, true)
+ValidateColors(AMOLED, true)
+ValidateColors(Nord, true)
+ValidateColors(Rose, true)
+ValidateColors(Ocean, true)
+ValidateColors(Forest, true)
 
 local Registry: { [string]: Palette } = {
     Dark = Dark,
     Light = Light,
+    Midnight = Midnight,
+    AMOLED = AMOLED,
+    Nord = Nord,
+    Rose = Rose,
+    Ocean = Ocean,
+    Forest = Forest,
 }
 
 function Theme.Exists(Name: string): boolean

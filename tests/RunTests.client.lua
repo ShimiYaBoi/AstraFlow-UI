@@ -202,6 +202,12 @@ for _, Entry in {
 	{"ThemeInheritance", 30, true, true},
 	{"ThemeRegistry", 30, false, true},
 
+	-- Stage 13.2 built-in theme palettes and portable integration.
+	{"BuiltInMidnightAMOLED", 30, true, true},
+	{"BuiltInNordRose", 30, true, true},
+	{"BuiltInOceanForest", 30, true, true},
+	{"BuiltInThemeIntegration", 40, false, true},
+
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
 	Runner:RegisterSuite({
