@@ -46,6 +46,7 @@ function TestRunner:RegisterSuite(Config)
 		Run = Config.Run,
 		ExpectedTests = Config.ExpectedTests,
 		ModularOnly = Config.ModularOnly == true,
+		LegacyImmediateWindows = Config.LegacyImmediateWindows == true,
 	})
 end
 
@@ -156,8 +157,25 @@ function TestRunner:_runSuite(
 		return Success
 	end
 
+	-- Existing suites predate default-enabled loading. Scope the opt-out
+	-- to their calls, preserving the real library object/distribution,
+	-- explicit Loading choices and all other constructor arguments.
+	local OriginalCreateWindow
 	local Success, Error = xpcall(function()
 		self:_cleanup(Library)
+
+		if Suite.LegacyImmediateWindows then
+			OriginalCreateWindow = Library.CreateWindow
+			Library.CreateWindow = function(Self, Config, ...)
+				if Config == nil or Config == false then
+					Config = {Loading = false}
+				elseif type(Config) == "table" and Config.Loading == nil then
+					Config = table.clone(Config)
+					Config.Loading = false
+				end
+				return OriginalCreateWindow(Self, Config, ...)
+			end
+		end
 
 		Suite.Run(Context)
 	end, debug.traceback)
@@ -200,6 +218,17 @@ function TestRunner:_runSuite(
 			"Library cleanup failed: "
 				.. tostring(CleanupError)
 		)
+	end
+
+	-- Always restore the constructor, including after test/cleanup errors.
+	-- New loading suites must observe the unmodified default.
+	if OriginalCreateWindow then
+		local Restored, RestoreError = pcall(function()
+			Library.CreateWindow = OriginalCreateWindow
+		end)
+		if not Restored then
+			table.insert(Result.Errors, "Legacy constructor restore failed: " .. tostring(RestoreError))
+		end
 	end
 
 	-- Detect missing or accidentally skipped

@@ -101,7 +101,7 @@ function Library:CreateWindow(
     end
 
     local Object = Window.new(Settings, SharedNotificationAPI)
-    if Generation ~= DestroyGeneration or DestroyingAll then
+    if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
         Object:Close()
         error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
     end
@@ -119,6 +119,11 @@ function Library:CreateWindow(
 
     if RequestedCapacity ~= nil then
         self:SetMaxVisibleNotifications(RequestedCapacity)
+    end
+
+    if Generation ~= DestroyGeneration or DestroyingAll or not Object:_finishStartup() then
+        Object:Close()
+        error("[AstralFlow] Window creation was interrupted before startup completed", 2)
     end
 
     return Object

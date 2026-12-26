@@ -279,6 +279,13 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     -- Internal activation path used by the shared keyboard dispatcher.
     function Object:_activateKey(Key: Key): boolean
         if self:IsDestroyed() or not self:IsEnabled() or not self:IsVisible() or Recording then return false end
+        -- Ordinary hidden windows retain their existing activation policy.
+        -- Loading is a distinct startup state and must not activate bindings.
+        local Ancestor: Instance? = Root
+        while Ancestor do
+            if Ancestor:GetAttribute("AstralFlowLoading") == true then return false end
+            Ancestor = Ancestor.Parent
+        end
         return Model:Activate(Key)
     end
     function Object:SetVisible(Visible: boolean)
