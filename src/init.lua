@@ -371,9 +371,10 @@ end
 
 function Library:RegisterTheme(
     Name: string,
-    Colors: Palette
+    Colors: Palette,
+    BaseTheme: string?
 )
-    Theme.Register(Name, Colors)
+    Theme.Register(Name, Colors, BaseTheme)
 end
 
 function Library:GetThemes(): { string }
@@ -381,14 +382,14 @@ function Library:GetThemes(): { string }
 end
 
 function Library:GetTheme(Name: string?): Palette
-    return Theme.Get(Name or DefaultTheme)
+    return Theme.Get(if Name == nil then DefaultTheme else Name)
 end
 
 function Library:SetDefaultTheme(Name: string)
     assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change theme during cleanup")
     assert(
         Theme.Exists(Name),
-        "[AstralFlow] Unknown theme: " .. Name
+        "[AstralFlow] Unknown theme: " .. tostring(Name)
     )
 
     DefaultTheme = Name

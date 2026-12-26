@@ -1,4 +1,3 @@
-
 --!strict
 -- AstralFlow UI | Core/Theme.lua
 
@@ -11,17 +10,71 @@ export type Palette = {
     [string]: Color3
 }
 
+-- Canonical schema, independent of any particular built-in palette.
+local Tokens: { [string]: boolean } = table.freeze({
+    Background = true,
+    Surface = true,
+    Header = true,
+    Border = true,
+    Text = true,
+    Muted = true,
+    Accent = true,
+    Hover = true,
+    Input = true,
+    AccentText = true,
+    Success = true,
+    Warning = true,
+    Error = true,
+})
+
+local function IsFinite(Value: number): boolean
+    return Value == Value and math.abs(Value) < math.huge
+end
+
+local function IsColor(Value: any): boolean
+    return typeof(Value) == "Color3"
+        and IsFinite(Value.R)
+        and IsFinite(Value.G)
+        and IsFinite(Value.B)
+end
+
+local function ValidateColors(Colors: any, Complete: boolean)
+    assert(type(Colors) == "table", "[AstralFlow] Colors must be a table")
+
+    for Key, Value in pairs(Colors) do
+        assert(type(Key) == "string" and Tokens[Key] == true,
+            "[AstralFlow] Unknown theme token: " .. tostring(Key))
+        assert(IsColor(Value), "[AstralFlow] Invalid color: " .. Key)
+    end
+
+    if Complete then
+        for Key in pairs(Tokens) do
+            assert(rawget(Colors, Key) ~= nil,
+                "[AstralFlow] Missing theme token: " .. Key)
+        end
+    end
+end
+
+local function IsName(Name: any): boolean
+    return type(Name) == "string" and string.find(Name, "%S") ~= nil
+end
+
+-- Fail immediately if a built-in palette drifts from the shared schema.
+ValidateColors(Dark, true)
+ValidateColors(Light, true)
+
 local Registry: { [string]: Palette } = {
     Dark = Dark,
     Light = Light,
 }
 
 function Theme.Exists(Name: string): boolean
-    return Registry[Name] ~= nil
+    return IsName(Name) and Registry[Name] ~= nil
 end
 
 function Theme.Get(Name: string?): Palette
-    local ThemeName = Name or "Dark"
+    local ThemeName = if Name == nil then "Dark" else Name
+    assert(IsName(ThemeName), "[AstralFlow] Invalid theme name")
     local Palette = Registry[ThemeName]
 
     assert(
@@ -36,7 +89,6 @@ function Theme.Resolve(
     Name: string?,
     Accent: Color3?
 ): Palette
-
     local Palette = Theme.Get(Name)
 
     if Accent ~= nil then
@@ -44,7 +96,7 @@ function Theme.Resolve(
             typeof(Accent) == "Color3",
             "[AstralFlow] Accent must be a Color3"
         )
-
+        assert(IsColor(Accent), "[AstralFlow] Accent must contain finite color channels")
         Palette.Accent = Accent
     end
 
@@ -53,40 +105,32 @@ end
 
 function Theme.Register(
     Name: string,
-    Colors: Palette
+    Colors: Palette,
+    BaseTheme: string?
 )
-    assert(
-        type(Name) == "string" and #Name > 0,
-        "[AstralFlow] Invalid theme name"
-    )
+    assert(IsName(Name), "[AstralFlow] Invalid theme name")
 
     assert(
         not Theme.Exists(Name),
         "[AstralFlow] Theme already exists: " .. Name
     )
 
-    assert(
-        type(Colors) == "table",
-        "[AstralFlow] Colors must be a table"
-    )
+    -- A parent must already exist. Resolve to a complete snapshot, not a
+    -- live parent reference, so inheritance cannot introduce a cycle.
+    local ParentName = if BaseTheme == nil then "Dark" else BaseTheme
+    assert(IsName(ParentName), "[AstralFlow] Invalid base theme name")
+    assert(ParentName ~= Name, "[AstralFlow] A theme cannot inherit from itself")
+    assert(Theme.Exists(ParentName), "[AstralFlow] Unknown base theme: " .. ParentName)
 
-    local Palette = Theme.Get("Dark")
+    -- Validate all supplied tokens before creating or publishing a palette.
+    ValidateColors(Colors, false)
+    local Palette = Theme.Get(ParentName)
 
     for Key, Value in pairs(Colors) do
-        assert(
-            Palette[Key] ~= nil,
-            "[AstralFlow] Unknown theme token: "
-                .. tostring(Key)
-        )
-
-        assert(
-            typeof(Value) == "Color3",
-            "[AstralFlow] Invalid color: " .. Key
-        )
-
         Palette[Key] = Value
     end
 
+    ValidateColors(Palette, true)
     Registry[Name] = table.freeze(Palette)
 end
 
@@ -98,7 +142,6 @@ function Theme.GetNames(): { string }
     end
 
     table.sort(Names)
-
     return Names
 end
 
