@@ -6,20 +6,7 @@ local UI = require(script.Parent.Parent.Utilities.Instance)
 local Animation = require(script.Parent.Parent.Utilities.Tween)
 local Icons = require(script.Parent.Parent.Utilities.Icons)
 local Theme = require(script.Parent.Theme)
-local BaseComponent = require(script.Parent.Parent.Components.BaseComponent)
-local Button = require(script.Parent.Parent.Components.Button)
-local Toggle = require(script.Parent.Parent.Components.Toggle)
-local Slider = require(script.Parent.Parent.Components.Slider)
-local Input = require(script.Parent.Parent.Components.Input)
-local Dropdown = require(script.Parent.Parent.Components.Dropdown)
-local Label = require(script.Parent.Parent.Components.Label)
-local Paragraph = require(script.Parent.Parent.Components.Paragraph)
-local Divider = require(script.Parent.Parent.Components.Divider)
-local Keybind = require(script.Parent.Parent.Components.Keybind)
-
-local ColorPicker = require(script.Parent.Parent.Components.ColorPicker)
-
-local ProgressBar = require(script.Parent.Parent.Components.ProgressBar)
+local ComponentFactory = require(script.Parent.ComponentFactory)
 
 local Section = {}
 Section.__index = Section
@@ -44,45 +31,47 @@ export type SectionObject = typeof(setmetatable({} :: {
     _stroke: UIStroke,
 
     _palette: Theme.Palette,
+    _componentParent: Instance,
+    _componentOwnerKind: string,
     _components: { ComponentObject },
     _nextComponentOrder: number,
     _onDestroyed: (() -> ())?,
 }, Section))
 
-export type ComponentObject = BaseComponent.ComponentObject
+export type ComponentObject = ComponentFactory.ComponentObject
 
-export type ButtonConfig = Button.Config
-export type ButtonObject = Button.ButtonObject
+export type ButtonConfig = ComponentFactory.ButtonConfig
+export type ButtonObject = ComponentFactory.ButtonObject
 
-export type ToggleConfig = Toggle.Config
-export type ToggleObject = Toggle.ToggleObject
+export type ToggleConfig = ComponentFactory.ToggleConfig
+export type ToggleObject = ComponentFactory.ToggleObject
 
-export type SliderConfig = Slider.Config
-export type SliderObject = Slider.SliderObject
+export type SliderConfig = ComponentFactory.SliderConfig
+export type SliderObject = ComponentFactory.SliderObject
 
-export type InputConfig = Input.Config
-export type InputObject = Input.InputObject
+export type InputConfig = ComponentFactory.InputConfig
+export type InputObject = ComponentFactory.InputObject
 
-export type DropdownConfig = Dropdown.Config
-export type DropdownObject = Dropdown.DropdownObject
+export type DropdownConfig = ComponentFactory.DropdownConfig
+export type DropdownObject = ComponentFactory.DropdownObject
 
-export type LabelConfig = Label.Config
-export type LabelObject = Label.LabelObject
+export type LabelConfig = ComponentFactory.LabelConfig
+export type LabelObject = ComponentFactory.LabelObject
 
-export type ParagraphConfig = Paragraph.Config
-export type ParagraphObject = Paragraph.ParagraphObject
+export type ParagraphConfig = ComponentFactory.ParagraphConfig
+export type ParagraphObject = ComponentFactory.ParagraphObject
 
-export type DividerConfig = Divider.Config
-export type DividerObject = Divider.DividerObject
+export type DividerConfig = ComponentFactory.DividerConfig
+export type DividerObject = ComponentFactory.DividerObject
 
-export type KeybindConfig = Keybind.Config
-export type KeybindObject = Keybind.KeybindObject
+export type KeybindConfig = ComponentFactory.KeybindConfig
+export type KeybindObject = ComponentFactory.KeybindObject
 
-export type ColorPickerConfig = ColorPicker.Config
-export type ColorPickerObject = ColorPicker.ColorPickerObject
+export type ColorPickerConfig = ComponentFactory.ColorPickerConfig
+export type ColorPickerObject = ComponentFactory.ColorPickerObject
 
-export type ProgressBarConfig = ProgressBar.Config
-export type ProgressBarObject = ProgressBar.ProgressBarObject
+export type ProgressBarConfig = ComponentFactory.ProgressBarConfig
+export type ProgressBarObject = ComponentFactory.ProgressBarObject
 
 function Section.new(
     Config: Config,
@@ -238,6 +227,8 @@ function Section.new(
         _stroke = Stroke,
 
         _palette = Palette,
+        _componentParent = Content :: Instance,
+        _componentOwnerKind = "section",
         _components = {} :: { ComponentObject },
         _nextComponentOrder = 0,
         _onDestroyed = nil :: (() -> ())?,
@@ -296,198 +287,33 @@ function Section:GetPalette(): Theme.Palette
     return table.clone(self._palette)
 end
 
-function Section:CreateButton(
-    Config: ButtonConfig
-): ButtonObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a button in a destroyed section"
-    )
-
-    local Object = Button.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
+function Section:_isComponentHostDestroyed(): boolean
+    return self.IsDestroyed
 end
 
-function Section:CreateToggle(
-    Config: ToggleConfig
-): ToggleObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a toggle in a destroyed section"
-    )
-
-    local Object = Toggle.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-function Section:CreateSlider(
-    Config: SliderConfig
-): SliderObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a slider in a destroyed section"
-    )
-
-    local Object = Slider.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-function Section:CreateInput(
-    Config: InputConfig
-): InputObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create an input in a destroyed section"
-    )
-
-    local Object = Input.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-function Section:CreateDropdown(
-    Config: DropdownConfig
-): DropdownObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a Dropdown in a destroyed section"
-    )
-
-    local Object = Dropdown.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-
-function Section:CreateLabel(
-    Config: LabelConfig
-): LabelObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a Label in a destroyed section"
-    )
-
-    local Object = Label.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-function Section:CreateParagraph(
-    Config: ParagraphConfig
-): ParagraphObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a Paragraph in a destroyed section"
-    )
-
-    local Object = Paragraph.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-function Section:CreateDivider(
-    Config: DividerConfig?
-): DividerObject
-
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a Divider in a destroyed section"
-    )
-
-    local Object = Divider.new(
-        Config,
-        self.Content,
-        self._palette
-    )
-
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-
-function Section:CreateKeybind(
-    Config: KeybindConfig
-): KeybindObject
-    assert(
-        not self.IsDestroyed,
-        "[AstralFlow] Cannot create a keybind in a destroyed section"
-    )
-
-    local Object = Keybind.new(Config, self.Content, self._palette)
-    self:_registerComponent(Object)
-
-    return Object
-end
-
-
-function Section:CreateColorPicker(Config: ColorPickerConfig): ColorPickerObject
-    assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ColorPicker in a destroyed section")
-    local Object = ColorPicker.new(Config, self.Content, self._palette)
-    self:_registerComponent(Object)
-    return Object
-end
-
+-- Both names share the same typed factory with Tab.
+Section.CreateButton = ComponentFactory.CreateButton
+Section.Button = Section.CreateButton
+Section.CreateToggle = ComponentFactory.CreateToggle
+Section.Toggle = Section.CreateToggle
+Section.CreateSlider = ComponentFactory.CreateSlider
+Section.Slider = Section.CreateSlider
+Section.CreateInput = ComponentFactory.CreateInput
+Section.Input = Section.CreateInput
+Section.CreateDropdown = ComponentFactory.CreateDropdown
+Section.Dropdown = Section.CreateDropdown
+Section.CreateLabel = ComponentFactory.CreateLabel
+Section.Label = Section.CreateLabel
+Section.CreateParagraph = ComponentFactory.CreateParagraph
+Section.Paragraph = Section.CreateParagraph
+Section.CreateDivider = ComponentFactory.CreateDivider
+Section.Divider = Section.CreateDivider
+Section.CreateKeybind = ComponentFactory.CreateKeybind
+Section.Keybind = Section.CreateKeybind
+Section.CreateColorPicker = ComponentFactory.CreateColorPicker
 Section.ColorPicker = Section.CreateColorPicker
-
-function Section:CreateProgressBar(Config: ProgressBarConfig): ProgressBarObject
-    assert(not self.IsDestroyed, "[AstralFlow] Cannot create a ProgressBar in a destroyed section")
-    local Object = ProgressBar.new(Config, self.Content, self._palette)
-    self:_registerComponent(Object)
-    return Object
-end
+Section.CreateProgressBar = ComponentFactory.CreateProgressBar
+Section.ProgressBar = Section.CreateProgressBar
 
 -- Component management
 

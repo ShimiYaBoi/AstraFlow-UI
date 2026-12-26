@@ -183,6 +183,21 @@ function ProviderManager:Remove(Key: string): boolean
     return true
 end
 
+-- Only the Home owner may change the set of permitted keys. Register still
+-- rejects omitted/disabled keys; Remove alone retains the existing contract.
+function ProviderManager:_setKeyEnabled(Key: string, Enabled: boolean): boolean
+    if self._destroyed or self._stopping then return false end
+    assert(ValidKey(Key), "[AstralFlow] Invalid Home provider key")
+    assert(type(Enabled) == "boolean", "[AstralFlow] Provider enabled state must be boolean")
+    if Enabled then
+        self._enabled[Key] = true
+    else
+        self._enabled[Key] = nil
+        self:Remove(Key)
+    end
+    return not self._destroyed
+end
+
 function ProviderManager:GetState(Key: string): State?
     local Entry = self._entries[Key]
     return if Entry then Entry.State else nil

@@ -1489,6 +1489,26 @@ function Dropdown.new(
         BaseSetVisible(self, Visible)
     end
 
+    -- Direct and nested dropdowns share the same ancestor visibility policy.
+    -- Close the actual expanded state, not just search-box focus, when a tab,
+    -- section, window or ScreenGui becomes hidden.
+    local function OnVisibilityChanged()
+        if not Object:IsDestroyed() and Opened and not IsEffectivelyVisible() then
+            Object:Close()
+        end
+    end
+    Object:_trackConnection(Root.AncestryChanged:Connect(OnVisibilityChanged))
+    local Ancestor: Instance? = Root
+    while Ancestor do
+        if Ancestor:IsA("GuiObject") then
+            Object:_trackConnection(Ancestor:GetPropertyChangedSignal("Visible"):Connect(OnVisibilityChanged))
+        elseif Ancestor:IsA("ScreenGui") then
+            Object:_trackConnection(Ancestor:GetPropertyChangedSignal("Enabled"):Connect(OnVisibilityChanged))
+            break
+        end
+        Ancestor = Ancestor.Parent
+    end
+
     -- User interaction
 
     Object:_trackConnection(

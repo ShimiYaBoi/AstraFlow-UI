@@ -123,7 +123,7 @@ return function(Context)
         local W = New({Desc = "", Icon = "", Welcome = "", Greeting = ""})
         local S = Settings(W)
         assert(S.Desc == "" and S.Icon == "" and S.Welcome == "" and S.Greeting == "")
-        assert(not W:GetTab("Home").Button.Icon.Visible)
+        assert(not W:GetTab("Home").NavigationButton.Icon.Visible)
     end)
     Test("15 | Stats preserve explicit selection and order", function()
         local W = New({Stats = {"Time", "Game", "Ping"}}); local A = Settings(W).Stats

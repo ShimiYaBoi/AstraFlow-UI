@@ -43,6 +43,9 @@ export type Config = {
     MaxVisibleNotifications: number?,
 }
 
+export type LoadingConfig = LoadingConfiguration.Config
+export type LoadingOptions = LoadingConfiguration.Options
+export type LoadingObject = LoadingScreen.PublicObject
 export type HomeConfig = HomeTab.Config
 export type HomeOptions = HomeTab.Options
 export type HomeSettings = HomeTab.Settings
@@ -322,6 +325,9 @@ function Window:CreateTab(Config: TabConfig): TabObject
     return self._navigation:CreateTab(Config)
 end
 
+-- Short factory alias; retains normal navigation registration.
+Window.Tab = Window.CreateTab
+
 function Window:GetTab(Name: string): TabObject?
     return self._navigation:GetTab(Name)
 end
@@ -384,6 +390,93 @@ function Window:GetHomeConfig(): HomeSettings?
     if self.IsClosed then return nil end
     local Controller = self._homeTab
     return if Controller then Controller:GetConfig() else nil
+end
+
+-- Home configuration setters are inert when Home is disabled or removed.
+function Window:_setHomeOption(Key: HomeTab.CustomizationKey, Value: string): boolean
+    if self.IsClosed then return false end
+    local Controller = self._homeTab
+    return if Controller then Controller:_setOption(Key, Value, self._navigation) else false
+end
+
+function Window:_getHomeOption(Key: HomeTab.CustomizationKey): string?
+    if self.IsClosed then return nil end
+    local Controller = self._homeTab
+    return if Controller then Controller:_getOption(Key) else nil
+end
+
+function Window:SetHomeName(Value: string): boolean
+    return self:_setHomeOption("Name", Value)
+end
+
+function Window:GetHomeName(): string?
+    return self:_getHomeOption("Name")
+end
+
+function Window:SetHomeDescription(Value: string): boolean
+    return self:_setHomeOption("Desc", Value)
+end
+
+function Window:GetHomeDescription(): string?
+    return self:_getHomeOption("Desc")
+end
+
+function Window:SetHomeIcon(Value: string): boolean
+    return self:_setHomeOption("Icon", Value)
+end
+
+function Window:GetHomeIcon(): string?
+    return self:_getHomeOption("Icon")
+end
+
+function Window:SetHomeWelcome(Value: string): boolean
+    return self:_setHomeOption("Welcome", Value)
+end
+
+function Window:GetHomeWelcome(): string?
+    return self:_getHomeOption("Welcome")
+end
+
+function Window:SetHomeGreeting(Value: string): boolean
+    return self:_setHomeOption("Greeting", Value)
+end
+
+function Window:GetHomeGreeting(): string?
+    return self:_getHomeOption("Greeting")
+end
+
+function Window:SetHomeSectionName(Value: string): boolean
+    return self:_setHomeOption("SectionName", Value)
+end
+
+function Window:GetHomeSectionName(): string?
+    return self:_getHomeOption("SectionName")
+end
+
+function Window:SetHomeTimeFormat(Value: string): boolean
+    return self:_setHomeOption("TimeFormat", Value)
+end
+
+function Window:GetHomeTimeFormat(): string?
+    return self:_getHomeOption("TimeFormat")
+end
+
+function Window:SetHomeStatVisible(Key: HomeStat, Visible: boolean): boolean
+    if self.IsClosed then return false end
+    local Controller = self._homeTab
+    return if Controller then Controller:_setStatVisible(Key, Visible) else false
+end
+
+function Window:IsHomeStatVisible(Key: HomeStat): boolean
+    if self.IsClosed then return false end
+    local Controller = self._homeTab
+    return if Controller then Controller:_isStatVisible(Key) else false
+end
+
+function Window:GetVisibleHomeStats(): {HomeStat}
+    if self.IsClosed then return {} end
+    local Controller = self._homeTab
+    return if Controller then Controller:_getVisibleStats() else {}
 end
 
 -- Dialog API
@@ -806,6 +899,14 @@ function Window:ResetFloatingTogglePosition(): boolean
     return true
 end
 
+-- A completed controller remains queryable until its owner closes. Disabled
+-- or closed windows have no handle; retrieval never creates a loader.
+function Window:GetLoadingScreen(): LoadingObject?
+    if self.IsClosed then return nil end
+    local Controller = self._loading
+    return if Controller then Controller:_getPublicHandle() else nil
+end
+
 -- The window owns the startup gate. It remains locked even throughout
 -- loader disposal, until the *registered* owner accepts the handoff.
 function Window:_isLoading(): boolean
@@ -1203,7 +1304,7 @@ function Window:Close()
     self:_disconnectLoadingGuards()
     local Loading = self._loading
     self._loading = nil
-    if Loading then Loading:Destroy() end
+    if Loading then Loading:_destroy() end
     local Pill = self._floatingToggle
     self._floatingToggle = nil
     self._floatingToggleSettings.Enabled = false

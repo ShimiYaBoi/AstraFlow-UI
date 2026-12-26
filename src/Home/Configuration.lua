@@ -13,8 +13,10 @@ export type Entry = {
     Title: string,
     Tag: string?,
     Date: string?,
-    Changes: {string}?,
-    Content: string?,
+    List: {string}?,
+    Text: string?,
+    Changes: {string}?, -- Legacy alias for List.
+    Content: string?, -- Legacy alias for Text.
 }
 
 export type Page = {
@@ -66,7 +68,7 @@ table.freeze(ALLOWED_STATS)
 local HOME_FIELDS: {[string]: boolean} = {Name = true, Desc = true, Icon = true, ShowAvatar = true, Anonymous = true, RegionMode = true, Welcome = true, Greeting = true,
     SectionName = true, Stats = true, TimeFormat = true, Pages = true}
 local PAGE_FIELDS: {[string]: boolean} = {Name = true, Icon = true, Entries = true, Content = true, Build = true}
-local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, Changes = true, Content = true}
+local ENTRY_FIELDS: {[string]: boolean} = {Title = true, Tag = true, Date = true, List = true, Text = true, Changes = true, Content = true}
 
 local function Fields(Value: any, Allowed: {[string]: boolean}, Path: string)
     assert(type(Value) == "table", "[AstralFlow] " .. Path .. " must be a table")
@@ -99,6 +101,10 @@ local function ArrayLength(Value: any, Path: string): number
     return Count
 end
 
+function Configuration._isStat(Key: any): boolean
+    return type(Key) == "string" and ALLOWED_STATS[Key] == true
+end
+
 local function ResolveStats(Value: any): {Stat}
     if Value == nil then return table.clone(DEFAULT_STATS) end
     local Count = ArrayLength(Value, "HomeTab Stats")
@@ -106,7 +112,7 @@ local function ResolveStats(Value: any): {Stat}
     local Seen: {[string]: boolean} = {}
     for Index = 1, Count do
         local Key = Value[Index]
-        assert(type(Key) == "string" and ALLOWED_STATS[Key],
+        assert(Configuration._isStat(Key),
             "[AstralFlow] Unknown HomeTab stat: " .. tostring(Key))
         assert(not Seen[Key], "[AstralFlow] Duplicate HomeTab stat: " .. Key)
         Seen[Key] = true
@@ -124,23 +130,32 @@ local function ResolveEntries(Value: any): {Entry}
         assert(NonBlank(Source.Title), "[AstralFlow] HomeTab Entry Title must be a non-blank string")
         OptionalString(Source.Tag, "HomeTab Entry Tag")
         OptionalString(Source.Date, "HomeTab Entry Date")
+        OptionalString(Source.Text, "HomeTab Entry Text")
         OptionalString(Source.Content, "HomeTab Entry Content")
-        assert((Source.Changes ~= nil) ~= (Source.Content ~= nil),
-            "[AstralFlow] HomeTab Entry requires exactly one of Changes or Content")
-        local Changes: {string}? = nil
-        if Source.Changes ~= nil then
-            local ChangeCount = ArrayLength(Source.Changes, "HomeTab Entry Changes")
+        local KindCount = (if Source.Text ~= nil then 1 else 0)
+            + (if Source.List ~= nil then 1 else 0)
+            + (if Source.Content ~= nil then 1 else 0)
+            + (if Source.Changes ~= nil then 1 else 0)
+        assert(KindCount == 1, "[AstralFlow] HomeTab Entry requires exactly one of Text, List, Content or Changes")
+        local ListSource = if Source.List ~= nil then Source.List else Source.Changes
+        local List: {string}? = nil
+        if ListSource ~= nil then
+            local Count = ArrayLength(ListSource, "HomeTab Entry List")
             local Copy: {string} = {}
-            for ChangeIndex = 1, ChangeCount do
-                local Change = Source.Changes[ChangeIndex]
-                assert(NonBlank(Change), "[AstralFlow] HomeTab Entry Changes must contain non-blank strings")
-                table.insert(Copy, Change)
+            for ItemIndex = 1, Count do
+                local Item = ListSource[ItemIndex]
+                assert(NonBlank(Item), "[AstralFlow] HomeTab Entry List must contain non-blank strings")
+                table.insert(Copy, Item)
             end
-            Changes = Copy
+            List = Copy
         end
+        -- Retain the caller's chosen spelling for compatible snapshots and
+        -- round-trip configuration; only one of the four fields is populated.
         table.insert(Result, {
             Title = Source.Title, Tag = Source.Tag, Date = Source.Date,
-            Changes = Changes, Content = Source.Content,
+            List = if Source.List ~= nil then List else nil,
+            Changes = if Source.Changes ~= nil then List else nil,
+            Text = Source.Text, Content = Source.Content,
         })
     end
     return Result
@@ -176,7 +191,7 @@ local function ResolvePages(Value: any): {Page}
     return Result
 end
 
-local function ResolveTimeFormat(Value: any): string
+function Configuration._resolveTimeFormat(Value: any): string
     if Value == nil then return "%H:%M" end
     assert(NonBlank(Value), "[AstralFlow] HomeTab TimeFormat must be a non-blank string")
     -- Validate using the same formatter that the future clock provider will use.
@@ -221,7 +236,7 @@ function Configuration.Resolve(Home: Config?, Legacy: Config?): Settings?
         Greeting = Options.Greeting or "Good to see you.",
         SectionName = Options.SectionName or "System info",
         Stats = ResolveStats(Options.Stats),
-        TimeFormat = ResolveTimeFormat(Options.TimeFormat),
+        TimeFormat = Configuration._resolveTimeFormat(Options.TimeFormat),
         Pages = ResolvePages(Options.Pages),
     }
 end
@@ -240,6 +255,7 @@ function Configuration.CloneSettings(Source: Settings): Settings
             local EntryCopies: {Entry} = {}
             for _, Entry in Entries do
                 local EntryCopy = table.clone(Entry)
+                if Entry.List then EntryCopy.List = table.clone(Entry.List) end
                 local Changes = Entry.Changes
                 if Changes then EntryCopy.Changes = table.clone(Changes) end
                 table.insert(EntryCopies, EntryCopy)

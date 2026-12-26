@@ -194,6 +194,22 @@ function Dashboard:GetCards(RegionKey: string?): {InformationCard.CardObject}
     return Result
 end
 
+-- Reinsert a restored stat before its next visible sibling without replacing
+-- any neighboring card. The grid consumes this registry order directly.
+function Dashboard:_moveCardBefore(Id: string, BeforeId: string)
+    if self._destroyed or Id == BeforeId then return end
+    local Entry, Before = self._cardsById[Id], self._cardsById[BeforeId]
+    if not Entry or not Before then return end
+    local Index = table.find(self._cards, Entry)
+    if not Index then return end
+    table.remove(self._cards, Index)
+    table.insert(self._cards, assert(table.find(self._cards, Before)), Entry)
+    for Order, Item in self._cards do
+        Item.Card.Root.LayoutOrder = Order
+    end
+    self:_scheduleReflow()
+end
+
 function Dashboard:RemoveCard(Id: string): boolean
     local Card = self:GetCard(Id)
     if not Card then return false end

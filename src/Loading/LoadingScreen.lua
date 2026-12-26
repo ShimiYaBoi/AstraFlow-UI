@@ -19,9 +19,16 @@ local FILL_INFO = TweenInfo.new(FILL_DURATION, Enum.EasingStyle.Quad, Enum.Easin
 
 type MotionPhase = "Entering" | "Visible" | "Exiting" | "Disposed"
 
+-- The public handle deliberately exposes no GUI, progress, message or disposal methods.
+export type PublicObject = {
+    Complete: (PublicObject) -> boolean,
+    IsComplete: (PublicObject) -> boolean,
+}
+
 export type State = "Loading" | "Completing" | "Completed" | "Destroyed"
 export type LoadingObject = typeof(setmetatable({} :: {
     Root: Frame?,
+    _publicHandle: PublicObject?,
     _status: TextLabel?,
     _message: string,
     _progressTrack: Frame?,
@@ -62,11 +69,11 @@ local function SingleLine(Message: string): string
     return Text
 end
 
-function LoadingScreen:GetMessage(): string
+function LoadingScreen:_getMessage(): string
     return self._message
 end
 
-function LoadingScreen:SetMessage(Message: string): boolean
+function LoadingScreen:_setMessage(Message: string): boolean
     if self._state ~= "Loading" then return false end
     assert(type(Message) == "string", "[AstralFlow] Loading Message must be a string")
     if self._message == Message then return false end
@@ -101,7 +108,7 @@ end
 -- additional ScreenGui is needed, and the motion never changes hit policy.
 function LoadingScreen:_applyMotion()
     local Driver, Root = self._motionValue, self.Root
-    if not Driver or not Root or not self:IsLoading() then return end
+    if not Driver or not Root or not self:_isLoading() then return end
     local Alpha = math.clamp(Driver.Value, 0, 1)
     local Fade = 1 - Alpha
     Root.Position = UDim2.new(0.5, 0, 0.5, math.round(MOTION_OFFSET * Fade))
@@ -124,22 +131,22 @@ end
 
 -- Logical progress is independent of the visual mode. No timer invents a
 -- percentage: the owning window signals completion once startup is ready.
-function LoadingScreen:GetProgress(): number
+function LoadingScreen:_getProgress(): number
     return self._percentage / 100
 end
 
-function LoadingScreen:GetPercentage(): number
+function LoadingScreen:_getPercentage(): number
     return self._percentage
 end
 
-function LoadingScreen:IsIndeterminate(): boolean
+function LoadingScreen:_isIndeterminate(): boolean
     return self._state == "Loading" and self._indeterminate
 end
 
 function LoadingScreen:_refreshProgress(AnimateFill: boolean?)
     local Fill, Segment, Display, Status = self._progressFill, self._progressSegment, self._percentageLabel, self._status
     if not Fill or not Segment or not Display or not Status then return end
-    local Fraction = self:GetProgress()
+    local Fraction = self:_getProgress()
     local Goal = UDim2.fromScale(Fraction, 1)
     if AnimateFill and self._settings.Animations and not self._indeterminate and Fill.Size ~= Goal then
         Fill.Visible = true
@@ -170,7 +177,7 @@ function LoadingScreen:_refreshProgress(AnimateFill: boolean?)
     end
 end
 
-function LoadingScreen:SetPercentage(Value: number): boolean
+function LoadingScreen:_setPercentage(Value: number): boolean
     if self._state ~= "Loading" then return false end
     assert(type(Value) == "number" and Value == Value and math.abs(Value) < math.huge,
         "[AstralFlow] Loading percentage must be a finite number")
@@ -183,7 +190,7 @@ function LoadingScreen:SetPercentage(Value: number): boolean
     return true
 end
 
-function LoadingScreen:SetIndeterminate(Value: boolean): boolean
+function LoadingScreen:_setIndeterminate(Value: boolean): boolean
     if self._state ~= "Loading" then return false end
     assert(type(Value) == "boolean", "[AstralFlow] Loading Indeterminate must be a boolean")
     if self._indeterminate == Value then return false end
@@ -192,16 +199,33 @@ function LoadingScreen:SetIndeterminate(Value: boolean): boolean
     return true
 end
 
-function LoadingScreen:GetState(): State
+function LoadingScreen:_getState(): State
     return self._state
 end
 
-function LoadingScreen:IsLoading(): boolean
+function LoadingScreen:_isLoading(): boolean
     return self._state == "Loading" or self._state == "Completing"
 end
 
 function LoadingScreen:IsComplete(): boolean
     return self._state == "Completed"
+end
+
+-- Cache a frozen per-controller handle so repeated access is stable. No
+-- controller fields or internal mutators are exposed through this surface.
+function LoadingScreen:_getPublicHandle(): PublicObject
+    local Existing = self._publicHandle
+    if Existing then return Existing end
+    local Handle: PublicObject = {
+        Complete = function(_Handle: PublicObject): boolean
+            return self:Complete()
+        end,
+        IsComplete = function(_Handle: PublicObject): boolean
+            return self:IsComplete()
+        end,
+    }
+    self._publicHandle = table.freeze(Handle)
+    return Handle
 end
 
 function LoadingScreen:_removeVisual()
@@ -244,7 +268,7 @@ end
 function LoadingScreen:_finishCompletion()
     if self._state ~= "Completing" then return end
     if not self:_hasOwner() then
-        self:Destroy()
+        self:_destroy()
         return
     end
     self._state = "Completed"
@@ -298,9 +322,9 @@ function LoadingScreen:Complete(): boolean
     return true
 end
 
-function LoadingScreen:Destroy()
+function LoadingScreen:_destroy()
     if self._state == "Destroyed" then return end
-    local Abort = if self:IsLoading() then self._onAborted else nil
+    local Abort = if self:_isLoading() then self._onAborted else nil
     self._state = "Destroyed"
     self._indeterminate = false
     local Pending = self._completionTask
@@ -484,6 +508,7 @@ function LoadingScreen.new(Parent: ScreenGui, Settings: Configuration.Settings, 
 
     FitHeight()
     local Self = setmetatable({
+        _publicHandle = nil :: PublicObject?,
         Root = Root, _status = Status, _stroke = Stroke, _message = Settings.Message,
         _progressTrack = Track, _progressFill = Fill, _progressSegment = Segment, _percentageLabel = PercentageLabel,
         _percentage = 0, _indeterminate = Settings.AutoComplete,
@@ -502,21 +527,21 @@ function LoadingScreen.new(Parent: ScreenGui, Settings: Configuration.Settings, 
         _ownerGui = Parent,
     }, LoadingScreen) :: any
     Self._viewportConnection = Parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-        if Self:IsLoading() then FitHeight() end
+        if Self:_isLoading() then FitHeight() end
     end)
     Self._rootConnection = Root.Destroying:Connect(function()
-        if not Self:IsLoading() then return end
+        if not Self:_isLoading() then return end
         -- Do not recursively destroy the instance already being destroyed.
         Self.Root, Self._status, Self._stroke = nil, nil, nil
-        Self:Destroy()
+        Self:_destroy()
     end)
     Self._parentConnection = Root:GetPropertyChangedSignal("Parent"):Connect(function()
-        if Self:IsLoading() and not Self:_hasOwner() then Self:Destroy() end
+        if Self:_isLoading() and not Self:_hasOwner() then Self:_destroy() end
     end)
     -- The size listener only hides a fill once the latest zero target is
     -- reached. It does not schedule callbacks that could outlive retargeting.
     Self._fillConnection = Fill:GetPropertyChangedSignal("Size"):Connect(function()
-        if Self:IsLoading() and not Self._indeterminate and Self._percentage == 0
+        if Self:_isLoading() and not Self._indeterminate and Self._percentage == 0
             and Fill.Size.X.Scale <= 0 and Fill.Size.X.Offset == 0 then
             Fill.Visible = false
         end

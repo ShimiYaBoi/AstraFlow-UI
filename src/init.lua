@@ -24,6 +24,9 @@ export type KeybindConflict = KeybindManager.Conflict
 
 export type WindowConfig = Window.Config
 export type WindowObject = Window.WindowObject
+export type LoadingConfig = Window.LoadingConfig
+export type LoadingOptions = Window.LoadingOptions
+export type LoadingObject = Window.LoadingObject
 export type HomeConfig = Window.HomeConfig
 export type HomeOptions = Window.HomeOptions
 export type HomeSettings = Window.HomeSettings
@@ -128,6 +131,9 @@ function Library:CreateWindow(
 
     return Object
 end
+
+-- Short factory alias: same implementation and return type.
+Library.Window = Library.CreateWindow
 
 function Library:GetWindows(): { WindowObject }
     CleanupWindows()

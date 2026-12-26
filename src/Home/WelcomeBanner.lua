@@ -98,6 +98,13 @@ function WelcomeBanner:_layout(Width: number): number
     return Total
 end
 
+function WelcomeBanner:_setText(Welcome: string, Greeting: string)
+    if self._destroyed then return end
+    self._title.Text = Welcome .. Identity.GetName(self._anonymous)
+    self._greeting.Text = Greeting
+    self._lastWidth = nil
+end
+
 function WelcomeBanner:_setCompact(Compact: boolean)
     if self._destroyed or self._compact == Compact then return end
     self._compact = Compact

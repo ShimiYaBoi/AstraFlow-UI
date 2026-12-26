@@ -70,9 +70,10 @@ local function MakeCard(Parent: Frame, Entry: Configuration.Entry, Index: number
     local Date: TextLabel? = nil
     if Present(Entry.Date) then Date = Label(Root, "Date", Entry.Date :: string, Enum.Font.Gotham, P.Muted) end
     local Body: TextLabel? = nil
-    if Present(Entry.Content) then Body = Label(Root, "Body", Entry.Content :: string, Enum.Font.Gotham, P.Text) end
+    local Text = Entry.Text or Entry.Content
+    if Present(Text) then Body = Label(Root, "Body", Text :: string, Enum.Font.Gotham, P.Text) end
     local Bullets: {Bullet} = {}
-    for I, Change in Entry.Changes or {} do
+    for I, Change in Entry.List or Entry.Changes or {} do
         local Row = UI.Create("Frame", {
             Name = "Change" .. I, BackgroundTransparency = 1, BorderSizePixel = 0,
         }, Root) :: Frame

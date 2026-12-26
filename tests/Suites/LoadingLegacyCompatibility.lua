@@ -36,7 +36,7 @@ return function(Context)
     Test("06 | Explicit loading options bypass legacy opt-out",function()
         local C={Loading={AutoComplete=false,Animations=false,MinimumDuration=0},Home=false}
         local W=L:CreateWindow(C)
-        assert(W._loading and W._loading:GetState()=="Loading" and not W:IsVisible())
+        assert(W._loading and W._loading:_getState()=="Loading" and not W:IsVisible())
         assert(C.Loading.AutoComplete==false and C.Loading.MinimumDuration==0)
     end)
     Test("07 | Invalid explicit loading config is not hidden",function()

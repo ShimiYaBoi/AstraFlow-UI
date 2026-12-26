@@ -140,9 +140,9 @@ return function(Context)
     Test("11 | Compact title and description remain inside navigation button", function()
         local W, H, D = New(); Resize(W, H, D, 390, true, 1)
         Wait(function()
-            local Desc = H.Button.Description
-            return Desc.AbsolutePosition.Y >= H.Button.AbsolutePosition.Y
-                and Desc.AbsolutePosition.Y + Desc.AbsoluteSize.Y <= H.Button.AbsolutePosition.Y + H.Button.AbsoluteSize.Y
+            local Desc = H.NavigationButton.Description
+            return Desc.AbsolutePosition.Y >= H.NavigationButton.AbsolutePosition.Y
+                and Desc.AbsolutePosition.Y + Desc.AbsoluteSize.Y <= H.NavigationButton.AbsolutePosition.Y + H.NavigationButton.AbsoluteSize.Y
         end)
     end)
     Test("12 | Synthetic phone portrait and landscape refit", function()

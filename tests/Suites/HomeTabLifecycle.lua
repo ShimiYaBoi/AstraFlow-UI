@@ -58,7 +58,7 @@ return function(Context)
     end
 
     local function Removed(W, Controller, T)
-        assert(T:IsDestroyed() and T.Button.Parent == nil and T.Page.Parent == nil)
+        assert(T:IsDestroyed() and T.NavigationButton.Parent == nil and T.Page.Parent == nil)
         assert(Controller:GetTab() == nil and Controller._tab == nil and T._onDispose == nil)
         assert(W:GetTab(T.Name) == nil)
     end
@@ -78,7 +78,7 @@ return function(Context)
         local W = New(true)
         local T = Home(W)
         assert(T.Name == "Home" and T.Icon == "house" and W:GetTab("Home") == T)
-        assert(T.Button.Icon.Visible and T.Button.Icon.Image ~= "")
+        assert(T.NavigationButton.Icon.Visible and T.NavigationButton.Icon.Image ~= "")
         assert(T.IsSelected and T.Page.Visible and W:GetActiveTab() == T)
     end)
     Test("04 | Empty options use defaults", function()
@@ -87,21 +87,21 @@ return function(Context)
     end)
     Test("05 | Custom name retains default icon", function()
         local T = Home(New({Name = "Overview"}))
-        assert(T.Name == "Overview" and T.Button.Label.Text == "Overview" and T.Icon == "house")
+        assert(T.Name == "Overview" and T.NavigationButton.Label.Text == "Overview" and T.Icon == "house")
     end)
     Test("06 | Custom Lucide icon retains default name", function()
         local T = Home(New({Icon = "settings"}))
         local Data = L:GetIcon("settings")
         assert(T.Name == "Home" and T.Icon == "settings" and Data)
-        assert(T.Button.Icon.Image == Data.Image and T.Button.Icon.ImageRectOffset == Data.ImageRectOffset)
+        assert(T.NavigationButton.Icon.Image == Data.Image and T.NavigationButton.Icon.ImageRectOffset == Data.ImageRectOffset)
     end)
     Test("07 | Custom image follows normal tab icon behavior", function()
         local T = Home(New({Name = "Dashboard", Icon = "rbxassetid://12345"}))
-        assert(T.Name == "Dashboard" and T.Button.Icon.Image == "rbxassetid://12345")
+        assert(T.Name == "Dashboard" and T.NavigationButton.Icon.Image == "rbxassetid://12345")
     end)
     Test("08 | Empty icon explicitly omits icon", function()
         local T = Home(New({Icon = ""}))
-        assert(T.Icon == "" and not T.Button.Icon.Visible)
+        assert(T.Icon == "" and not T.NavigationButton.Icon.Visible)
     end)
     Test("09 | Options table is not mutated or retained", function()
         local Config = {Name = "Overview"}
@@ -128,7 +128,7 @@ return function(Context)
         local B = W:CreateTab({Name = "Settings"})
         local Tabs = W:GetTabs()
         assert(W:GetTabCount() == 3 and Tabs[1] == H and Tabs[2] == A and Tabs[3] == B)
-        assert(H.Button.LayoutOrder < A.Button.LayoutOrder and A.Button.LayoutOrder < B.Button.LayoutOrder)
+        assert(H.NavigationButton.LayoutOrder < A.NavigationButton.LayoutOrder and A.NavigationButton.LayoutOrder < B.NavigationButton.LayoutOrder)
         assert(W:GetActiveTab() == H)
     end)
     Test("17 | Select by name and object", function()
@@ -217,7 +217,7 @@ return function(Context)
                 and math.abs(A.G - B.G) <= Epsilon
                 and math.abs(A.B - B.B) <= Epsilon
         end
-        local Icon, Indicator = H.Button.Icon, H.Button.ActiveIndicator
+        local Icon, Indicator = H.NavigationButton.Icon, H.NavigationButton.ActiveIndicator
         local Deadline = os.clock() + 3
         local StableFrames = 0
         repeat
