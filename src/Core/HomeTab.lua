@@ -64,6 +64,7 @@ function HomeTab.new(Navigator: Navigation.NavigationObject, Settings: Settings)
     -- The banner receives the same resolved flags and retains them for life.
     local Anonymous, ShowAvatar = Settings.Anonymous, Settings.ShowAvatar
     local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
+    Object:_disableEmptyState()
     Object:_setDescription(Settings.Desc)
     local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
     local Pages = if #Settings.Pages > 0 then PageManager.new(Object, Settings.Pages, Object._palette) else nil

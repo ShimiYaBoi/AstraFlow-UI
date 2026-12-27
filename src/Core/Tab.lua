@@ -52,6 +52,9 @@ export type TabObject = typeof(setmetatable({} :: {
 
     _label: TextLabel,
     _description: TextLabel?,
+    _emptyState: Frame?,
+    _emptyIcon: ImageLabel?,
+    _emptyText: TextLabel?,
     _icon: ImageLabel,
     _indicator: Frame,
     _compact: boolean,
@@ -193,6 +196,51 @@ function Tab.new(
         SortOrder = Enum.SortOrder.LayoutOrder,
     })
 
+    -- A sibling of the scrolling page, not part of its UIListLayout/canvas.
+    -- Only the selected, structurally empty tab shows this noninteractive group.
+    local EmptyData = Icons.Get("inbox")
+    local EmptyState = UI.Create("Frame", {
+        Name = Config.Name .. "EmptyState",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(1, -24, 0, 84),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Active = false,
+        Visible = false,
+        ZIndex = 2,
+    }, Content) :: Frame
+    local EmptyIcon = UI.Create("ImageLabel", {
+        Name = "Icon",
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.fromScale(0.5, 0),
+        Size = UDim2.fromOffset(34, 34),
+        BackgroundTransparency = 1,
+        Image = if EmptyData then EmptyData.Image else "",
+        ImageRectSize = if EmptyData then EmptyData.ImageRectSize else Vector2.zero,
+        ImageRectOffset = if EmptyData then EmptyData.ImageRectOffset else Vector2.zero,
+        ImageColor3 = Palette.Muted,
+        ScaleType = Enum.ScaleType.Fit,
+        Visible = EmptyData ~= nil,
+        Active = false,
+        ZIndex = 2,
+    }, EmptyState) :: ImageLabel
+    local EmptyText = UI.Create("TextLabel", {
+        Name = "Message",
+        Position = UDim2.fromOffset(0, 44),
+        Size = UDim2.new(1, 0, 0, 32),
+        BackgroundTransparency = 1,
+        Text = "This tab is empty",
+        TextColor3 = Palette.Muted,
+        TextSize = 14,
+        Font = Enum.Font.GothamMedium,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Active = false,
+        ZIndex = 2,
+    }, EmptyState) :: TextLabel
+
     local Self = setmetatable({
         Name = Config.Name,
         Icon = Config.Icon,
@@ -203,6 +251,9 @@ function Tab.new(
 
         _label = Label,
         _description = nil :: TextLabel?,
+        _emptyState = EmptyState :: Frame?,
+        _emptyIcon = EmptyIcon :: ImageLabel?,
+        _emptyText = EmptyText :: TextLabel?,
         _icon = Icon,
         _indicator = Indicator,
         _compact = false,
@@ -241,13 +292,39 @@ function Tab.new(
         end)
     )
 
+    table.insert(Self._connections, Page:GetPropertyChangedSignal("Visible"):Connect(function()
+        Self:_refreshEmptyState()
+    end))
+    table.insert(Self._connections, Page.Destroying:Connect(function()
+        Self:_disableEmptyState()
+    end))
     Self:_updateVisual(false)
+    Self:_refreshEmptyState()
 
     return Self
 end
 
+function Tab:_refreshEmptyState()
+    local State = self._emptyState
+    if self._destroyed or not State then return end
+    State.Visible = self.IsSelected and self.Page.Visible
+        and #self._sections == 0 and #self._components == 0
+    local Icon, Text = self._emptyIcon, self._emptyText
+    if Icon then Icon.ImageColor3 = self._palette.Muted end
+    if Text then Text.TextColor3 = self._palette.Muted end
+end
+
+-- Home owns its own dashboard, even if its stats and component lists are empty.
+function Tab:_disableEmptyState()
+    local State = self._emptyState
+    self._emptyState = nil
+    self._emptyIcon = nil
+    self._emptyText = nil
+    if State then State:Destroy() end
+end
+
 -- Optional second line used by the built-in home tab only. Ordinary tabs
--- keep their exact existing dimensions, label positions and instance tree.
+-- keep their existing navigation button dimensions and label positions.
 function Tab:_layoutLabels()
     local Left = if self._icon.Visible then 42 else 15
     local Description = self._description
@@ -268,6 +345,7 @@ function Tab:_setName(Name: string)
     self.Name = Name
     self.NavigationButton.Name = Name .. "Tab"
     self.Page.Name = Name .. "Page"
+    if self._emptyState then self._emptyState.Name = Name .. "EmptyState" end
     self._label.Text = Name
 end
 
@@ -404,6 +482,7 @@ function Tab:_applyTheme(Palette: Theme.Palette)
     self._palette = Palette
 
     self:_updateVisual(true)
+    self:_refreshEmptyState()
 
     Animation.Play(self.Page, {
         ScrollBarImageColor3 = Palette.Accent,
@@ -433,6 +512,7 @@ function Tab:_setSelected(
     self._palette = Palette
 
     self:_updateVisual(true)
+    self:_refreshEmptyState()
 end
 
 function Tab:_cleanupSections()
@@ -477,7 +557,9 @@ function Tab:CreateSection(
     Object._onDestroyed = function()
         local Index = table.find(self._sections, Object)
         if Index then table.remove(self._sections, Index) end
+        self:_refreshEmptyState()
     end
+    self:_refreshEmptyState()
 
     return Object
 end
@@ -540,6 +622,7 @@ function Tab:RemoveSection(
     Object._onDestroyed = nil
 
     Object:Destroy()
+    self:_refreshEmptyState()
 
     return true
 end
@@ -557,6 +640,7 @@ function Tab:ClearSections()
     if #self._sections == 0 and #self._components == 0 then
         self._nextContentOrder = 0
     end
+    self:_refreshEmptyState()
 end
 
 -- Tab-owned components sit directly in Page, not in an invisible Section.
@@ -601,6 +685,7 @@ function Tab:_registerComponent(Object: ComponentObject): ComponentObject
         self:_detachComponent(Object)
     end
     Object:_applyTheme(self._palette)
+    self:_refreshEmptyState()
     return Object
 end
 
@@ -608,6 +693,7 @@ function Tab:_detachComponent(Object: ComponentObject)
     local Index = table.find(self._components, Object)
     if Index then table.remove(self._components, Index) end
     Object._onDestroyed = nil
+    self:_refreshEmptyState()
 end
 
 -- These methods intentionally inspect direct components only.
@@ -649,6 +735,7 @@ function Tab:ClearComponents()
     if #self._sections == 0 and #self._components == 0 then
         self._nextContentOrder = 0
     end
+    self:_refreshEmptyState()
 end
 
 function Tab:IsDestroyed(): boolean
@@ -687,6 +774,7 @@ function Tab:Destroy()
     Animation.Cancel(self._indicator)
     Animation.Cancel(self.Page)
 
+    self:_disableEmptyState()
     self.NavigationButton:Destroy()
     self.Page:Destroy()
 

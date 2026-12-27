@@ -5,7 +5,6 @@ local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
 local Mode = "Both"
-
 local OnlySuites = {}
 
 assert(
@@ -206,7 +205,13 @@ for _, Entry in {
 	{"BuiltInMidnightAMOLED", 30, true, true},
 	{"BuiltInNordRose", 30, true, true},
 	{"BuiltInOceanForest", 30, true, true},
-	{"BuiltInThemeIntegration", 40, false, true},
+	{"BuiltInThemeIntegration", 48, false, true},
+
+	-- Stage 13.3 custom themes, Obsidian and empty-tab lifecycle.
+	{"CustomPaletteValidation", 30, false, true},
+	{"CustomThemePublicAPI", 30, false, true},
+	{"BuiltInObsidian", 30, true, true},
+	{"EmptyTabState", 30, false, true},
 
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
