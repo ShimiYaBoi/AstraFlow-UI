@@ -8733,6 +8733,7 @@ __modules["Core/HomeTab"] = function()
         -- The banner receives the same resolved flags and retains them for life.
         local Anonymous, ShowAvatar = Settings.Anonymous, Settings.ShowAvatar
         local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
+        Object:_disableEmptyState()
         Object:_setDescription(Settings.Desc)
         local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
         local Pages = if #Settings.Pages > 0 then PageManager.new(Object, Settings.Pages, Object._palette) else nil
@@ -11431,6 +11432,9 @@ __modules["Core/Tab"] = function()
     
         _label: TextLabel,
         _description: TextLabel?,
+        _emptyState: Frame?,
+        _emptyIcon: ImageLabel?,
+        _emptyText: TextLabel?,
         _icon: ImageLabel,
         _indicator: Frame,
         _compact: boolean,
@@ -11572,6 +11576,51 @@ __modules["Core/Tab"] = function()
             SortOrder = Enum.SortOrder.LayoutOrder,
         })
     
+        -- A sibling of the scrolling page, not part of its UIListLayout/canvas.
+        -- Only the selected, structurally empty tab shows this noninteractive group.
+        local EmptyData = Icons.Get("inbox")
+        local EmptyState = UI.Create("Frame", {
+            Name = Config.Name .. "EmptyState",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(1, -24, 0, 84),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = false,
+            Visible = false,
+            ZIndex = 2,
+        }, Content) :: Frame
+        local EmptyIcon = UI.Create("ImageLabel", {
+            Name = "Icon",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.fromScale(0.5, 0),
+            Size = UDim2.fromOffset(34, 34),
+            BackgroundTransparency = 1,
+            Image = if EmptyData then EmptyData.Image else "",
+            ImageRectSize = if EmptyData then EmptyData.ImageRectSize else Vector2.zero,
+            ImageRectOffset = if EmptyData then EmptyData.ImageRectOffset else Vector2.zero,
+            ImageColor3 = Palette.Muted,
+            ScaleType = Enum.ScaleType.Fit,
+            Visible = EmptyData ~= nil,
+            Active = false,
+            ZIndex = 2,
+        }, EmptyState) :: ImageLabel
+        local EmptyText = UI.Create("TextLabel", {
+            Name = "Message",
+            Position = UDim2.fromOffset(0, 44),
+            Size = UDim2.new(1, 0, 0, 32),
+            BackgroundTransparency = 1,
+            Text = "This tab is empty",
+            TextColor3 = Palette.Muted,
+            TextSize = 14,
+            Font = Enum.Font.GothamMedium,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            Active = false,
+            ZIndex = 2,
+        }, EmptyState) :: TextLabel
+    
         local Self = setmetatable({
             Name = Config.Name,
             Icon = Config.Icon,
@@ -11582,6 +11631,9 @@ __modules["Core/Tab"] = function()
     
             _label = Label,
             _description = nil :: TextLabel?,
+            _emptyState = EmptyState :: Frame?,
+            _emptyIcon = EmptyIcon :: ImageLabel?,
+            _emptyText = EmptyText :: TextLabel?,
             _icon = Icon,
             _indicator = Indicator,
             _compact = false,
@@ -11620,13 +11672,39 @@ __modules["Core/Tab"] = function()
             end)
         )
     
+        table.insert(Self._connections, Page:GetPropertyChangedSignal("Visible"):Connect(function()
+            Self:_refreshEmptyState()
+        end))
+        table.insert(Self._connections, Page.Destroying:Connect(function()
+            Self:_disableEmptyState()
+        end))
         Self:_updateVisual(false)
+        Self:_refreshEmptyState()
     
         return Self
     end
     
+    function Tab:_refreshEmptyState()
+        local State = self._emptyState
+        if self._destroyed or not State then return end
+        State.Visible = self.IsSelected and self.Page.Visible
+            and #self._sections == 0 and #self._components == 0
+        local Icon, Text = self._emptyIcon, self._emptyText
+        if Icon then Icon.ImageColor3 = self._palette.Muted end
+        if Text then Text.TextColor3 = self._palette.Muted end
+    end
+    
+    -- Home owns its own dashboard, even if its stats and component lists are empty.
+    function Tab:_disableEmptyState()
+        local State = self._emptyState
+        self._emptyState = nil
+        self._emptyIcon = nil
+        self._emptyText = nil
+        if State then State:Destroy() end
+    end
+    
     -- Optional second line used by the built-in home tab only. Ordinary tabs
-    -- keep their exact existing dimensions, label positions and instance tree.
+    -- keep their existing navigation button dimensions and label positions.
     function Tab:_layoutLabels()
         local Left = if self._icon.Visible then 42 else 15
         local Description = self._description
@@ -11647,6 +11725,7 @@ __modules["Core/Tab"] = function()
         self.Name = Name
         self.NavigationButton.Name = Name .. "Tab"
         self.Page.Name = Name .. "Page"
+        if self._emptyState then self._emptyState.Name = Name .. "EmptyState" end
         self._label.Text = Name
     end
     
@@ -11783,6 +11862,7 @@ __modules["Core/Tab"] = function()
         self._palette = Palette
     
         self:_updateVisual(true)
+        self:_refreshEmptyState()
     
         Animation.Play(self.Page, {
             ScrollBarImageColor3 = Palette.Accent,
@@ -11812,6 +11892,7 @@ __modules["Core/Tab"] = function()
         self._palette = Palette
     
         self:_updateVisual(true)
+        self:_refreshEmptyState()
     end
     
     function Tab:_cleanupSections()
@@ -11856,7 +11937,9 @@ __modules["Core/Tab"] = function()
         Object._onDestroyed = function()
             local Index = table.find(self._sections, Object)
             if Index then table.remove(self._sections, Index) end
+            self:_refreshEmptyState()
         end
+        self:_refreshEmptyState()
     
         return Object
     end
@@ -11919,6 +12002,7 @@ __modules["Core/Tab"] = function()
         Object._onDestroyed = nil
     
         Object:Destroy()
+        self:_refreshEmptyState()
     
         return true
     end
@@ -11936,6 +12020,7 @@ __modules["Core/Tab"] = function()
         if #self._sections == 0 and #self._components == 0 then
             self._nextContentOrder = 0
         end
+        self:_refreshEmptyState()
     end
     
     -- Tab-owned components sit directly in Page, not in an invisible Section.
@@ -11980,6 +12065,7 @@ __modules["Core/Tab"] = function()
             self:_detachComponent(Object)
         end
         Object:_applyTheme(self._palette)
+        self:_refreshEmptyState()
         return Object
     end
     
@@ -11987,6 +12073,7 @@ __modules["Core/Tab"] = function()
         local Index = table.find(self._components, Object)
         if Index then table.remove(self._components, Index) end
         Object._onDestroyed = nil
+        self:_refreshEmptyState()
     end
     
     -- These methods intentionally inspect direct components only.
@@ -12028,6 +12115,7 @@ __modules["Core/Tab"] = function()
         if #self._sections == 0 and #self._components == 0 then
             self._nextContentOrder = 0
         end
+        self:_refreshEmptyState()
     end
     
     function Tab:IsDestroyed(): boolean
@@ -12066,6 +12154,7 @@ __modules["Core/Tab"] = function()
         Animation.Cancel(self._indicator)
         Animation.Cancel(self.Page)
     
+        self:_disableEmptyState()
         self.NavigationButton:Destroy()
         self.Page:Destroy()
     
@@ -12093,6 +12182,8 @@ __modules["Core/Theme"] = function()
     local Rose = __require("Themes/Rose")
     local Ocean = __require("Themes/Ocean")
     local Forest = __require("Themes/Forest")
+    local Obsidian = __require("Themes/Obsidian")
+    local ObsidianCyan = __require("Themes/ObsidianCyan")
     
     local Theme = {}
     
@@ -12128,13 +12219,21 @@ __modules["Core/Theme"] = function()
             and IsFinite(Value.B)
     end
     
-    local function ValidateColors(Colors: any, Complete: boolean)
+    local function ValidateColors(Colors: any, Complete: boolean, CopyInto: Palette?)
         assert(type(Colors) == "table", "[AstralFlow] Colors must be a table")
     
-        for Key, Value in pairs(Colors) do
-            assert(type(Key) == "string" and Tokens[Key] == true,
-                "[AstralFlow] Unknown theme token: " .. tostring(Key))
+        -- Read only stored entries and never invoke caller-defined metamethods.
+        -- In particular, formatting a non-string key with tostring could invoke
+        -- __tostring before validation rejects it.
+        for Key, Value in next, Colors do
+            assert(type(Key) == "string",
+                "[AstralFlow] Unknown theme token: non-string key (" .. type(Key) .. ")")
+            assert(Tokens[Key] == true, "[AstralFlow] Unknown theme token: " .. Key)
             assert(IsColor(Value), "[AstralFlow] Invalid color: " .. Key)
+    
+            if CopyInto then
+                CopyInto[Key] = Value
+            end
         end
     
         if Complete then
@@ -12158,6 +12257,8 @@ __modules["Core/Theme"] = function()
     ValidateColors(Rose, true)
     ValidateColors(Ocean, true)
     ValidateColors(Forest, true)
+    ValidateColors(Obsidian, true)
+    ValidateColors(ObsidianCyan, true)
     
     local Registry: { [string]: Palette } = {
         Dark = Dark,
@@ -12168,6 +12269,8 @@ __modules["Core/Theme"] = function()
         Rose = Rose,
         Ocean = Ocean,
         Forest = Forest,
+        Obsidian = Obsidian,
+        ["Obsidian Cyan"] = ObsidianCyan,
     }
     
     function Theme.Exists(Name: string): boolean
@@ -12224,14 +12327,10 @@ __modules["Core/Theme"] = function()
         assert(ParentName ~= Name, "[AstralFlow] A theme cannot inherit from itself")
         assert(Theme.Exists(ParentName), "[AstralFlow] Unknown base theme: " .. ParentName)
     
-        -- Validate all supplied tokens before creating or publishing a palette.
-        ValidateColors(Colors, false)
+        -- Validate and copy actual overrides into a private parent snapshot.
+        -- Publish only after every override and the complete palette are valid.
         local Palette = Theme.Get(ParentName)
-    
-        for Key, Value in pairs(Colors) do
-            Palette[Key] = Value
-        end
-    
+        ValidateColors(Colors, false, Palette)
         ValidateColors(Palette, true)
         Registry[Name] = table.freeze(Palette)
     end
@@ -23239,6 +23338,60 @@ __modules["Themes/Nord"] = function()
         Success = Color3.fromRGB(163, 190, 140),
         Warning = Color3.fromRGB(235, 203, 139),
         Error = Color3.fromRGB(242, 156, 163),
+    })
+end
+
+-- Module: Themes/Obsidian
+__modules["Themes/Obsidian"] = function()
+    
+    -- AstralFlow UI | Themes/Obsidian.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(15, 15, 18),
+        Surface = Color3.fromRGB(23, 23, 28),
+        Header = Color3.fromRGB(28, 28, 34),
+    
+        Border = Color3.fromRGB(49, 49, 58),
+    
+        Text = Color3.fromRGB(245, 245, 250),
+        Muted = Color3.fromRGB(160, 160, 175),
+    
+        Accent = Color3.fromRGB(245, 158, 11),
+        Hover = Color3.fromRGB(44, 44, 54),
+    
+        Input = Color3.fromRGB(32, 32, 40),
+        AccentText = Color3.fromRGB(15, 15, 18),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(250, 204, 21),
+        Error = Color3.fromRGB(248, 113, 113),
+    })
+end
+
+-- Module: Themes/ObsidianCyan
+__modules["Themes/ObsidianCyan"] = function()
+    
+    -- AstralFlow UI | Themes/ObsidianCyan.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(15, 15, 18),
+        Surface = Color3.fromRGB(23, 23, 28),
+        Header = Color3.fromRGB(20, 36, 45),
+    
+        Border = Color3.fromRGB(49, 49, 58),
+    
+        Text = Color3.fromRGB(245, 245, 250),
+        Muted = Color3.fromRGB(160, 160, 175),
+    
+        Accent = Color3.fromRGB(34, 211, 238),
+        Hover = Color3.fromRGB(44, 44, 54),
+    
+        Input = Color3.fromRGB(32, 32, 40),
+        AccentText = Color3.fromRGB(15, 15, 18),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(250, 204, 21),
+        Error = Color3.fromRGB(248, 113, 113),
     })
 end
 
