@@ -72,6 +72,10 @@ __modules["Components/BaseComponent"] = function()
     
     -- AstralFlow UI | Components/BaseComponent.lua
     
+    --Hi, Roblox Studio Test :DDD
+    
+    -- LETS GOOOOOOOOOOOOOOOOOOOO
+    
     local Animation = __require("Utilities/Tween")
     
     local Theme = __require("Core/Theme")
@@ -10562,9 +10566,11 @@ __modules["Core/NotificationManager"] = function()
     
         self._palette = table.clone(Palette)
     
-        -- Includes both visible and queued objects.
-    
-        for _, Object in self._notifications do
+        -- Includes both visible and queued objects. A synchronous UI/property
+        -- listener may destroy a toast during repaint, removing it from the live
+        -- registry. Snapshot the array so surviving entries cannot be skipped.
+        for _, Object in table.clone(self._notifications) do
+            if self._destroyed then break end
             Object:_applyTheme(self._palette)
         end
     end
@@ -10658,13 +10664,13 @@ __modules["Core/PopupManager"] = function()
         return Player:WaitForChild("PlayerGui")
     end
     
-    function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string): Popup.PopupObject
+    function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string, InheritedAccent: Color3?): Popup.PopupObject
         assert(not self._destroying, "[AstralFlow] Cannot create a Popup during Popup cleanup")
         assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
         local Generation = self._generation
         local Settings: Popup.Config = table.clone(Config or {})
         if Settings.Theme == nil then Settings.Theme = DefaultTheme end
-        local Object = Popup.new(Settings)
+        local Object = Popup.new(Settings, InheritedAccent)
         local Parent = ResolveParent(Settings.Parent)
         -- PlayerGui can take time to appear. An intervening cleanup invalidates this creation.
         assert(
@@ -12290,19 +12296,71 @@ __modules["Core/Theme"] = function()
         return table.clone(Palette)
     end
     
+    -- WCAG relative luminance for rendered sRGB colors. Existing Color3
+    -- validation permits finite channels outside [0,1]; clamp only for contrast
+    -- calculations, never mutate the caller's actual selected accent.
+    local function LinearChannel(Value: number): number
+        local Channel = math.clamp(Value, 0, 1)
+        if Channel <= 0.04045 then
+            return Channel / 12.92
+        end
+        return ((Channel + 0.055) / 1.055) ^ 2.4
+    end
+    
+    local function Luminance(Color: Color3): number
+        return 0.2126 * LinearChannel(Color.R)
+            + 0.7152 * LinearChannel(Color.G)
+            + 0.0722 * LinearChannel(Color.B)
+    end
+    
+    local function Contrast(A: number, B: number): number
+        return (math.max(A, B) + 0.05) / (math.min(A, B) + 0.05)
+    end
+    
+    local Black = Color3.new(0, 0, 0)
+    local White = Color3.new(1, 1, 1)
+    local MinimumContrast = 4.5
+    
+    local function ResolveAccentText(Accent: Color3, Original: Color3): Color3
+        local Background = Luminance(Accent)
+        if Contrast(Background, Luminance(Original)) >= MinimumContrast then
+            return Original
+        end
+    
+        -- Choose the stronger of the two neutral endpoints. Black wins ties.
+        return if Contrast(Background, 0) >= Contrast(Background, 1) then Black else White
+    end
+    
+    -- Internal semantic action foreground. Error fill is independent of the
+    -- selected Accent, so its foreground must never depend on AccentText.
+    -- Prefer white (the historical action foreground) when it is readable.
+    function Theme._resolveDangerText(Palette: Palette): Color3
+        return ResolveAccentText(Palette.Error, White)
+    end
+    
+    local function ValidateAccent(Accent: Color3?)
+        if Accent == nil then return end
+        assert(typeof(Accent) == "Color3", "[AstralFlow] Accent must be a Color3")
+        assert(IsColor(Accent), "[AstralFlow] Accent must contain finite color channels")
+    end
+    
+    -- Pure resolution: explicit object override > inherited library accent >
+    -- authored palette. The third argument is reserved for later integration;
+    -- there is no shared mutable accent state in this module.
     function Theme.Resolve(
         Name: string?,
-        Accent: Color3?
+        Accent: Color3?,
+        InheritedAccent: Color3?
     ): Palette
         local Palette = Theme.Get(Name)
     
-        if Accent ~= nil then
-            assert(
-                typeof(Accent) == "Color3",
-                "[AstralFlow] Accent must be a Color3"
-            )
-            assert(IsColor(Accent), "[AstralFlow] Accent must contain finite color channels")
-            Palette.Accent = Accent
+        ValidateAccent(Accent)
+        ValidateAccent(InheritedAccent)
+    
+        local EffectiveAccent = Accent or InheritedAccent
+        if EffectiveAccent ~= nil then
+            Palette.Accent = EffectiveAccent
+            Palette.AccentText = ResolveAccentText(EffectiveAccent, Palette.AccentText)
         end
     
         return Palette
@@ -12473,6 +12531,7 @@ __modules["Core/Window"] = function()
     	_themeName: string,
     	_palette: Theme.Palette,
     	_accentOverride: Color3?,
+    	_inheritedAccent: Color3?,
     
     	_rootStroke: UIStroke,
     	_headerBottom: Frame,
@@ -13082,7 +13141,8 @@ __modules["Core/Window"] = function()
     
     	local palette = Theme.Resolve(
     		name,
-    		self._accentOverride
+    		self._accentOverride,
+    		self._inheritedAccent
     	)
     
     	self._themeName = name
@@ -13109,8 +13169,10 @@ __modules["Core/Window"] = function()
     		return
     	end
     
+    	-- Resolve and validate before changing the override or live palette.
+    	local palette = Theme.Resolve(self._themeName, accent, self._inheritedAccent)
     	self._accentOverride = accent
-    	self._palette.Accent = accent
+    	self._palette = palette
     
     	self:_applyTheme()
     end
@@ -13120,10 +13182,23 @@ __modules["Core/Window"] = function()
     		return
     	end
     
+    	local palette = Theme.Resolve(self._themeName, nil, self._inheritedAccent)
     	self._accentOverride = nil
-    	self._palette = Theme.Get(self._themeName)
+    	self._palette = palette
     
     	self:_applyTheme()
+    end
+    
+    -- Internal library hook. Record inherited state separately from the local
+    -- override so an eventual ResetAccent reveals the latest inherited value.
+    function Window:_setInheritedAccent(accent: Color3?)
+        if self.IsClosed then return end
+        local palette = Theme.Resolve(self._themeName, self._accentOverride, accent)
+        self._inheritedAccent = accent
+        if self._accentOverride == nil then
+            self._palette = palette
+            self:_applyTheme()
+        end
     end
     
     
@@ -13708,7 +13783,7 @@ __modules["Core/Window"] = function()
     
     Window.Destroy = Window.Close
     
-    function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
+    function Window.new(config: Config, Notifications: NotificationAPI, InheritedAccent: Color3?): WindowObject
         config = config or {}
         local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
         local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
@@ -13722,7 +13797,7 @@ __modules["Core/Window"] = function()
         local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
     
         local themeName = config.Theme or "Dark"
-        local palette = Theme.Resolve(themeName, config.Accent)
+        local palette = Theme.Resolve(themeName, config.Accent, InheritedAccent)
     	local requestedParent = config.Parent
     	if requestedParent == nil then
     		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -13922,6 +13997,7 @@ __modules["Core/Window"] = function()
     		_themeName = themeName,
     		_palette = palette,
     		_accentOverride = config.Accent,
+    		_inheritedAccent = InheritedAccent,
     
     		_rootStroke = rootStroke,
     		_headerBottom = headerBottom,
@@ -16574,6 +16650,7 @@ __modules["Home/Providers/Identity"] = function()
     -- Local identity and optional Roblox headshot. Anonymous mode does not read
     -- the local player or request a thumbnail. No third-party requests.
     local ProviderManager = __require("Home/ProviderManager")
+    local SharedLookup = __require("Home/Providers/SharedLookup")
     
     local Identity = {}
     
@@ -16582,21 +16659,44 @@ __modules["Home/Providers/Identity"] = function()
         GetThumbnail: (UserId: number) -> (string?, boolean),
     }
     
-    local function Defaults(): Dependencies
-        return {
-            GetPlayer = function()
-                return game:GetService("Players").LocalPlayer
-            end,
-            GetThumbnail = function(UserId)
-                return game:GetService("Players"):GetUserThumbnailAsync(
-                    UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
-                )
-            end,
-        }
-    end
-    
     local function NonBlank(Value: any): boolean
         return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    function Identity.IsImage(Value: any): boolean
+        -- Roblox returns a content URL; keep the check independent of its
+        -- particular CDN URL format. Never accept empty/invalid/control text.
+        if type(Value) ~= "string" or #Value > 2048
+            or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
+        local Ok, Length = pcall(utf8.len, Value)
+        return Ok and Length ~= nil
+    end
+    
+    -- A resolver retains at most one successful headshot, keyed by UserId.
+    -- A not-ready thumbnail or error is never cached. This seam accepts the
+    -- same tuple as Roblox's thumbnail API and returns the same tuple shape.
+    function Identity.NewLookup(Fetch: (number) -> (string?, boolean)): (number) -> (string?, boolean)
+        local Resolve = SharedLookup.new(function(UserId): string?
+            local Image, Ready = Fetch(UserId)
+            return if Ready == true and Identity.IsImage(Image) then Image else nil
+        end)
+        return function(UserId)
+            local Image = Resolve(UserId)
+            return Image, Image ~= nil
+        end
+    end
+    
+    local GetThumbnail = Identity.NewLookup(function(UserId)
+        return game:GetService("Players"):GetUserThumbnailAsync(
+            UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
+        )
+    end)
+    
+    local function Defaults(): Dependencies
+        return {
+            GetPlayer = function() return game:GetService("Players").LocalPlayer end,
+            GetThumbnail = GetThumbnail,
+        }
     end
     
     -- Resolve synchronously before any GUI can display a name. In anonymous
@@ -16615,15 +16715,6 @@ __modules["Home/Providers/Identity"] = function()
         return if Ok and type(Name) == "string" then Name else "Player"
     end
     
-    function Identity.IsImage(Value: any): boolean
-        -- Roblox returns a content URL; keep the check independent of its
-        -- particular CDN URL format. Never accept empty/invalid/control text.
-        if type(Value) ~= "string" or #Value > 2048
-            or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
-        local Ok, Length = pcall(utf8.len, Value)
-        return Ok and Length ~= nil
-    end
-    
     -- Only normal, avatar-enabled Home panels start this provider. Recheck the
     -- privacy and lifecycle gates before reading the player, then before and
     -- after the yielding thumbnail call. Publishing nil retains the placeholder.
@@ -16635,7 +16726,7 @@ __modules["Home/Providers/Identity"] = function()
             return if Player then Player.UserId else nil
         end)
         if not Context.IsActive() then return end
-        if not Ok or type(UserId) ~= "number" or UserId <= 0 or UserId % 1 ~= 0 or UserId == math.huge then
+        if not Ok or not SharedLookup.IsValidId(UserId) then
             Context.Publish(nil)
             return
         end
@@ -19653,7 +19744,8 @@ __modules["Overlays/Dialog"] = function()
     		Bind(function(P)
     			Action.BackgroundColor3 = if Button.Style == "Danger" then P.Error
     				elseif Button.Style == "Primary" then P.Accent else P.Input
-    			Label.TextColor3 = if Button.Style == "Secondary" then P.Text else P.AccentText
+    			Label.TextColor3 = if Button.Style == "Secondary" then P.Text
+                    elseif Button.Style == "Danger" then Theme._resolveDangerText(P) else P.AccentText
     			ActionIcon.ImageColor3 = Label.TextColor3
     			local Disabled = Button.Disabled == true
     			if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then
@@ -22176,6 +22268,7 @@ __modules["Overlays/Popup"] = function()
     export type PopupObject = typeof(setmetatable({} :: {
         _settings: Settings,
         _palette: Theme.Palette,
+        _inheritedAccent: Color3?,
         _state: State,
         _view: PopupView?,
         _actionBusy: boolean,
@@ -22256,7 +22349,7 @@ __modules["Overlays/Popup"] = function()
         return Result
     end
     
-    function Popup.new(Config: Config?): PopupObject
+    function Popup.new(Config: Config?, InheritedAccent: Color3?): PopupObject
         assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
         local Input: Config = Config or {}
         local Title = if Input.Title == nil then "Popup" else Input.Title
@@ -22278,7 +22371,7 @@ __modules["Overlays/Popup"] = function()
         CheckOptionalType(Input.OnClose, "function", "OnClose")
     
         local Name = Input.Theme or "Dark"
-        local Palette = Theme.Resolve(Name, Input.Accent)
+        local Palette = Theme.Resolve(Name, Input.Accent, InheritedAccent)
         local MinSize = if Input.MinSize == nil then DEFAULT_MIN_SIZE else CheckVector(Input.MinSize, "MinSize", true)
         local MaxSize = if Input.MaxSize == nil then nil else CheckVector(Input.MaxSize, "MaxSize", true)
         assert(MaxSize == nil or Fits(MinSize, MaxSize), "[AstralFlow] Popup MaxSize must not be smaller than MinSize")
@@ -22319,6 +22412,7 @@ __modules["Overlays/Popup"] = function()
         local Self: PopupObject = setmetatable({
             _settings = Resolved,
             _palette = Palette,
+            _inheritedAccent = InheritedAccent,
             _state = "Visible" :: State,
             _view = nil,
             _actionBusy = false,
@@ -22370,6 +22464,7 @@ __modules["Overlays/Popup"] = function()
                 TextColor = Palette.Text
             elseif Button.Style == "Danger" then
                 Fill = Palette.Error
+                TextColor = Theme._resolveDangerText(Palette)
             end
             Action.Button.BackgroundColor3 = Fill
             Action.Label.TextColor3 = TextColor
@@ -23077,20 +23172,36 @@ __modules["Overlays/Popup"] = function()
         if self:IsDestroyed() or type(Name) ~= "string" or not Theme.Exists(Name) then
             return false
         end
-        self._palette = Theme.Resolve(Name, self._settings.Accent)
+        self._palette = Theme.Resolve(Name, self._settings.Accent, self._inheritedAccent)
         self._settings.Theme = Name
         Paint(self)
         return true
     end
     
-    -- Passing nil removes the override and restores the current theme's accent.
+    -- Passing nil removes the local override, revealing inherited or authored accent.
     function Popup.SetAccent(self: PopupObject, Accent: Color3?): boolean
         if self:IsDestroyed() or (Accent ~= nil and typeof(Accent) ~= "Color3") then
             return false
         end
-        self._palette = Theme.Resolve(self._settings.Theme, Accent)
+        -- Preserve the boolean failure contract, including non-finite Color3s.
+        local Ok, Palette = pcall(Theme.Resolve, self._settings.Theme, Accent, self._inheritedAccent)
+        if not Ok then return false end
+        self._palette = Palette
         self._settings.Accent = Accent
         Paint(self)
+        return true
+    end
+    
+    -- Internal library hook. A global accent never overwrites a popup's own.
+    function Popup._setInheritedAccent(self: PopupObject, Accent: Color3?): boolean
+        if self:IsDestroyed() then return false end
+        local Ok, Palette = pcall(Theme.Resolve, self._settings.Theme, self._settings.Accent, Accent)
+        if not Ok then return false end
+        self._inheritedAccent = Accent
+        if self._settings.Accent == nil then
+            self._palette = Palette
+            Paint(self)
+        end
         return true
     end
     
@@ -25302,17 +25413,28 @@ __modules["init"] = function()
     }
     
     local GlobalThemeOverride: string? = nil
-    local GlobalAccentOverride: Color3? = nil
+    local GlobalAccentOverride: Color3? = nil -- notification-specific override
+    local LibraryAccentOverride: Color3? = nil
+    local AccentRevision = 0
+    local AppliedAccentRevision = 0
+    local ApplyingAccent = false
     local Windows: { WindowObject } = {}
     local DefaultTheme = "Dark"
+    local AppliedNotificationTheme = DefaultTheme
     local Popups = PopupManager.new()
     local GlobalNotifications = GlobalNotificationManager.new(Theme.Get(DefaultTheme))
     local DestroyingAll = false
     local DestroyGeneration = 0
     local SharedNotificationAPI: Window.NotificationAPI
     
-    local function ResolveGlobalPalette(): Palette
-        return Theme.Resolve(GlobalThemeOverride or DefaultTheme, GlobalAccentOverride)
+    local function ApplyNotificationPalette(Name: string, Palette: Palette)
+        AppliedNotificationTheme = Name
+        GlobalNotifications:SetPalette(Palette)
+    end
+    
+    local function RefreshNotificationPalette()
+        local Name = GlobalThemeOverride or DefaultTheme
+        ApplyNotificationPalette(Name, Theme.Resolve(Name, GlobalAccentOverride, LibraryAccentOverride))
     end
     
     local function RemoveWindow(Object: WindowObject)
@@ -25352,7 +25474,8 @@ __modules["init"] = function()
             NotificationManager.ResolveCapacity(RequestedCapacity)
         end
     
-        local Object = Window.new(Settings, SharedNotificationAPI)
+        local InheritedAccent = LibraryAccentOverride
+        local Object = Window.new(Settings, SharedNotificationAPI, InheritedAccent)
         if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
             Object:Close()
             error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
@@ -25368,6 +25491,11 @@ __modules["init"] = function()
                 Object:Close()
             end
         end)
+    
+        -- A constructor can wait for PlayerGui; reconcile a change made while it was in flight.
+        if InheritedAccent ~= LibraryAccentOverride then
+            Object:_setInheritedAccent(LibraryAccentOverride)
+        end
     
         if RequestedCapacity ~= nil then
             self:SetMaxVisibleNotifications(RequestedCapacity)
@@ -25432,7 +25560,7 @@ __modules["init"] = function()
     function Library:Notify(Config: NotificationConfig?): NotificationObject
         assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot create a notification during cleanup")
         if GlobalNotifications:GetNotificationCount() == 0 then
-            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+            RefreshNotificationPalette()
         end
         return GlobalNotifications:Notify(Config)
     end
@@ -25504,12 +25632,13 @@ __modules["init"] = function()
         end
     
         local ChangesPalette = Config.Theme ~= nil or Config.Accent ~= nil
-        local NextPalette = Theme.Resolve(NextTheme or DefaultTheme, NextAccent)
+        local NextName = NextTheme or DefaultTheme
+        local NextPalette = Theme.Resolve(NextName, NextAccent, LibraryAccentOverride)
         GlobalThemeOverride = NextTheme
         GlobalAccentOverride = NextAccent
     
         -- Recolor queued objects before a capacity increase promotes them.
-        if ChangesPalette then GlobalNotifications:SetPalette(NextPalette) end
+        if ChangesPalette then ApplyNotificationPalette(NextName, NextPalette) end
         if Config.MaxVisibleNotifications ~= nil then
             GlobalNotifications:SetMaxVisibleNotifications(NextCapacity)
         end
@@ -25527,7 +25656,7 @@ __modules["init"] = function()
         assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
         GlobalThemeOverride = nil
         GlobalAccentOverride = nil
-        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        RefreshNotificationPalette()
         GlobalNotifications:SetMaxVisibleNotifications(NotificationManager.ResolveCapacity(nil))
     end
     
@@ -25569,7 +25698,12 @@ __modules["init"] = function()
     
     function Library:CreatePopup(Config: PopupConfig?): PopupObject
         assert(not DestroyingAll, "[AstralFlow] Cannot create a Popup during library cleanup")
-        return Popups:Create(Config, DefaultTheme)
+        local InheritedAccent = LibraryAccentOverride
+        local Object = Popups:Create(Config, DefaultTheme, InheritedAccent)
+        if InheritedAccent ~= LibraryAccentOverride then
+            Object:_setInheritedAccent(LibraryAccentOverride)
+        end
+        return Object
     end
     
     -- Concise overlay factory; shares the existing validation, registry and cleanup.
@@ -25643,7 +25777,7 @@ __modules["init"] = function()
     
         DefaultTheme = Name
         if GlobalNotifications:GetNotificationCount() == 0 then
-            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+            RefreshNotificationPalette()
         end
     end
     
@@ -25653,7 +25787,7 @@ __modules["init"] = function()
     
     function Library:SetTheme(Name: string)
         self:SetDefaultTheme(Name)
-        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        RefreshNotificationPalette()
     
         for _, Object in self:GetWindows() do
             Object:SetTheme(Name)
@@ -25661,6 +25795,72 @@ __modules["init"] = function()
         for _, Object in self:GetPopups() do
             Object:SetTheme(Name)
         end
+    end
+    
+    -- Global accent preference is separate from theme registration, local object
+    -- overrides and notification configuration. It survives DestroyAll.
+    local function SetLibraryAccent(Accent: Color3?)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change accent during cleanup")
+    
+        -- Validate before publishing even when notifications are explicitly overridden.
+        Theme.Resolve(DefaultTheme, nil, Accent)
+        if LibraryAccentOverride ~= Accent then
+            local NotificationTheme = if GlobalNotifications:GetNotificationCount() > 0
+                then AppliedNotificationTheme else (GlobalThemeOverride or DefaultTheme)
+            Theme.Resolve(NotificationTheme, GlobalAccentOverride, Accent)
+            LibraryAccentOverride = Accent
+            AccentRevision += 1
+        elseif AppliedAccentRevision == AccentRevision then
+            return
+        end
+    
+        -- A synchronous UI listener can call SetAccent/ResetAccent during painting.
+        -- Publish the newest preference immediately, but let the active pass unwind.
+        -- Restart from fresh snapshots, including the object that was mid-repaint,
+        -- so a stale outer paint cannot win over a nested change.
+        if ApplyingAccent then return end
+        ApplyingAccent = true
+    
+        local Ok, Problem = pcall(function()
+            repeat
+                local Revision = AccentRevision
+                local Current = LibraryAccentOverride
+                -- Default-theme changes are future-only while the queue is active.
+                local NotificationTheme = if GlobalNotifications:GetNotificationCount() > 0
+                    then AppliedNotificationTheme else (GlobalThemeOverride or DefaultTheme)
+                local NotificationPalette = Theme.Resolve(NotificationTheme, GlobalAccentOverride, Current)
+                local CurrentWindows = Library:GetWindows()
+                local CurrentPopups = Library:GetPopups()
+    
+                ApplyNotificationPalette(NotificationTheme, NotificationPalette)
+                for _, Object in CurrentWindows do
+                    if Revision ~= AccentRevision then break end
+                    Object:_setInheritedAccent(Current)
+                end
+                for _, Object in CurrentPopups do
+                    if Revision ~= AccentRevision then break end
+                    Object:_setInheritedAccent(Current)
+                end
+    
+                if Revision == AccentRevision then AppliedAccentRevision = Revision end
+            until AppliedAccentRevision == AccentRevision
+        end)
+    
+        ApplyingAccent = false
+        if not Ok then error(Problem, 2) end
+    end
+    
+    function Library:SetAccent(Color: Color3)
+        assert(typeof(Color) == "Color3", "[AstralFlow] Accent must be a Color3")
+        SetLibraryAccent(Color)
+    end
+    
+    function Library:GetAccent(): Color3
+        return LibraryAccentOverride or Theme.Get(DefaultTheme).Accent
+    end
+    
+    function Library:ResetAccent()
+        SetLibraryAccent(nil)
     end
     
     -- Library information
