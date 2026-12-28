@@ -112,6 +112,7 @@ type PopupView = {
 export type PopupObject = typeof(setmetatable({} :: {
     _settings: Settings,
     _palette: Theme.Palette,
+    _inheritedAccent: Color3?,
     _state: State,
     _view: PopupView?,
     _actionBusy: boolean,
@@ -192,7 +193,7 @@ local function ResolveButtons(Raw: { ButtonConfig }?): { Button }
     return Result
 end
 
-function Popup.new(Config: Config?): PopupObject
+function Popup.new(Config: Config?, InheritedAccent: Color3?): PopupObject
     assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
     local Input: Config = Config or {}
     local Title = if Input.Title == nil then "Popup" else Input.Title
@@ -214,7 +215,7 @@ function Popup.new(Config: Config?): PopupObject
     CheckOptionalType(Input.OnClose, "function", "OnClose")
 
     local Name = Input.Theme or "Dark"
-    local Palette = Theme.Resolve(Name, Input.Accent)
+    local Palette = Theme.Resolve(Name, Input.Accent, InheritedAccent)
     local MinSize = if Input.MinSize == nil then DEFAULT_MIN_SIZE else CheckVector(Input.MinSize, "MinSize", true)
     local MaxSize = if Input.MaxSize == nil then nil else CheckVector(Input.MaxSize, "MaxSize", true)
     assert(MaxSize == nil or Fits(MinSize, MaxSize), "[AstralFlow] Popup MaxSize must not be smaller than MinSize")
@@ -255,6 +256,7 @@ function Popup.new(Config: Config?): PopupObject
     local Self: PopupObject = setmetatable({
         _settings = Resolved,
         _palette = Palette,
+        _inheritedAccent = InheritedAccent,
         _state = "Visible" :: State,
         _view = nil,
         _actionBusy = false,
@@ -306,6 +308,7 @@ local function Paint(Self: PopupObject)
             TextColor = Palette.Text
         elseif Button.Style == "Danger" then
             Fill = Palette.Error
+            TextColor = Theme._resolveDangerText(Palette)
         end
         Action.Button.BackgroundColor3 = Fill
         Action.Label.TextColor3 = TextColor
@@ -1013,20 +1016,36 @@ function Popup.SetTheme(self: PopupObject, Name: string): boolean
     if self:IsDestroyed() or type(Name) ~= "string" or not Theme.Exists(Name) then
         return false
     end
-    self._palette = Theme.Resolve(Name, self._settings.Accent)
+    self._palette = Theme.Resolve(Name, self._settings.Accent, self._inheritedAccent)
     self._settings.Theme = Name
     Paint(self)
     return true
 end
 
--- Passing nil removes the override and restores the current theme's accent.
+-- Passing nil removes the local override, revealing inherited or authored accent.
 function Popup.SetAccent(self: PopupObject, Accent: Color3?): boolean
     if self:IsDestroyed() or (Accent ~= nil and typeof(Accent) ~= "Color3") then
         return false
     end
-    self._palette = Theme.Resolve(self._settings.Theme, Accent)
+    -- Preserve the boolean failure contract, including non-finite Color3s.
+    local Ok, Palette = pcall(Theme.Resolve, self._settings.Theme, Accent, self._inheritedAccent)
+    if not Ok then return false end
+    self._palette = Palette
     self._settings.Accent = Accent
     Paint(self)
+    return true
+end
+
+-- Internal library hook. A global accent never overwrites a popup's own.
+function Popup._setInheritedAccent(self: PopupObject, Accent: Color3?): boolean
+    if self:IsDestroyed() then return false end
+    local Ok, Palette = pcall(Theme.Resolve, self._settings.Theme, self._settings.Accent, Accent)
+    if not Ok then return false end
+    self._inheritedAccent = Accent
+    if self._settings.Accent == nil then
+        self._palette = Palette
+        Paint(self)
+    end
     return true
 end
 

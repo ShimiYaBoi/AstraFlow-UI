@@ -1,5 +1,6 @@
 -- Stage 13.3.4 | Permanent CustomThemePublicAPI regression (Modular and Standalone).
 return function(Context)
+    local Expectations=require(script.Parent.Parent.AccentExpectations)
     local L = Context.Library
     local Prefix = "CustomThemeAPITest_" .. game:GetService("HttpService"):GenerateGUID(false) .. "_"
     local Crimson, Sky, Obsidian, Cyan = Prefix.."Crimson", Prefix.."Sky", Prefix.."Obsidian", Prefix.."ObsidianCyan"
@@ -157,14 +158,14 @@ return function(Context)
         local W = New("Dark",{Accent=Custom}); local X = New("Light",{ToggleKey=Enum.KeyCode.F8})
         local P = L:CreatePopup({Theme="Dark",Title="Popup",Animations=false})
         for _, Name in ipairs(Names) do
-            L:SetTheme(Name); local Expected = L:GetTheme(Name); local Override = L:GetTheme(Name); Override.Accent = Custom
+            L:SetTheme(Name); local Expected = L:GetTheme(Name); local Override = Expectations.Resolve(L,Name,Custom)
             Match(W:GetPalette(),Override); Match(X:GetPalette(),Expected); Match(P:GetPalette(),Expected)
             assert(W:GetTheme() == Name and X:GetTheme() == Name and P:GetTheme() == Name)
         end
     end)
     Test("19 | Explicit notification override remains independent of global theme", function()
         L:ConfigureNotifications({Theme=Obsidian, Accent=Custom}); local N = L:Notify({Title="Override",Duration=10})
-        local P = L:GetTheme(Obsidian); P.Accent = Custom
+        local P = Expectations.Resolve(L,Obsidian,Custom)
         L:SetTheme(Cyan); Match(N:GetPalette(),P)
         local C = L:GetNotificationConfiguration(); assert(C.Theme == Obsidian and C.Accent == Custom)
     end)

@@ -1,5 +1,6 @@
 -- Stage 13.1.5 | Permanent ThemeSchema regression.
 return function(Context)
+    local Expectations=require(script.Parent.Parent.AccentExpectations)
     local Root = game:GetService("ReplicatedStorage"):WaitForChild("AstralFlow")
     local Theme = require(Root.Core.Theme)
     local Library = Context.Library
@@ -63,9 +64,9 @@ return function(Context)
         A.Accent = Red; assert(B.Accent == Theme.Get("Dark").Accent)
     end)
     Test("10 | Core resolve without accent preserves palette", function() Same(Theme.Resolve("Light"), Theme.Get("Light")) end)
-    Test("11 | Core resolve applies only accent", function()
-        local P = Theme.Resolve("Dark", Red); local Original = Theme.Get("Dark")
-        for _, Key in ipairs(Tokens) do assert(P[Key] == (if Key == "Accent" then Red else Original[Key]), Key) end
+    Test("11 | Core resolve applies accent and derived foreground only", function()
+        local P = Theme.Resolve("Dark", Red); local E = Expectations.Resolve(Library,"Dark",Red)
+        Same(P,E)
     end)
     Test("12 | Invalid resolve accent is rejected", function()
         for _, Value in ipairs({"red", 1, {}, false}) do Reject(function() Theme.Resolve("Dark", Value) end, "Accent must be a Color3") end

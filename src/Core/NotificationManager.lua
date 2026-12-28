@@ -461,9 +461,11 @@ function NotificationManager.SetPalette(
 
     self._palette = table.clone(Palette)
 
-    -- Includes both visible and queued objects.
-
-    for _, Object in self._notifications do
+    -- Includes both visible and queued objects. A synchronous UI/property
+    -- listener may destroy a toast during repaint, removing it from the live
+    -- registry. Snapshot the array so surviving entries cannot be skipped.
+    for _, Object in table.clone(self._notifications) do
+        if self._destroyed then break end
         Object:_applyTheme(self._palette)
     end
 end

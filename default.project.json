@@ -1,0 +1,48 @@
+
+{
+  "name": "AstraFlow-UI",
+    "emitLegacyScripts": true,
+    "syncRules": [
+      {
+        "pattern": "**/*.client.lua",
+        "use": "legacyClientScript",
+        "suffix": ".client.lua"
+      },
+      {
+        "pattern": "**/*.client.luau",
+        "use": "legacyClientScript",
+        "suffix": ".client.luau"
+      }
+    ],
+
+  "tree": {
+    "$className": "DataModel",
+    "$ignoreUnknownInstances": true,
+
+    "ReplicatedStorage": {
+      "$ignoreUnknownInstances": true,
+
+      "AstralFlow": {
+        "$path": "src",
+        "$ignoreUnknownInstances": true
+      },
+
+      "AstralFlowStandalone": {
+        "$path": "dist/AstralFlow.lua"
+      }
+    },
+
+    "StarterPlayer": {
+      "$ignoreUnknownInstances": true,
+
+      "StarterPlayerScripts": {
+        "$ignoreUnknownInstances": true,
+
+        "AstralFlowTests": {
+          "$path": "tests",
+          "$ignoreUnknownInstances": true
+        }
+      }
+    }
+  }
+}

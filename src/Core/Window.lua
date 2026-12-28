@@ -120,6 +120,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_themeName: string,
 	_palette: Theme.Palette,
 	_accentOverride: Color3?,
+	_inheritedAccent: Color3?,
 
 	_rootStroke: UIStroke,
 	_headerBottom: Frame,
@@ -729,7 +730,8 @@ function Window:SetTheme(name: string)
 
 	local palette = Theme.Resolve(
 		name,
-		self._accentOverride
+		self._accentOverride,
+		self._inheritedAccent
 	)
 
 	self._themeName = name
@@ -756,8 +758,10 @@ function Window:SetAccent(accent: Color3)
 		return
 	end
 
+	-- Resolve and validate before changing the override or live palette.
+	local palette = Theme.Resolve(self._themeName, accent, self._inheritedAccent)
 	self._accentOverride = accent
-	self._palette.Accent = accent
+	self._palette = palette
 
 	self:_applyTheme()
 end
@@ -767,10 +771,23 @@ function Window:ResetAccent()
 		return
 	end
 
+	local palette = Theme.Resolve(self._themeName, nil, self._inheritedAccent)
 	self._accentOverride = nil
-	self._palette = Theme.Get(self._themeName)
+	self._palette = palette
 
 	self:_applyTheme()
+end
+
+-- Internal library hook. Record inherited state separately from the local
+-- override so an eventual ResetAccent reveals the latest inherited value.
+function Window:_setInheritedAccent(accent: Color3?)
+    if self.IsClosed then return end
+    local palette = Theme.Resolve(self._themeName, self._accentOverride, accent)
+    self._inheritedAccent = accent
+    if self._accentOverride == nil then
+        self._palette = palette
+        self:_applyTheme()
+    end
 end
 
 
@@ -1355,7 +1372,7 @@ end
 
 Window.Destroy = Window.Close
 
-function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
+function Window.new(config: Config, Notifications: NotificationAPI, InheritedAccent: Color3?): WindowObject
     config = config or {}
     local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
     local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
@@ -1369,7 +1386,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
     local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
 
     local themeName = config.Theme or "Dark"
-    local palette = Theme.Resolve(themeName, config.Accent)
+    local palette = Theme.Resolve(themeName, config.Accent, InheritedAccent)
 	local requestedParent = config.Parent
 	if requestedParent == nil then
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -1569,6 +1586,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_themeName = themeName,
 		_palette = palette,
 		_accentOverride = config.Accent,
+		_inheritedAccent = InheritedAccent,
 
 		_rootStroke = rootStroke,
 		_headerBottom = headerBottom,

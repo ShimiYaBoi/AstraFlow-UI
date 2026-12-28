@@ -54,8 +54,11 @@ end
 
 function TestRunner:_cleanup(Library)
 	Library:DestroyAll()
+	-- Accent is a session preference; DestroyAll intentionally retains it.
+	Library:ResetAccent()
 	Library:SetDefaultTheme("Dark")
 	Library:ResetNotificationConfiguration()
+	assert(Library:GetAccent() == Library:GetTheme("Dark").Accent, "Global accent remained after cleanup")
 
 	-- Allow deferred destruction and GUI
 	-- lifecycle events to finish.

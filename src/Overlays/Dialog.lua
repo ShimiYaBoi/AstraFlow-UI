@@ -1188,7 +1188,8 @@ function Dialog._buildVisuals(self: DialogObject, Owner: Frame)
 		Bind(function(P)
 			Action.BackgroundColor3 = if Button.Style == "Danger" then P.Error
 				elseif Button.Style == "Primary" then P.Accent else P.Input
-			Label.TextColor3 = if Button.Style == "Secondary" then P.Text else P.AccentText
+			Label.TextColor3 = if Button.Style == "Secondary" then P.Text
+                elseif Button.Style == "Danger" then Theme._resolveDangerText(P) else P.AccentText
 			ActionIcon.ImageColor3 = Label.TextColor3
 			local Disabled = Button.Disabled == true
 			if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then

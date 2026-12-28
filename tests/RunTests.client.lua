@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Both"
+local Mode = "Modular"
 local OnlySuites = {}
 
 assert(
@@ -212,6 +212,13 @@ for _, Entry in {
 	{"CustomThemePublicAPI", 30, false, true},
 	{"BuiltInObsidian", 30, true, true},
 	{"EmptyTabState", 30, false, true},
+
+	-- Stage 13.4: pure resolver + portable live accent management.
+	{"AccentResolution", 30, true, true},
+	{"AccentManagement", 30, false, true},
+	{"GlobalAccentManagement", 30, false, true},
+	{"AccentColorPickerIntegration", 30, false, true},
+	{"AccentEdgeCases", 30, false, true},
 
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end

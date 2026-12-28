@@ -1,5 +1,6 @@
 -- Stage 13.2.6 | Permanent BuiltInThemeIntegration regression.
 return function(Context)
+    local Expectations=require(script.Parent.Parent.AccentExpectations)
     -- Uses the library API and existing object visuals, without requiring internal source modules.
     local L = Context.Library
     local Names = {"Dark", "Light", "Midnight", "AMOLED", "Nord", "Rose", "Ocean", "Forest", "Obsidian", "Obsidian Cyan"}
@@ -147,14 +148,14 @@ return function(Context)
         local W = New("Dark",{Accent=Custom}); local X = New("Light",{ToggleKey=Enum.KeyCode.F8})
         local P = L:CreatePopup({Theme="Dark",Title="Popup",Animations=false})
         for _, Name in ipairs(Names) do
-            L:SetTheme(Name); local Expected = L:GetTheme(Name); local Override = L:GetTheme(Name); Override.Accent = Custom
+            L:SetTheme(Name); local Expected = L:GetTheme(Name); local Override = Expectations.Resolve(L,Name,Custom)
             Match(W:GetPalette(),Override); Match(X:GetPalette(),Expected); Match(P:GetPalette(),Expected)
             assert(W:GetTheme() == Name and X:GetTheme() == Name and P:GetTheme() == Name)
         end
     end)
     Test("43 | Explicit notification override remains independent of global theme", function()
         L:ConfigureNotifications({Theme="Ocean", Accent=Custom}); local N = L:Notify({Title="Override",Duration=10})
-        local P = L:GetTheme("Ocean"); P.Accent = Custom
+        local P = Expectations.Resolve(L,"Ocean",Custom)
         L:SetTheme("Forest"); Match(N:GetPalette(),P)
         local C = L:GetNotificationConfiguration(); assert(C.Theme == "Ocean" and C.Accent == Custom)
     end)

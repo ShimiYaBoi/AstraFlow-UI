@@ -117,19 +117,71 @@ function Theme.Get(Name: string?): Palette
     return table.clone(Palette)
 end
 
+-- WCAG relative luminance for rendered sRGB colors. Existing Color3
+-- validation permits finite channels outside [0,1]; clamp only for contrast
+-- calculations, never mutate the caller's actual selected accent.
+local function LinearChannel(Value: number): number
+    local Channel = math.clamp(Value, 0, 1)
+    if Channel <= 0.04045 then
+        return Channel / 12.92
+    end
+    return ((Channel + 0.055) / 1.055) ^ 2.4
+end
+
+local function Luminance(Color: Color3): number
+    return 0.2126 * LinearChannel(Color.R)
+        + 0.7152 * LinearChannel(Color.G)
+        + 0.0722 * LinearChannel(Color.B)
+end
+
+local function Contrast(A: number, B: number): number
+    return (math.max(A, B) + 0.05) / (math.min(A, B) + 0.05)
+end
+
+local Black = Color3.new(0, 0, 0)
+local White = Color3.new(1, 1, 1)
+local MinimumContrast = 4.5
+
+local function ResolveAccentText(Accent: Color3, Original: Color3): Color3
+    local Background = Luminance(Accent)
+    if Contrast(Background, Luminance(Original)) >= MinimumContrast then
+        return Original
+    end
+
+    -- Choose the stronger of the two neutral endpoints. Black wins ties.
+    return if Contrast(Background, 0) >= Contrast(Background, 1) then Black else White
+end
+
+-- Internal semantic action foreground. Error fill is independent of the
+-- selected Accent, so its foreground must never depend on AccentText.
+-- Prefer white (the historical action foreground) when it is readable.
+function Theme._resolveDangerText(Palette: Palette): Color3
+    return ResolveAccentText(Palette.Error, White)
+end
+
+local function ValidateAccent(Accent: Color3?)
+    if Accent == nil then return end
+    assert(typeof(Accent) == "Color3", "[AstralFlow] Accent must be a Color3")
+    assert(IsColor(Accent), "[AstralFlow] Accent must contain finite color channels")
+end
+
+-- Pure resolution: explicit object override > inherited library accent >
+-- authored palette. The third argument is reserved for later integration;
+-- there is no shared mutable accent state in this module.
 function Theme.Resolve(
     Name: string?,
-    Accent: Color3?
+    Accent: Color3?,
+    InheritedAccent: Color3?
 ): Palette
     local Palette = Theme.Get(Name)
 
-    if Accent ~= nil then
-        assert(
-            typeof(Accent) == "Color3",
-            "[AstralFlow] Accent must be a Color3"
-        )
-        assert(IsColor(Accent), "[AstralFlow] Accent must contain finite color channels")
-        Palette.Accent = Accent
+    ValidateAccent(Accent)
+    ValidateAccent(InheritedAccent)
+
+    local EffectiveAccent = Accent or InheritedAccent
+    if EffectiveAccent ~= nil then
+        Palette.Accent = EffectiveAccent
+        Palette.AccentText = ResolveAccentText(EffectiveAccent, Palette.AccentText)
     end
 
     return Palette

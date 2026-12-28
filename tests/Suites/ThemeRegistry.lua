@@ -1,5 +1,6 @@
 -- Stage 13.1.5 | Permanent ThemeRegistry regression.
 return function(Context)
+    local Expectations=require(script.Parent.Parent.AccentExpectations)
     local L = Context.Library
     local Prefix = "ThemeRegistryTest_" .. game:GetService("HttpService"):GenerateGUID(false) .. "_"
     local OriginalDefault = L:GetDefaultTheme()
@@ -138,7 +139,7 @@ return function(Context)
     end)
     Test("27 | Window accent override independent of registered theme", function()
         local N = Register("AccentOverride", {Accent = Blue}, "Light"); local W = New({Theme = N, Accent = Red})
-        Same(W:GetPalette(), Expected(N, {Accent = Red})); assert(L:GetTheme(N).Accent == Blue); W:ResetAccent(); Same(W:GetPalette(), L:GetTheme(N))
+        Same(W:GetPalette(), Expectations.Resolve(L,N,Red)); assert(L:GetTheme(N).Accent == Blue); W:ResetAccent(); Same(W:GetPalette(), L:GetTheme(N))
     end)
     Test("28 | Popup constructor resolves registered inherited theme", function()
         local N = Register("Popup", {Accent = Blue}, "Light"); local P = L:CreatePopup({Title="Theme popup", Theme=N, Animations=false})

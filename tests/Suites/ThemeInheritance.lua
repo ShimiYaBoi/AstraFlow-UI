@@ -1,5 +1,6 @@
 -- Stage 13.1.5 | Permanent ThemeInheritance regression.
 return function(Context)
+    local Expectations=require(script.Parent.Parent.AccentExpectations)
     local Root = game:GetService("ReplicatedStorage"):WaitForChild("AstralFlow")
     local Theme = require(Root.Core.Theme)
     local Library = Context.Library
@@ -159,7 +160,7 @@ return function(Context)
     Test("28 | Resolve accent affects only resolved child copy", function()
         local A = Register("ResolveParent", {Accent = Red}, "Light")
         local B = Register("ResolveChild", {}, A)
-        local P = Theme.Resolve(B, Blue); Same(P, Expected(B, {Accent = Blue}))
+        local P = Theme.Resolve(B, Blue); Same(P, Expectations.Resolve(Library,B,Blue))
         assert(Theme.Get(A).Accent == Red and Theme.Get(B).Accent == Red)
     end)
     Test("29 | Built-ins and registry remain intact", function()
