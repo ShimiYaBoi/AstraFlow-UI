@@ -40,6 +40,7 @@ export type FloatingToggleObject = typeof(setmetatable({} :: {
     _destroyed: boolean,
     _onDestroyed: (() -> ())?,
     _host: ScreenGui,
+    _ownerRoot: GuiObject?,
     _connections: {RBXScriptConnection},
     _onToggle: () -> (),
     _canToggle: () -> boolean,
@@ -101,7 +102,7 @@ function FloatingToggle.ResolveConfig(
 end
 
 function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Theme.Palette,
-    OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?): FloatingToggleObject
+    OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?, OwnerRoot: GuiObject?): FloatingToggleObject
     local Root = UI.Create("TextButton", {
         Name = "FloatingToggle",
         AnchorPoint = Vector2.new(1, .5),
@@ -114,7 +115,8 @@ function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Them
         Active = true,
         Interactable = true,
         Selectable = false,
-        ZIndex = 30,
+        -- Keep this whole sibling subtree below the owning window.
+        ZIndex = 1,
         ClipsDescendants = true,
     }, Parent) :: TextButton
     UI.Corner(Root, 22)
@@ -127,7 +129,7 @@ function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Them
         Size = UDim2.fromOffset(28, 28),
         BorderSizePixel = 0,
         Active = false,
-        ZIndex = 31,
+        ZIndex = 2,
     }, Root) :: Frame
     UI.Corner(Badge, 14)
 
@@ -144,7 +146,7 @@ function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Them
         Visible = Data ~= nil,
         ScaleType = Enum.ScaleType.Fit,
         Active = false,
-        ZIndex = 32,
+        ZIndex = 3,
     }, Badge) :: ImageLabel
 
     local Label = UI.Create("TextLabel", {
@@ -158,7 +160,7 @@ function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Them
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Active = false,
-        ZIndex = 31,
+        ZIndex = 2,
     }, Root) :: TextLabel
 
     -- Put a dedicated transparent target above every decorative child.
@@ -173,7 +175,7 @@ function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Them
         Active = true,
         Interactable = true,
         Selectable = false,
-        ZIndex = 33,
+        ZIndex = 4,
     }, Root) :: TextButton
 
     local Self = setmetatable({
@@ -188,6 +190,7 @@ function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Them
         _destroyed = false,
         _onDestroyed = nil :: (() -> ())?,
         _host = Parent,
+        _ownerRoot = OwnerRoot,
         _connections = {} :: {RBXScriptConnection},
         _onToggle = OnToggle,
         _canToggle = CanToggle,
@@ -397,11 +400,30 @@ function FloatingToggle:_endInput(Input: InputObject): boolean
     return self:_endGesture(Input, MouseRelease, self:_inputPoint(Input))
 end
 
+-- A covered pill must not receive a new press through its own window,
+-- even if a lower GuiObject's input event is delivered. Let existing
+-- drags finish normally so they can be moved under the window.
+function FloatingToggle:_isCoveredAt(Position: Vector2): boolean
+    local Owner = self._ownerRoot
+    if not Owner or Owner.Parent ~= self._host or not Owner.Visible or not self._host.Enabled then
+        return false
+    end
+    local TopLeft, Size = Owner.AbsolutePosition, Owner.AbsoluteSize
+    return Size.X > 0 and Size.Y > 0
+        and Position.X >= TopLeft.X and Position.X < TopLeft.X + Size.X
+        and Position.Y >= TopLeft.Y and Position.Y < TopLeft.Y + Size.Y
+end
+
+function FloatingToggle:_beginUncoveredInput(Input: InputObject): boolean
+    if self:_isCoveredAt(Point(Input)) then return false end
+    return self:_beginInput(Input)
+end
+
 function FloatingToggle:_bindInput()
     local function Connect(Signal: RBXScriptSignal, Callback: (...any) -> ())
         table.insert(self._connections, Signal:Connect(Callback))
     end
-    Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginInput(Input) end)
+    Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginUncoveredInput(Input) end)
     Connect(UserInputService.InputChanged, function(Input: InputObject) self:_moveInput(Input) end)
     Connect(UserInputService.InputEnded, function(Input: InputObject) self:_endInput(Input) end)
     Connect(self._host:GetPropertyChangedSignal("AbsoluteSize"), function() self:_refitViewport() end)
@@ -476,6 +498,7 @@ function FloatingToggle:_dispose(DestroyRoot: boolean)
     for _, Connection in self._connections do Connection:Disconnect() end
     table.clear(self._connections)
     LayoutManager.Unregister(self)
+    self._ownerRoot = nil
     local OnDestroyed = self._onDestroyed
     self._onDestroyed = nil
     if OnDestroyed then OnDestroyed() end

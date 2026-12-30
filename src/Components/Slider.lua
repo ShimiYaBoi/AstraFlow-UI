@@ -24,7 +24,7 @@ local Theme = require(
 local Slider = {}
 
 export type Config = BaseComponent.Config & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
 
     Min: number?,
@@ -38,7 +38,7 @@ export type Config = BaseComponent.Config & {
 }
 
 export type SliderObject = BaseComponent.ComponentObject & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
 
     GetValue: (SliderObject) -> number,
@@ -53,7 +53,7 @@ export type SliderObject = BaseComponent.ComponentObject & {
     SetSuffix: (SliderObject, string) -> (),
 
     SetName: (SliderObject, string) -> (),
-    SetDescription: (SliderObject, string?) -> (),
+    SetDesc: (SliderObject, string?) -> (),
     SetIcon: (SliderObject, string?) -> (),
     SetCallback: (SliderObject, ((number) -> ())?) -> (),
 }
@@ -164,9 +164,9 @@ function Slider.new(
     )
 
     assert(
-        Config.Description == nil
-            or type(Config.Description) == "string",
-        "[AstralFlow] Description must be a string"
+        Config.Desc == nil
+            or type(Config.Desc) == "string",
+        "[AstralFlow] Desc must be a string"
     )
 
     assert(
@@ -278,7 +278,7 @@ function Slider.new(
         Active = false,
     }, Root) :: ImageLabel
 
-    -- Title and description
+    -- Title and Desc
 
     local TextContainer = UI.Create("Frame", {
         Name = "TextContainer",
@@ -307,15 +307,15 @@ function Slider.new(
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, TextContainer) :: TextLabel
 
-    local Description = UI.Create("TextLabel", {
-        Name = "Description",
+    local Desc = UI.Create("TextLabel", {
+        Name = "Desc",
 
         Position = UDim2.fromOffset(0, 19),
         Size = UDim2.new(1, 0, 0, 16),
 
         BackgroundTransparency = 1,
 
-        Text = Config.Description or "",
+        Text = Config.Desc or "",
         TextColor3 = Palette.Muted,
         TextSize = 11,
 
@@ -488,7 +488,7 @@ function Slider.new(
         Palette
     ) :: any
 
-    Object.Description = Config.Description
+    Object.Desc = Config.Desc
     Object.Icon = Config.Icon
 
     -- Layout
@@ -498,9 +498,9 @@ function Slider.new(
         local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
-        local HasDescription =
-            Object.Description ~= nil
-            and Object.Description ~= ""
+        local HasDesc =
+            Object.Desc ~= nil
+            and Object.Desc ~= ""
 
         local TextOffset = if Icon.Visible
             then 38
@@ -508,7 +508,7 @@ function Slider.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            (if HasDescription then 86 else 70) + (if Compact then 38 else 0)
+            (if HasDesc then 86 else 70) + (if Compact then 38 else 0)
         )
 
         TextContainer.Position =
@@ -523,7 +523,7 @@ function Slider.new(
         ValueLabel.Size = UDim2.fromOffset(70, if Compact then 34 else 22)
         Track.Size = UDim2.new(1, -14, 0, if Compact then 8 else 6)
         Knob.Size = UDim2.fromOffset(if Compact then 20 else 14, if Compact then 20 else 14)
-        Description.Visible = HasDescription
+        Desc.Visible = HasDesc
     end
 
     -- Number formatting
@@ -581,9 +581,9 @@ function Slider.new(
             then Colors.Text
             else Colors.Muted
 
-        Description.TextColor3 = Colors.Muted
+        Desc.TextColor3 = Colors.Muted
 
-        Description.TextTransparency = if Enabled
+        Desc.TextTransparency = if Enabled
             then 0
             else 0.35
 
@@ -733,20 +733,20 @@ function Slider.new(
         Title.Text = Name
     end
 
-    function Object:SetDescription(
-        NewDescription: string?
+    function Object:SetDesc(
+        NewDesc: string?
     )
         if self:IsDestroyed() then return end
 
         assert(
-            NewDescription == nil
-                or type(NewDescription) == "string",
-            "[AstralFlow] Description must be a string"
+            NewDesc == nil
+                or type(NewDesc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
 
-        self.Description = NewDescription
+        self.Desc = NewDesc
 
-        Description.Text = NewDescription or ""
+        Desc.Text = NewDesc or ""
 
         UpdateLayout()
     end
@@ -1055,7 +1055,7 @@ Object:_trackConnection(
         end))
     end
     Object:SetIcon(Config.Icon)
-    Object:SetDescription(Config.Description)
+    Object:SetDesc(Config.Desc)
 
     UpdateColors()
     UpdateValueVisual()

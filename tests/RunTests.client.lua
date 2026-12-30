@@ -4,7 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
-local Mode = "Modular"
+local Mode = "Both"
 local OnlySuites = {}
 
 assert(
@@ -220,6 +220,16 @@ for _, Entry in {
 	{"AccentColorPickerIntegration", 30, false, true},
 	{"AccentEdgeCases", 30, false, true},
 
+	-- Stage 13.7: final theme integration and approved UI refinements.
+	{"WindowComponentThemeIntegration", 30, false, true},
+	{"OverlayThemeIntegration", 30, false, true},
+	{"HomeLoadingMobileThemeIntegration", 30, false, true},
+	{"FloatingToggleLayerIntegration", 10, false, true},
+	{"WindowToggleKeyString", 26, false, true},
+	{"WindowToggleKeyStringInput", 4, true, true},
+	{"CrossSystemThemeIntegration", 24, false, true},
+	{"CrossSystemThemeInput", 6, true, true},
+
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
 	Runner:RegisterSuite({
@@ -259,3 +269,4 @@ assert(
 	Runner:Run(Distributions).Success,
 	"Regression failed"
 )
+

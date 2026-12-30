@@ -23,14 +23,14 @@ local Theme = require(
 local Toggle = {}
 
 export type Config = BaseComponent.Config & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
     Default: boolean?,
     Callback: ((boolean) -> ())?,
 }
 
 export type ToggleObject = BaseComponent.ComponentObject & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
 
     GetValue: (ToggleObject) -> boolean,
@@ -38,7 +38,7 @@ export type ToggleObject = BaseComponent.ComponentObject & {
     Toggle: (ToggleObject, boolean?) -> boolean,
 
     SetName: (ToggleObject, string) -> (),
-    SetDescription: (ToggleObject, string?) -> (),
+    SetDesc: (ToggleObject, string?) -> (),
     SetIcon: (ToggleObject, string?) -> (),
     SetCallback: (ToggleObject, ((boolean) -> ())?) -> (),
 }
@@ -59,9 +59,9 @@ function Toggle.new(
     )
 
     assert(
-        Config.Description == nil
-            or type(Config.Description) == "string",
-        "[AstralFlow] Description must be a string"
+        Config.Desc == nil
+            or type(Config.Desc) == "string",
+        "[AstralFlow] Desc must be a string"
     )
 
     assert(
@@ -171,15 +171,15 @@ function Toggle.new(
         Active = false,
     }, TextContainer) :: TextLabel
 
-    local Description = UI.Create("TextLabel", {
-        Name = "Description",
+    local Desc = UI.Create("TextLabel", {
+        Name = "Desc",
 
         Position = UDim2.fromOffset(0, 29),
         Size = UDim2.new(1, 0, 0, 16),
 
         BackgroundTransparency = 1,
 
-        Text = Config.Description or "",
+        Text = Config.Desc or "",
         TextColor3 = Palette.Muted,
         TextSize = 11,
 
@@ -235,7 +235,7 @@ function Toggle.new(
         Palette
     ) :: any
 
-    Object.Description = Config.Description
+    Object.Desc = Config.Desc
     Object.Icon = Config.Icon
 
     -- Private state
@@ -251,9 +251,9 @@ function Toggle.new(
         local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
-        local HasDescription =
-            Object.Description ~= nil
-            and Object.Description ~= ""
+        local HasDesc =
+            Object.Desc ~= nil
+            and Object.Desc ~= ""
 
         local TextOffset = if Icon.Visible
             then 38
@@ -261,7 +261,7 @@ function Toggle.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            if HasDescription then 58 else (if Compact then 48 else 42)
+            if HasDesc then 58 else (if Compact then 48 else 42)
         )
 
         TextContainer.Position =
@@ -272,15 +272,15 @@ function Toggle.new(
             1, 0
         )
 
-        Title.Position = if HasDescription
+        Title.Position = if HasDesc
             then UDim2.fromOffset(0, 10)
             else UDim2.fromOffset(0, 0)
 
-        Title.Size = if HasDescription
+        Title.Size = if HasDesc
             then UDim2.new(1, 0, 0, 18)
             else UDim2.fromScale(1, 1)
 
-        Description.Visible = HasDescription
+        Desc.Visible = HasDesc
     end
 
     -- Animation helper
@@ -331,7 +331,7 @@ function Toggle.new(
                 else Colors.Muted,
         }, Animated)
 
-        Apply(Description, {
+        Apply(Desc, {
             TextColor3 = Colors.Muted,
 
             TextTransparency = if Enabled
@@ -461,20 +461,20 @@ function Toggle.new(
         Title.Text = Name
     end
 
-    function Object:SetDescription(
-        NewDescription: string?
+    function Object:SetDesc(
+        NewDesc: string?
     )
         if self:IsDestroyed() then return end
 
         assert(
-            NewDescription == nil
-                or type(NewDescription) == "string",
-            "[AstralFlow] Description must be a string"
+            NewDesc == nil
+                or type(NewDesc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
 
-        self.Description = NewDescription
+        self.Desc = NewDesc
 
-        Description.Text = NewDescription or ""
+        Desc.Text = NewDesc or ""
 
         UpdateLayout()
     end
@@ -592,7 +592,7 @@ function Toggle.new(
         end))
     end
     Object:SetIcon(Config.Icon)
-    Object:SetDescription(Config.Description)
+    Object:SetDesc(Config.Desc)
 
     UpdateRow(false)
     UpdateSwitch(false)

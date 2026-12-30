@@ -25,17 +25,17 @@ local UserInputService = game:GetService("UserInputService")
 local Button = {}
 
 export type Config = BaseComponent.Config & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
     Callback: (() -> ())?,
 }
 
 export type ButtonObject = BaseComponent.ComponentObject & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
 
     SetName: (ButtonObject, string) -> (),
-    SetDescription: (ButtonObject, string?) -> (),
+    SetDesc: (ButtonObject, string?) -> (),
     SetIcon: (ButtonObject, string?) -> (),
     SetCallback: (ButtonObject, (() -> ())?) -> (),
     Fire: (ButtonObject) -> boolean,
@@ -57,9 +57,9 @@ function Button.new(
     )
 
     assert(
-        Config.Description == nil
-            or type(Config.Description) == "string",
-        "[AstralFlow] Description must be a string"
+        Config.Desc == nil
+            or type(Config.Desc) == "string",
+        "[AstralFlow] Desc must be a string"
     )
 
     assert(
@@ -163,17 +163,17 @@ function Button.new(
         Active = false,
     }, TextContainer) :: TextLabel
 
-    -- Description
+    -- Desc
 
-    local Description = UI.Create("TextLabel", {
-        Name = "Description",
+    local Desc = UI.Create("TextLabel", {
+        Name = "Desc",
 
         Position = UDim2.fromOffset(0, 29),
         Size = UDim2.new(1, 0, 0, 16),
 
         BackgroundTransparency = 1,
 
-        Text = Config.Description or "",
+        Text = Config.Desc or "",
         TextColor3 = Palette.Muted,
         TextSize = 11,
 
@@ -227,7 +227,7 @@ function Button.new(
         Palette
     ) :: any
 
-    Object.Description = Config.Description
+    Object.Desc = Config.Desc
     Object.Icon = Config.Icon
 
     local Callback = Config.Callback
@@ -244,9 +244,9 @@ function Button.new(
         local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
-        local HasDescription =
-            Object.Description ~= nil
-            and Object.Description ~= ""
+        local HasDesc =
+            Object.Desc ~= nil
+            and Object.Desc ~= ""
 
         local HasIcon = Icon.Visible
 
@@ -256,7 +256,7 @@ function Button.new(
 
         Root.Size = UDim2.new(
             1, 0, 0,
-            if HasDescription then 58 else (if Compact then 48 else 42)
+            if HasDesc then 58 else (if Compact then 48 else 42)
         )
 
         TextContainer.Position =
@@ -267,15 +267,15 @@ function Button.new(
             1, 0
         )
 
-        Title.Position = if HasDescription
+        Title.Position = if HasDesc
             then UDim2.fromOffset(0, 10)
             else UDim2.fromOffset(0, 0)
 
-        Title.Size = if HasDescription
+        Title.Size = if HasDesc
             then UDim2.new(1, 0, 0, 18)
             else UDim2.fromScale(1, 1)
 
-        Description.Visible = HasDescription
+        Desc.Visible = HasDesc
     end
 
     -- Visual state management
@@ -332,7 +332,7 @@ function Button.new(
                 else Colors.Muted,
         })
 
-        Apply(Description, {
+        Apply(Desc, {
             TextColor3 = Colors.Muted,
             TextTransparency = if Enabled
                 then 0
@@ -372,17 +372,17 @@ function Button.new(
         Title.Text = Name
     end
 
-    function Object:SetDescription(Value: string?)
+    function Object:SetDesc(Value: string?)
         if self:IsDestroyed() then return end
 
         assert(
             Value == nil or type(Value) == "string",
-            "[AstralFlow] Description must be a string"
+            "[AstralFlow] Desc must be a string"
         )
 
-        self.Description = Value
+        self.Desc = Value
 
-        Description.Text = Value or ""
+        Desc.Text = Value or ""
 
         UpdateLayout()
     end
@@ -548,7 +548,7 @@ function Button.new(
         end))
     end
     Object:SetIcon(Config.Icon)
-    Object:SetDescription(Config.Description)
+    Object:SetDesc(Config.Desc)
 
     UpdateVisual(false)
 

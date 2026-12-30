@@ -28,7 +28,7 @@ local SEARCH_HEIGHT = 36
 export type Value = string | {string} | nil
 
 export type Config = BaseComponent.Config & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
 
     Options: {string}?,
@@ -45,7 +45,7 @@ export type Config = BaseComponent.Config & {
 }
 
 export type DropdownObject = BaseComponent.ComponentObject & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
 
     GetValue: (DropdownObject) -> Value,
@@ -70,7 +70,7 @@ export type DropdownObject = BaseComponent.ComponentObject & {
     SetPlaceholder: (DropdownObject, string) -> (),
 
     SetName: (DropdownObject, string) -> (),
-    SetDescription: (DropdownObject, string?) -> (),
+    SetDesc: (DropdownObject, string?) -> (),
     SetIcon: (DropdownObject, string?) -> (),
     SetCallback: (DropdownObject, ((Value) -> ())?) -> (),
 }
@@ -242,7 +242,7 @@ function Dropdown.new(
     )
 
     for _, Key in {
-        "Description",
+        "Desc",
         "Icon",
         "Placeholder",
     } do
@@ -395,15 +395,15 @@ function Dropdown.new(
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, TextContainer) :: TextLabel
 
-    local Description = UI.Create("TextLabel", {
-        Name = "Description",
+    local Desc = UI.Create("TextLabel", {
+        Name = "Desc",
 
         Position = UDim2.fromOffset(0, 19),
         Size = UDim2.new(1, 0, 0, 16),
 
         BackgroundTransparency = 1,
 
-        Text = Config.Description or "",
+        Text = Config.Desc or "",
         TextColor3 = Palette.Muted,
         TextSize = 11,
 
@@ -641,7 +641,7 @@ function Dropdown.new(
         Palette
     ) :: any
 
-    Object.Description = Config.Description
+    Object.Desc = Config.Desc
     Object.Icon = Config.Icon
 
     -- Selection helpers
@@ -719,9 +719,9 @@ function Dropdown.new(
         Title.TextColor3 =
             if Enabled then Colors.Text else Colors.Muted
 
-        Description.TextColor3 = Colors.Muted
+        Desc.TextColor3 = Colors.Muted
 
-        Description.TextTransparency =
+        Desc.TextTransparency =
             if Enabled then 0 else 0.35
 
         Icon.ImageColor3 =
@@ -773,12 +773,12 @@ function Dropdown.new(
         local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
 
-        local HasDescription =
-            Object.Description ~= nil
-            and Object.Description ~= ""
+        local HasDesc =
+            Object.Desc ~= nil
+            and Object.Desc ~= ""
 
         local BaseHeight =
-            (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
+            (if HasDesc then 92 else 76) + (if Compact then 12 else 0)
 
         local TextOffset =
             if Icon.Visible then 38 else 12
@@ -789,7 +789,7 @@ function Dropdown.new(
         TextContainer.Size =
             UDim2.new(1, -TextOffset - 12, 0, 36)
 
-        Description.Visible = HasDescription
+        Desc.Visible = HasDesc
 
         local FieldHeight = if Compact then 44 else 32
         local OptionHeight = if Compact then 44 else OPTION_HEIGHT
@@ -1388,21 +1388,21 @@ function Dropdown.new(
         Title.Text = Name
     end
 
-    function Object:SetDescription(
-        NewDescription: string?
+    function Object:SetDesc(
+        NewDesc: string?
     )
         if self:IsDestroyed() then return end
 
         assert(
-            NewDescription == nil
-                or type(NewDescription) == "string",
-            "[AstralFlow] Description must be a string"
+            NewDesc == nil
+                or type(NewDesc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
 
-        self.Description = NewDescription
+        self.Desc = NewDesc
 
-        Description.Text =
-            NewDescription or ""
+        Desc.Text =
+            NewDesc or ""
 
         UpdateLayout()
     end
@@ -1611,7 +1611,7 @@ function Dropdown.new(
         end))
     end
     Object:SetIcon(Config.Icon)
-    Object:SetDescription(Config.Description)
+    Object:SetDesc(Config.Desc)
 
     RebuildRows()
 
