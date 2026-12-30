@@ -49,7 +49,7 @@ return function(Context)
 
 	local Single = Section:CreateDropdown({
 		Name = "Difficulty",
-		Description = "Select difficulty",
+		Desc = "Select difficulty",
 		Icon = "layers",
 
 		Options = {
@@ -605,11 +605,11 @@ return function(Context)
 				== Single
 		)
 
-		Single:SetDescription("Updated description")
+		Single:SetDesc("Updated description")
 
 		assert(Single.Root.Size.Y.Offset == 92)
 
-		Single:SetDescription(nil)
+		Single:SetDesc(nil)
 
 		assert(Single.Root.Size.Y.Offset == 76)
 
@@ -907,3 +907,4 @@ return function(Context)
 		assert(Library:GetWindowCount() == 0)
 	end)
 end
+

@@ -76,7 +76,7 @@ return function(Context)
     Test("Open dropdown preserves value and state",function() local W,T,S=New(); local D=Drop(S); assert(D:Open()); local Val=D:GetValue(); Size(W,450); assert(D:IsOpen() and D:GetValue()[1]==Val[1]); Height(D.Root.Panel.OptionsList.Option_1,44) end)
     Test("Open picker preserves color and state",function() local W,T,S=New(); local C=Color(S); assert(C:Open()); local Val=C:GetValue(); Size(W,450); assert(C:IsOpen() and C:GetValue()==Val); Height(C.Root.Panel.Hex,44); Size(W,680); Height(C.Root.Panel.Hex,26) end)
     Test("Opt-out remains regular at narrow width",function() local W,T,S=New(450,false); Height(S:CreateInput({Name="I"}).Root.Field,32); assert(W._controlsFrame.Size==U(102,30)) end)
-    Test("Description changes retain compact sizing",function() local W,T,S=New(450); local C=S:CreateButton({Name="B"}); C:SetDescription("Description"); Height(C.Root,58); C:SetDescription(nil); Height(C.Root,48) end)
+    Test("Description changes retain compact sizing",function() local W,T,S=New(450); local C=S:CreateButton({Name="B"}); C:SetDesc("Description"); Height(C.Root,58); C:SetDesc(nil); Height(C.Root,48) end)
     Test("New components after layout change",function() local W,T,S=New(); Size(W,450); Height(S:CreateInput({Name="New"}).Root.Field,44) end)
     Test("Responsive dialog fits compact owner",function()
         local W=New(320); local D=Dialog(W,{Title="Modal",Width=600})
@@ -118,3 +118,4 @@ return function(Context)
         Size(W,680); W:Close(); assert(A:IsDestroyed() and B:IsDestroyed() and T:IsDestroyed())
     end)
 end
+

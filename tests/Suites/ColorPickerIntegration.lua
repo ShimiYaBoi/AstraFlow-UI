@@ -26,7 +26,7 @@ return function(Context)
             if not Clean then error(Problem,0) end
         end)
     end
-    Test("Full configuration",function() local W,T,S=New(); local P=Picker(S,{Name="Accent",Description="Details",Icon="palette",Default=Red,Visible=false,Enabled=false}); assert(P:GetName()=="Accent" and P.Description=="Details" and P.Icon=="palette" and P:GetValue()==Red and not P:IsVisible() and not P:IsEnabled()) end)
+    Test("Full configuration",function() local W,T,S=New(); local P=Picker(S,{Name="Accent",Desc="Details",Icon="palette",Default=Red,Visible=false,Enabled=false}); assert(P:GetName()=="Accent" and P.Desc=="Details" and P.Icon=="palette" and P:GetValue()==Red and not P:IsVisible() and not P:IsEnabled()) end)
     Test("Alias and factory parity",function() local W,T,S=New(); local A=Picker(S); local B=S:ColorPicker({Name="Alias"}); assert(A:GetType()==B:GetType() and S:GetComponentCount()==2) end)
     Test("Config validation atomic",function() local W,T,S=New(); for _,C in {{Name=""},{Name="X",Default=12},{Name="X",Enabled=1},{Name="X",Callback=true}} do Reject(function() Picker(S,C) end) end; assert(S:GetComponentCount()==0) end)
     Test("Public conversion getters",function() local W,T,S=New(); local P=Picker(S); P:SetRGB(255,0,0); local R,G,B=P:GetRGB(); local H,A,V=P:GetHSV(); assert(R==255 and G==0 and B==0 and math.min(math.abs(H),math.abs(H-1))<.00001 and math.abs(A-1)<.00001 and math.abs(V-1)<.00001 and P:GetHex()=="#FF0000") end)
@@ -38,7 +38,7 @@ return function(Context)
     Test("Callback may destroy picker",function() local W,T,S=New(); local P=Picker(S); P:SetCallback(function() P:Destroy() end); assert(P:SetValue(Red) and P:IsDestroyed() and S:GetComponentCount()==0) end)
     Test("Programmatic update disabled",function() local W,T,S=New(); local P=Picker(S,{Name="C",Enabled=false}); assert(P:SetValue(Red) and P:GetValue()==Red and not P:Open()) end)
     Test("Programmatic update hidden",function() local W,T,S=New(); local P=Picker(S,{Name="C",Visible=false}); assert(P:SetHex("FF0000") and not P:Open()) end)
-    Test("Metadata setters",function() local W,T,S=New(); local P=Picker(S); P:SetName("New"); P:SetDescription("Info"); P:SetIcon("palette"); assert(S:GetComponent("New")==P and P.Description=="Info" and P.Icon=="palette"); P:SetDescription(nil); P:SetIcon(nil); assert(P.Description==nil and P.Icon==nil) end)
+    Test("Metadata setters",function() local W,T,S=New(); local P=Picker(S); P:SetName("New"); P:SetDesc("Info"); P:SetIcon("palette"); assert(S:GetComponent("New")==P and P.Desc=="Info" and P.Icon=="palette"); P:SetDesc(nil); P:SetIcon(nil); assert(P.Desc==nil and P.Icon==nil) end)
     Test("Independent same section",function() local W,T,S=New(); local A=Picker(S); local B=Picker(S,{Name="B"}); A:Open(); B:Open(); A:SetValue(Red); assert(A:IsOpen() and B:IsOpen() and B:GetValue()==White) end)
     Test("Independent sections",function() local W,T,S=New(); local A=Picker(S); local B=Picker(T:CreateSection({Name="Other"})); A:SetValue(Red); assert(B:GetValue()==White) end)
     Test("Tab switch closes panel",function() local W,T,S=New(); local P=Picker(S); local Other=W:CreateTab({Name="Other"}); P:Open(); W:SelectTab(Other); task.wait(.2); assert(not P:IsOpen() and not P:Open()); W:SelectTab(T); task.wait(.2); assert(P:Open()) end)
@@ -57,3 +57,4 @@ return function(Context)
     Test("Modal cancels drag",function() local W,T,S=New(); local P=Picker(S); P:Open(); task.wait(.4); local F=P.Root.Panel.Hue; assert(P:_beginColorDrag("Hue",{},false,F.AbsolutePosition+F.AbsoluteSize*.5)); W:Dialog({Title="Modal"}); task.wait(.2); assert(not P:_isColorDragging()) end)
     Test("Recreate after destruction",function() local W,T,S=New(); local P=Picker(S); P:Destroy(); local Q=Picker(S); assert(Q~=P and Q:Open() and Q:SetValue(Red)) end)
 end
+

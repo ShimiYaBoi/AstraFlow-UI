@@ -35,7 +35,7 @@ return function(Context)
 
 	local Input = Section:CreateInput({
 		Name = "Test Input",
-		Description = "Test description",
+		Desc = "Test description",
 		Icon = "user",
 
 		Default = "Initial",
@@ -424,11 +424,11 @@ return function(Context)
 		assert(Input:GetName() == "Renamed Input")
 		assert(Section:GetComponent("Renamed Input") == Input)
 
-		Input:SetDescription("Updated description")
+		Input:SetDesc("Updated description")
 
 		assert(Input.Root.Size.Y.Offset == 92)
 
-		Input:SetDescription(nil)
+		Input:SetDesc(nil)
 
 		assert(Input.Root.Size.Y.Offset == 76)
 
@@ -685,3 +685,4 @@ return function(Context)
 		assert(Library:GetWindowCount() == 0)
 	end)
 end
+

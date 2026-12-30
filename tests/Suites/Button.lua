@@ -40,7 +40,7 @@ return function(Context)
 
 	local Button = Section:CreateButton({
 		Name = "Test Button",
-		Description = "Test description",
+		Desc = "Test description",
 		Icon = "refresh-cw",
 
 		Callback = function()
@@ -152,10 +152,10 @@ return function(Context)
 	end)
 
 	Test("Dynamic description update", function()
-		Button:SetDescription("Updated description")
+		Button:SetDesc("Updated description")
 
 		local Label =
-			Button.Root.TextContainer.Description
+			Button.Root.TextContainer.Desc
 
 		assert(Label.Text == "Updated description")
 		assert(Label.Visible)
@@ -163,15 +163,15 @@ return function(Context)
 	end)
 
 	Test("Description removal", function()
-		Button:SetDescription(nil)
+		Button:SetDesc(nil)
 
 		assert(
-			not Button.Root.TextContainer.Description.Visible
+			not Button.Root.TextContainer.Desc.Visible
 		)
 
 		assert(Button.Root.Size.Y.Offset == 42)
 
-		Button:SetDescription("Restored")
+		Button:SetDesc("Restored")
 
 		assert(Button.Root.Size.Y.Offset == 58)
 	end)
@@ -387,3 +387,4 @@ return function(Context)
 		assert(Library:GetWindowCount() == 0)
 	end)
 end
+

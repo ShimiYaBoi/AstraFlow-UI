@@ -64,7 +64,7 @@ return function(Context)
         local _,_,S=New()
         for _,N in Names do assert(type(S[N])=="function" and S[N]==S["Create"..N],N.." alias mismatch") end
     end)
-    Test("05 | Button parity",function() CheckPair("Button",{Description="Button",Callback=function() end}) end)
+    Test("05 | Button parity",function() CheckPair("Button",{Desc="Button",Callback=function() end}) end)
     Test("06 | Toggle parity",function() CheckPair("Toggle",{Default=true},function(O) assert(O:GetValue()==true) end) end)
     Test("07 | Slider parity",function() CheckPair("Slider",{Min=0,Max=100,Default=25},function(O) assert(O:GetValue()==25) end) end)
     Test("08 | Input parity",function() CheckPair("Input",{Default="Hello"},function(O) assert(O:GetValue()=="Hello") end) end)
@@ -147,3 +147,4 @@ return function(Context)
         assert(W:SetHomeName("Dashboard") and W:GetTab("Dashboard")==W:GetHomeTab())
     end)
 end
+
