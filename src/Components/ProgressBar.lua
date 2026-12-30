@@ -11,7 +11,7 @@ local Animation=require(script.Parent.Parent.Utilities.Tween)
 local ProgressBar={}
 export type Config=ValueModel.Config
 export type ProgressBarObject=BaseComponent.ComponentObject & {
-    Description: string?, Icon: string?,
+    Desc: string?, Icon: string?,
     GetValue: (ProgressBarObject)->number,
     GetDefault: (ProgressBarObject)->number,
     SetValue: (ProgressBarObject,number,boolean?)->boolean,
@@ -37,7 +37,7 @@ export type ProgressBarObject=BaseComponent.ComponentObject & {
     SetIndeterminate: (ProgressBarObject,boolean)->(),
     IsIndeterminate: (ProgressBarObject)->boolean,
     SetName: (ProgressBarObject,string)->(),
-    SetDescription: (ProgressBarObject,string?)->(),
+    SetDesc: (ProgressBarObject,string?)->(),
     SetIcon: (ProgressBarObject,string?)->(),
     SetCallback: (ProgressBarObject,ValueModel.Callback?)->(),
 }
@@ -57,8 +57,8 @@ function ProgressBar.new(Config: Config,Parent: Instance,Palette: Theme.Palette)
         Size=UDim2.new(1,-100,0,20),Text=Config.Name,Font=Enum.Font.GothamMedium,
         TextSize=13,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
         BackgroundTransparency=1},Root) :: TextLabel
-    local Description=UI.Create("TextLabel",{Name="Description",Position=UDim2.fromOffset(12,29),
-        Size=UDim2.new(1,-100,0,18),Text=Config.Description or "",Font=Enum.Font.Gotham,
+    local Desc=UI.Create("TextLabel",{Name="Desc",Position=UDim2.fromOffset(12,29),
+        Size=UDim2.new(1,-100,0,18),Text=Config.Desc or "",Font=Enum.Font.Gotham,
         TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
         BackgroundTransparency=1},Root) :: TextLabel
     local Display=UI.Create("TextLabel",{Name="Display",AnchorPoint=Vector2.new(1,0),
@@ -78,7 +78,7 @@ function ProgressBar.new(Config: Config,Parent: Instance,Palette: Theme.Palette)
         BorderSizePixel=0,Visible=false,Active=false},Track) :: Frame
     UI.Corner(Segment,4)
     local Object=BaseComponent.new(Config,"ProgressBar",Root,Palette) :: any
-    Object.Description=Config.Description
+    Object.Desc=Config.Desc
     Object.Icon=Config.Icon
     local Animated=Config.Animated~=false
     local Duration=Config.AnimationDuration or .25
@@ -97,14 +97,14 @@ function ProgressBar.new(Config: Config,Parent: Instance,Palette: Theme.Palette)
         return Animated and Duration>0 and Object:IsEnabled() and VisibleInTree()
     end
     local function Layout()
-        local HasDescription=Object.Description~=nil and Object.Description~=""
+        local HasDesc=Object.Desc~=nil and Object.Desc~=""
         local Left=if Icon.Visible then 38 else 12
-        Root.Size=UDim2.new(1,0,0,if HasDescription then 78 else 60)
+        Root.Size=UDim2.new(1,0,0,if HasDesc then 78 else 60)
         Title.Position=UDim2.fromOffset(Left,10)
         Title.Size=if Model:GetDisplayMode()=="None" then UDim2.new(1,-Left-12,0,20) else UDim2.new(.65,-Left-18,0,20)
-        Description.Position=UDim2.fromOffset(Left,29)
-        Description.Size=UDim2.new(1,-Left-12,0,18)
-        Description.Visible=HasDescription
+        Desc.Position=UDim2.fromOffset(Left,29)
+        Desc.Size=UDim2.new(1,-Left-12,0,18)
+        Desc.Visible=HasDesc
     end
     local function RefreshDisplay()
         Display.Text=if Indeterminate and Model:GetDisplayMode()~="None" then "Loading..." else Model:GetDisplayText()
@@ -149,7 +149,7 @@ function ProgressBar.new(Config: Config,Parent: Instance,Palette: Theme.Palette)
         Root.BackgroundColor3=C.Input
         Stroke.Color=C.Border
         Title.TextColor3=if Enabled then C.Text else C.Muted
-        Description.TextColor3=C.Muted
+        Desc.TextColor3=C.Muted
         local Effective=CustomColor or C.Accent
         Icon.ImageColor3=if Enabled then Effective else C.Muted
         Display.TextColor3=if Enabled then Effective else C.Muted
@@ -241,10 +241,10 @@ function ProgressBar.new(Config: Config,Parent: Instance,Palette: Theme.Palette)
         assert(type(Value)=="string" and #Value>0,"[AstralFlow] Invalid name")
         self.Name=Value; Root.Name=Value.."ProgressBar"; Title.Text=Value
     end
-    function Object:SetDescription(Value: string?)
+    function Object:SetDesc(Value: string?)
         if self:IsDestroyed() then return end
-        assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
-        self.Description=Value; Description.Text=Value or ""; Layout()
+        assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid Desc")
+        self.Desc=Value; Desc.Text=Value or ""; Layout()
     end
     function Object:SetIcon(Value: string?)
         if self:IsDestroyed() then return end

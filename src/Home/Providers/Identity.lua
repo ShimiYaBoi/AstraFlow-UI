@@ -3,6 +3,7 @@
 -- Local identity and optional Roblox headshot. Anonymous mode does not read
 -- the local player or request a thumbnail. No third-party requests.
 local ProviderManager = require(script.Parent.Parent.ProviderManager)
+local SharedLookup = require(script.Parent.SharedLookup)
 
 local Identity = {}
 
@@ -11,21 +12,44 @@ export type Dependencies = {
     GetThumbnail: (UserId: number) -> (string?, boolean),
 }
 
-local function Defaults(): Dependencies
-    return {
-        GetPlayer = function()
-            return game:GetService("Players").LocalPlayer
-        end,
-        GetThumbnail = function(UserId)
-            return game:GetService("Players"):GetUserThumbnailAsync(
-                UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
-            )
-        end,
-    }
-end
-
 local function NonBlank(Value: any): boolean
     return type(Value) == "string" and string.find(Value, "%S") ~= nil
+end
+
+function Identity.IsImage(Value: any): boolean
+    -- Roblox returns a content URL; keep the check independent of its
+    -- particular CDN URL format. Never accept empty/invalid/control text.
+    if type(Value) ~= "string" or #Value > 2048
+        or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
+    local Ok, Length = pcall(utf8.len, Value)
+    return Ok and Length ~= nil
+end
+
+-- A resolver retains at most one successful headshot, keyed by UserId.
+-- A not-ready thumbnail or error is never cached. This seam accepts the
+-- same tuple as Roblox's thumbnail API and returns the same tuple shape.
+function Identity.NewLookup(Fetch: (number) -> (string?, boolean)): (number) -> (string?, boolean)
+    local Resolve = SharedLookup.new(function(UserId): string?
+        local Image, Ready = Fetch(UserId)
+        return if Ready == true and Identity.IsImage(Image) then Image else nil
+    end)
+    return function(UserId)
+        local Image = Resolve(UserId)
+        return Image, Image ~= nil
+    end
+end
+
+local GetThumbnail = Identity.NewLookup(function(UserId)
+    return game:GetService("Players"):GetUserThumbnailAsync(
+        UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
+    )
+end)
+
+local function Defaults(): Dependencies
+    return {
+        GetPlayer = function() return game:GetService("Players").LocalPlayer end,
+        GetThumbnail = GetThumbnail,
+    }
 end
 
 -- Resolve synchronously before any GUI can display a name. In anonymous
@@ -44,15 +68,6 @@ function Identity.GetName(Anonymous: boolean, Deps: Dependencies?): string
     return if Ok and type(Name) == "string" then Name else "Player"
 end
 
-function Identity.IsImage(Value: any): boolean
-    -- Roblox returns a content URL; keep the check independent of its
-    -- particular CDN URL format. Never accept empty/invalid/control text.
-    if type(Value) ~= "string" or #Value > 2048
-        or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
-    local Ok, Length = pcall(utf8.len, Value)
-    return Ok and Length ~= nil
-end
-
 -- Only normal, avatar-enabled Home panels start this provider. Recheck the
 -- privacy and lifecycle gates before reading the player, then before and
 -- after the yielding thumbnail call. Publishing nil retains the placeholder.
@@ -64,7 +79,7 @@ function Identity.Start(Context: ProviderManager.Context, Anonymous: boolean, Sh
         return if Player then Player.UserId else nil
     end)
     if not Context.IsActive() then return end
-    if not Ok or type(UserId) ~= "number" or UserId <= 0 or UserId % 1 ~= 0 or UserId == math.huge then
+    if not Ok or not SharedLookup.IsValidId(UserId) then
         Context.Publish(nil)
         return
     end

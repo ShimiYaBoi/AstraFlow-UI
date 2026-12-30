@@ -44,7 +44,7 @@ return function(Context)
     Test("Silent update",function() local N=0; local P=New({Name="P",Callback=function() N+=1 end}); P:SetValue(25,true); assert(N==0 and P.Root.Display.Text=="25%") end)
     Test("Identical value",function() local N=0; local P=New({Name="P",Callback=function() N+=1 end}); P:SetValue(25); assert(not P:SetValue(25) and N==1) end)
     Test("Rename",function() local P=New(); P:SetName("New"); assert(P.Root.Title.Text=="New" and S:GetComponent("New")==P) end)
-    Test("Description layout",function() local P=New(); assert(P.Root.Size.Y.Offset==60); P:SetDescription("Details"); assert(P.Root.Size.Y.Offset==78 and P.Root.Description.Visible); P:SetDescription(nil); assert(P.Root.Size.Y.Offset==60 and not P.Root.Description.Visible) end)
+    Test("Description layout",function() local P=New(); assert(P.Root.Size.Y.Offset==60); P:SetDesc("Details"); assert(P.Root.Size.Y.Offset==78 and P.Root.Desc.Visible); P:SetDesc(nil); assert(P.Root.Size.Y.Offset==60 and not P.Root.Desc.Visible) end)
     Test("Icon layout",function() local P=New(); assert(not P.Root.Icon.Visible); P:SetIcon("download"); assert(P.Root.Icon.Visible and P.Root.Title.Position.X.Offset==38); P:SetIcon(nil); assert(not P.Root.Icon.Visible and P.Root.Title.Position.X.Offset==12) end)
     Test("Custom icon",function() local P=New({Name="P",Icon="rbxassetid://123"}); assert(P.Root.Icon.Image=="rbxassetid://123") end)
     Test("Hidden initialization",function() local P=New({Name="P",Visible=false}); assert(not P:IsVisible()); P:SetVisible(true); assert(P:IsVisible()) end)
@@ -57,3 +57,4 @@ return function(Context)
     Test("Invalid value atomic",function() local P=New(); assert(not pcall(function() P:SetValue(0/0) end) and P:GetValue()==0 and not Fill(P).Visible) end)
     Test("Destroyed inert",function() local P=New(); P:Destroy(); assert(P:IsDestroyed() and not P:SetValue(20) and S:GetComponentCount()==0) end)
 end
+

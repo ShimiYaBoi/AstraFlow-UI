@@ -17,7 +17,7 @@ local Keybind = {}
 export type Config = ValueModel.Config
 export type Key = ValueModel.Key
 export type KeybindObject = BaseComponent.ComponentObject & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
     GetValue: (KeybindObject) -> Key?,
     GetDefault: (KeybindObject) -> Key?,
@@ -30,7 +30,7 @@ export type KeybindObject = BaseComponent.ComponentObject & {
     CancelRecording: (KeybindObject) -> boolean,
     IsRecording: (KeybindObject) -> boolean,
     SetName: (KeybindObject, string) -> (),
-    SetDescription: (KeybindObject, string?) -> (),
+    SetDesc: (KeybindObject, string?) -> (),
     SetIcon: (KeybindObject, string?) -> (),
     SetCallback: (KeybindObject, ValueModel.ActivationCallback?) -> (),
     SetOnChanged: (KeybindObject, ValueModel.ChangedCallback?) -> (),
@@ -84,10 +84,10 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
     }, TextContainer) :: TextLabel
-    local Description = UI.Create("TextLabel", {
-        Name = "Description", Position = UDim2.fromOffset(0, 29),
+    local Desc = UI.Create("TextLabel", {
+        Name = "Desc", Position = UDim2.fromOffset(0, 29),
         Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1,
-        Text = Config.Description or "", TextColor3 = Palette.Muted,
+        Text = Config.Desc or "", TextColor3 = Palette.Muted,
         TextSize = 11, Font = Enum.Font.Gotham,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
@@ -103,7 +103,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     UI.Corner(Display, 6)
     local DisplayStroke = UI.Stroke(Display, Palette.Border, 1, 0.15)
     local Object = BaseComponent.new(Config, "Keybind", Root, Palette) :: any
-    Object.Description = Config.Description
+    Object.Desc = Config.Desc
     Object.Icon = Config.Icon
 
     local Recording = false
@@ -133,15 +133,15 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
     local function UpdateLayout()
         local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
         if Object:IsDestroyed() then return end
-        local HasDescription = Object.Description ~= nil and Object.Description ~= ""
+        local HasDesc = Object.Desc ~= nil and Object.Desc ~= ""
         local Left = if Icon.Visible then 38 else 12
-        Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else (if Compact then 48 else 42))
+        Root.Size = UDim2.new(1, 0, 0, if HasDesc then 58 else (if Compact then 48 else 42))
         Display.Size = UDim2.fromOffset(124, if Compact then 36 else 28)
         TextContainer.Position = UDim2.fromOffset(Left, 0)
         TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
-        Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
-        Title.Size = if HasDescription then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
-        Description.Visible = HasDescription
+        Title.Position = UDim2.fromOffset(0, if HasDesc then 10 else 0)
+        Title.Size = if HasDesc then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
+        Desc.Visible = HasDesc
     end
     local function Update(Animated: boolean)
         if Object:IsDestroyed() then return end
@@ -153,7 +153,7 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         Apply(Root, {BackgroundColor3 = if Enabled and Hovered then Colors.Hover else Colors.Input}, Animated)
         Apply(Stroke, {Color = if Rejected then Colors.Error elseif Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
         Apply(Title, {TextColor3 = if Enabled then Colors.Text else Colors.Muted}, Animated)
-        Apply(Description, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
+        Apply(Desc, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
         Apply(Icon, {ImageColor3 = if Rejected then Colors.Error elseif Enabled then Colors.Accent else Colors.Muted}, Animated)
         Apply(Display, {
             BackgroundColor3 = if Rejected then Colors.Error:Lerp(Colors.Surface, 0.85) elseif Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
@@ -252,11 +252,11 @@ function Keybind.new(Config: Config, Parent: Instance, Palette: Theme.Palette): 
         Root.Name = Name .. "Keybind"
         Title.Text = Name
     end
-    function Object:SetDescription(Value: string?)
+    function Object:SetDesc(Value: string?)
         if self:IsDestroyed() then return end
-        assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid description")
-        self.Description = Value
-        Description.Text = Value or ""
+        assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid Desc")
+        self.Desc = Value
+        Desc.Text = Value or ""
         UpdateLayout()
     end
     function Object:SetIcon(Value: string?)

@@ -29,13 +29,13 @@ local function ResolveParent(Requested: Instance?): Instance
     return Player:WaitForChild("PlayerGui")
 end
 
-function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string): Popup.PopupObject
+function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string, InheritedAccent: Color3?): Popup.PopupObject
     assert(not self._destroying, "[AstralFlow] Cannot create a Popup during Popup cleanup")
     assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
     local Generation = self._generation
     local Settings: Popup.Config = table.clone(Config or {})
     if Settings.Theme == nil then Settings.Theme = DefaultTheme end
-    local Object = Popup.new(Settings)
+    local Object = Popup.new(Settings, InheritedAccent)
     local Parent = ResolveParent(Settings.Parent)
     -- PlayerGui can take time to appear. An intervening cleanup invalidates this creation.
     assert(

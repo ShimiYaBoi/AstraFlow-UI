@@ -28,7 +28,7 @@ export type Config = {
     Title: string?,
     Subtitle: string?,
     Icon: string?,
-    ToggleKey: Enum.KeyCode?,
+    ToggleKey: (Enum.KeyCode | string)?,
     Parent: Instance?,
     Size: Vector2?,
     MinSize: Vector2?,
@@ -120,6 +120,7 @@ export type WindowObject = typeof(setmetatable({} :: {
 	_themeName: string,
 	_palette: Theme.Palette,
 	_accentOverride: Color3?,
+	_inheritedAccent: Color3?,
 
 	_rootStroke: UIStroke,
 	_headerBottom: Frame,
@@ -413,11 +414,11 @@ function Window:GetHomeName(): string?
     return self:_getHomeOption("Name")
 end
 
-function Window:SetHomeDescription(Value: string): boolean
+function Window:SetHomeDesc(Value: string): boolean
     return self:_setHomeOption("Desc", Value)
 end
 
-function Window:GetHomeDescription(): string?
+function Window:GetHomeDesc(): string?
     return self:_getHomeOption("Desc")
 end
 
@@ -729,7 +730,8 @@ function Window:SetTheme(name: string)
 
 	local palette = Theme.Resolve(
 		name,
-		self._accentOverride
+		self._accentOverride,
+		self._inheritedAccent
 	)
 
 	self._themeName = name
@@ -756,8 +758,10 @@ function Window:SetAccent(accent: Color3)
 		return
 	end
 
+	-- Resolve and validate before changing the override or live palette.
+	local palette = Theme.Resolve(self._themeName, accent, self._inheritedAccent)
 	self._accentOverride = accent
-	self._palette.Accent = accent
+	self._palette = palette
 
 	self:_applyTheme()
 end
@@ -767,10 +771,23 @@ function Window:ResetAccent()
 		return
 	end
 
+	local palette = Theme.Resolve(self._themeName, nil, self._inheritedAccent)
 	self._accentOverride = nil
-	self._palette = Theme.Get(self._themeName)
+	self._palette = palette
 
 	self:_applyTheme()
+end
+
+-- Internal library hook. Record inherited state separately from the local
+-- override so an eventual ResetAccent reveals the latest inherited value.
+function Window:_setInheritedAccent(accent: Color3?)
+    if self.IsClosed then return end
+    local palette = Theme.Resolve(self._themeName, self._accentOverride, accent)
+    self._inheritedAccent = accent
+    if self._accentOverride == nil then
+        self._palette = palette
+        self:_applyTheme()
+    end
 end
 
 
@@ -785,7 +802,7 @@ function Window:_mountFloatingToggle()
         function()
             return not self.IsClosed and not self:_isModalLocked()
                 and not DialogOverlay._hasMountedModal() and not KeybindManager._isRecording()
-        end, self._savedFloatingTogglePosition)
+        end, self._savedFloatingTogglePosition, self.Root)
     self._floatingToggle = Pill
     Pill._onDestroyed = function()
         if self._floatingToggle == Pill then
@@ -1008,14 +1025,29 @@ function Window:Toggle(): boolean
     return self:Show()
 end
 
+-- Window toggle keys accept exact Enum.KeyCode names for concise configuration.
+-- Normalize before the existing keyboard validation and conflict policies.
+-- Component keybinds and the internal manager continue to use Enum.KeyCode.
+local function ResolveToggleKey(Value: any): Enum.KeyCode?
+    if type(Value) == "string" then
+        for _, Key in Enum.KeyCode:GetEnumItems() do
+            if Key.Name == Value then
+                return KeybindValue.ValidateKey(Key)
+            end
+        end
+        error("[AstralFlow] Unknown Window ToggleKey name: " .. Value, 2)
+    end
+    return KeybindValue.ValidateKey(Value)
+end
+
 -- nil clears the binding at runtime; omission in Config uses RightShift.
 function Window:GetToggleKey(): Enum.KeyCode?
     return self._toggleKey
 end
 
-function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
+function Window:SetToggleKey(Key: (Enum.KeyCode | string)?): boolean
     if self.IsClosed then return false end
-    local Validated = KeybindValue.ValidateKey(Key)
+    local Validated = ResolveToggleKey(Key)
     if self._toggleKey == Validated then return false end
     local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
     if not Allowed then return false end
@@ -1355,7 +1387,7 @@ end
 
 Window.Destroy = Window.Close
 
-function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
+function Window.new(config: Config, Notifications: NotificationAPI, InheritedAccent: Color3?): WindowObject
     config = config or {}
     local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
     local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
@@ -1366,10 +1398,10 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
     assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
 
     local FloatingSettings = FloatingToggle.ResolveConfig(config.FloatingToggle, UserInputService.TouchEnabled, config.Title, config.Icon)
-    local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
+    local ToggleKey = ResolveToggleKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
 
     local themeName = config.Theme or "Dark"
-    local palette = Theme.Resolve(themeName, config.Accent)
+    local palette = Theme.Resolve(themeName, config.Accent, InheritedAccent)
 	local requestedParent = config.Parent
 	if requestedParent == nil then
 		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -1393,6 +1425,8 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 	}, requestedParent) :: ScreenGui
 	local root = make("Frame", {
 		Name = "Window",
+        -- The floating toggle is a separate sibling below this subtree.
+        ZIndex = 5,
         Visible = LoadingSettings == nil,
         Interactable = LoadingSettings == nil,
 		AnchorPoint = Vector2.zero,
@@ -1569,6 +1603,7 @@ function Window.new(config: Config, Notifications: NotificationAPI): WindowObjec
 		_themeName = themeName,
 		_palette = palette,
 		_accentOverride = config.Accent,
+		_inheritedAccent = InheritedAccent,
 
 		_rootStroke = rootStroke,
 		_headerBottom = headerBottom,

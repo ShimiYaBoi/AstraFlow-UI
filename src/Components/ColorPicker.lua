@@ -15,7 +15,7 @@ local ColorPicker = {}
 local InteractionManager=require(script.Parent.Parent.Core.InteractionManager)
 export type Config = ValueModel.Config
 export type ColorPickerObject = BaseComponent.ComponentObject & {
-    Description: string?,
+    Desc: string?,
     Icon: string?,
     GetValue: (ColorPickerObject) -> Color3,
     GetDefault: (ColorPickerObject) -> Color3,
@@ -32,7 +32,7 @@ export type ColorPickerObject = BaseComponent.ComponentObject & {
     Toggle: (ColorPickerObject) -> boolean,
     IsOpen: (ColorPickerObject) -> boolean,
     SetName: (ColorPickerObject, string) -> (),
-    SetDescription: (ColorPickerObject, string?) -> (),
+    SetDesc: (ColorPickerObject, string?) -> (),
     SetIcon: (ColorPickerObject, string?) -> (),
     SetCallback: (ColorPickerObject, ValueModel.Callback?) -> (),
 }
@@ -61,9 +61,9 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
     Title.Font=Enum.Font.GothamMedium
     Title.TextSize=13
     Title.TextXAlignment=Enum.TextXAlignment.Left
-    local Description=Text(Header,"Description",Config.Description or "",UDim2.fromOffset(12,29),UDim2.new(1,-104,0,18))
-    Description.TextSize=11
-    Description.TextXAlignment=Enum.TextXAlignment.Left
+    local Desc=Text(Header,"Desc",Config.Desc or "",UDim2.fromOffset(12,29),UDim2.new(1,-104,0,18))
+    Desc.TextSize=11
+    Desc.TextXAlignment=Enum.TextXAlignment.Left
     local Preview=UI.Create("Frame",{Name="Preview",Position=UDim2.new(1,-72,0.5,-13),
         Size=UDim2.fromOffset(42,26),BorderSizePixel=0},Header) :: Frame
     UI.Corner(Preview,5)
@@ -128,7 +128,7 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         BorderSizePixel=0,AutoButtonColor=false},Panel) :: TextButton
     UI.Corner(Reset,5)
     local Object=BaseComponent.new(Config,"ColorPicker",Root,Palette) :: any
-    Object.Description=Config.Description
+    Object.Desc=Config.Desc
     Object.Icon=Config.Icon
     local Opened=false
     local Editing: TextBox?=nil
@@ -161,8 +161,8 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
     local CompactHost = UI.CompactHost(Parent)
     local function Layout(Animated: boolean)
         local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
-        local HasDescription=Object.Description~=nil and Object.Description~=""
-        HeaderHeight=if HasDescription then 58 else (if Compact then 48 else 42)
+        local HasDesc=Object.Desc~=nil and Object.Desc~=""
+        HeaderHeight=if HasDesc then 58 else (if Compact then 48 else 42)
         local PanelHeight=if Compact then 254 else PANEL_HEIGHT
         Panel.Size=UDim2.new(1,0,0,PanelHeight)
         SV.Size=UDim2.new(1,if Compact then -76 else -52,0,132)
@@ -176,11 +176,11 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         Header.Size=UDim2.new(1,0,0,HeaderHeight)
         Panel.Position=UDim2.fromOffset(0,HeaderHeight)
         local Left=if Icon.Visible then 38 else 12
-        Title.Position=UDim2.fromOffset(Left,if HasDescription then 10 else 0)
-        Title.Size=UDim2.new(1,-Left-82,0,if HasDescription then 18 else HeaderHeight)
-        Description.Position=UDim2.fromOffset(Left,29)
-        Description.Size=UDim2.new(1,-Left-82,0,18)
-        Description.Visible=HasDescription
+        Title.Position=UDim2.fromOffset(Left,if HasDesc then 10 else 0)
+        Title.Size=UDim2.new(1,-Left-82,0,if HasDesc then 18 else HeaderHeight)
+        Desc.Position=UDim2.fromOffset(Left,29)
+        Desc.Size=UDim2.new(1,-Left-82,0,18)
+        Desc.Visible=HasDesc
         local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PanelHeight else 0))
         Animation.Cancel(Root)
         if Animated then Animation.Play(Root,{Size=Size},"Normal") else Root.Size=Size end
@@ -210,7 +210,7 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         Stroke.Color=C.Border
         PreviewStroke.Color=C.Border
         Title.TextColor3=if Enabled then C.Text else C.Muted
-        Description.TextColor3=C.Muted
+        Desc.TextColor3=C.Muted
         Icon.ImageColor3=if Enabled then C.Accent else C.Muted
         Arrow.ImageColor3=C.Muted
         Divider.BackgroundColor3=C.Border
@@ -359,10 +359,10 @@ function ColorPicker.new(Config: Config, Parent: Instance, Palette: Theme.Palett
         assert(type(Name)=="string" and #Name>0,"[AstralFlow] Invalid name")
         self.Name=Name; Root.Name=Name.."ColorPicker"; Title.Text=Name
     end
-    function Object:SetDescription(Value: string?)
+    function Object:SetDesc(Value: string?)
         if self:IsDestroyed() then return end
-        assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
-        self.Description=Value; Description.Text=Value or ""; Layout(false)
+        assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid Desc")
+        self.Desc=Value; Desc.Text=Value or ""; Layout(false)
     end
     function Object:SetIcon(Value: string?)
         if self:IsDestroyed() then return end

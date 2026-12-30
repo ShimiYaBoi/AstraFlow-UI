@@ -2,6 +2,10 @@
 --!strict
 -- AstralFlow UI | Components/BaseComponent.lua
 
+--Hi, Roblox Studio Test :DDD
+
+-- LETS GOOOOOOOOOOOOOOOOOOOO
+
 local Animation = require(
     script.Parent.Parent.Utilities.Tween
 )

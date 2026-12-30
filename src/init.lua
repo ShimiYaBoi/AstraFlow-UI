@@ -53,17 +53,28 @@ export type NotificationConfiguration = {
 }
 
 local GlobalThemeOverride: string? = nil
-local GlobalAccentOverride: Color3? = nil
+local GlobalAccentOverride: Color3? = nil -- notification-specific override
+local LibraryAccentOverride: Color3? = nil
+local AccentRevision = 0
+local AppliedAccentRevision = 0
+local ApplyingAccent = false
 local Windows: { WindowObject } = {}
 local DefaultTheme = "Dark"
+local AppliedNotificationTheme = DefaultTheme
 local Popups = PopupManager.new()
 local GlobalNotifications = GlobalNotificationManager.new(Theme.Get(DefaultTheme))
 local DestroyingAll = false
 local DestroyGeneration = 0
 local SharedNotificationAPI: Window.NotificationAPI
 
-local function ResolveGlobalPalette(): Palette
-    return Theme.Resolve(GlobalThemeOverride or DefaultTheme, GlobalAccentOverride)
+local function ApplyNotificationPalette(Name: string, Palette: Palette)
+    AppliedNotificationTheme = Name
+    GlobalNotifications:SetPalette(Palette)
+end
+
+local function RefreshNotificationPalette()
+    local Name = GlobalThemeOverride or DefaultTheme
+    ApplyNotificationPalette(Name, Theme.Resolve(Name, GlobalAccentOverride, LibraryAccentOverride))
 end
 
 local function RemoveWindow(Object: WindowObject)
@@ -103,7 +114,8 @@ function Library:CreateWindow(
         NotificationManager.ResolveCapacity(RequestedCapacity)
     end
 
-    local Object = Window.new(Settings, SharedNotificationAPI)
+    local InheritedAccent = LibraryAccentOverride
+    local Object = Window.new(Settings, SharedNotificationAPI, InheritedAccent)
     if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
         Object:Close()
         error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
@@ -119,6 +131,11 @@ function Library:CreateWindow(
             Object:Close()
         end
     end)
+
+    -- A constructor can wait for PlayerGui; reconcile a change made while it was in flight.
+    if InheritedAccent ~= LibraryAccentOverride then
+        Object:_setInheritedAccent(LibraryAccentOverride)
+    end
 
     if RequestedCapacity ~= nil then
         self:SetMaxVisibleNotifications(RequestedCapacity)
@@ -183,7 +200,7 @@ end
 function Library:Notify(Config: NotificationConfig?): NotificationObject
     assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot create a notification during cleanup")
     if GlobalNotifications:GetNotificationCount() == 0 then
-        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        RefreshNotificationPalette()
     end
     return GlobalNotifications:Notify(Config)
 end
@@ -255,12 +272,13 @@ function Library:ConfigureNotifications(Config: NotificationConfiguration)
     end
 
     local ChangesPalette = Config.Theme ~= nil or Config.Accent ~= nil
-    local NextPalette = Theme.Resolve(NextTheme or DefaultTheme, NextAccent)
+    local NextName = NextTheme or DefaultTheme
+    local NextPalette = Theme.Resolve(NextName, NextAccent, LibraryAccentOverride)
     GlobalThemeOverride = NextTheme
     GlobalAccentOverride = NextAccent
 
     -- Recolor queued objects before a capacity increase promotes them.
-    if ChangesPalette then GlobalNotifications:SetPalette(NextPalette) end
+    if ChangesPalette then ApplyNotificationPalette(NextName, NextPalette) end
     if Config.MaxVisibleNotifications ~= nil then
         GlobalNotifications:SetMaxVisibleNotifications(NextCapacity)
     end
@@ -278,7 +296,7 @@ function Library:ResetNotificationConfiguration()
     assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
     GlobalThemeOverride = nil
     GlobalAccentOverride = nil
-    GlobalNotifications:SetPalette(ResolveGlobalPalette())
+    RefreshNotificationPalette()
     GlobalNotifications:SetMaxVisibleNotifications(NotificationManager.ResolveCapacity(nil))
 end
 
@@ -320,7 +338,12 @@ SharedNotificationAPI = {
 
 function Library:CreatePopup(Config: PopupConfig?): PopupObject
     assert(not DestroyingAll, "[AstralFlow] Cannot create a Popup during library cleanup")
-    return Popups:Create(Config, DefaultTheme)
+    local InheritedAccent = LibraryAccentOverride
+    local Object = Popups:Create(Config, DefaultTheme, InheritedAccent)
+    if InheritedAccent ~= LibraryAccentOverride then
+        Object:_setInheritedAccent(LibraryAccentOverride)
+    end
+    return Object
 end
 
 -- Concise overlay factory; shares the existing validation, registry and cleanup.
@@ -371,9 +394,10 @@ end
 
 function Library:RegisterTheme(
     Name: string,
-    Colors: Palette
+    Colors: Palette,
+    BaseTheme: string?
 )
-    Theme.Register(Name, Colors)
+    Theme.Register(Name, Colors, BaseTheme)
 end
 
 function Library:GetThemes(): { string }
@@ -381,19 +405,19 @@ function Library:GetThemes(): { string }
 end
 
 function Library:GetTheme(Name: string?): Palette
-    return Theme.Get(Name or DefaultTheme)
+    return Theme.Get(if Name == nil then DefaultTheme else Name)
 end
 
 function Library:SetDefaultTheme(Name: string)
     assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change theme during cleanup")
     assert(
         Theme.Exists(Name),
-        "[AstralFlow] Unknown theme: " .. Name
+        "[AstralFlow] Unknown theme: " .. tostring(Name)
     )
 
     DefaultTheme = Name
     if GlobalNotifications:GetNotificationCount() == 0 then
-        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        RefreshNotificationPalette()
     end
 end
 
@@ -403,7 +427,7 @@ end
 
 function Library:SetTheme(Name: string)
     self:SetDefaultTheme(Name)
-    GlobalNotifications:SetPalette(ResolveGlobalPalette())
+    RefreshNotificationPalette()
 
     for _, Object in self:GetWindows() do
         Object:SetTheme(Name)
@@ -411,6 +435,72 @@ function Library:SetTheme(Name: string)
     for _, Object in self:GetPopups() do
         Object:SetTheme(Name)
     end
+end
+
+-- Global accent preference is separate from theme registration, local object
+-- overrides and notification configuration. It survives DestroyAll.
+local function SetLibraryAccent(Accent: Color3?)
+    assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change accent during cleanup")
+
+    -- Validate before publishing even when notifications are explicitly overridden.
+    Theme.Resolve(DefaultTheme, nil, Accent)
+    if LibraryAccentOverride ~= Accent then
+        local NotificationTheme = if GlobalNotifications:GetNotificationCount() > 0
+            then AppliedNotificationTheme else (GlobalThemeOverride or DefaultTheme)
+        Theme.Resolve(NotificationTheme, GlobalAccentOverride, Accent)
+        LibraryAccentOverride = Accent
+        AccentRevision += 1
+    elseif AppliedAccentRevision == AccentRevision then
+        return
+    end
+
+    -- A synchronous UI listener can call SetAccent/ResetAccent during painting.
+    -- Publish the newest preference immediately, but let the active pass unwind.
+    -- Restart from fresh snapshots, including the object that was mid-repaint,
+    -- so a stale outer paint cannot win over a nested change.
+    if ApplyingAccent then return end
+    ApplyingAccent = true
+
+    local Ok, Problem = pcall(function()
+        repeat
+            local Revision = AccentRevision
+            local Current = LibraryAccentOverride
+            -- Default-theme changes are future-only while the queue is active.
+            local NotificationTheme = if GlobalNotifications:GetNotificationCount() > 0
+                then AppliedNotificationTheme else (GlobalThemeOverride or DefaultTheme)
+            local NotificationPalette = Theme.Resolve(NotificationTheme, GlobalAccentOverride, Current)
+            local CurrentWindows = Library:GetWindows()
+            local CurrentPopups = Library:GetPopups()
+
+            ApplyNotificationPalette(NotificationTheme, NotificationPalette)
+            for _, Object in CurrentWindows do
+                if Revision ~= AccentRevision then break end
+                Object:_setInheritedAccent(Current)
+            end
+            for _, Object in CurrentPopups do
+                if Revision ~= AccentRevision then break end
+                Object:_setInheritedAccent(Current)
+            end
+
+            if Revision == AccentRevision then AppliedAccentRevision = Revision end
+        until AppliedAccentRevision == AccentRevision
+    end)
+
+    ApplyingAccent = false
+    if not Ok then error(Problem, 2) end
+end
+
+function Library:SetAccent(Color: Color3)
+    assert(typeof(Color) == "Color3", "[AstralFlow] Accent must be a Color3")
+    SetLibraryAccent(Color)
+end
+
+function Library:GetAccent(): Color3
+    return LibraryAccentOverride or Theme.Get(DefaultTheme).Accent
+end
+
+function Library:ResetAccent()
+    SetLibraryAccent(nil)
 end
 
 -- Library information

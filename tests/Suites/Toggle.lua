@@ -37,7 +37,7 @@ return function(Context)
 
 	local Toggle = Section:CreateToggle({
 		Name = "Test Toggle",
-		Description = "Test description",
+		Desc = "Test description",
 		Icon = "zap",
 		Default = false,
 
@@ -256,21 +256,21 @@ return function(Context)
 	end)
 
 	Test("Dynamic description", function()
-		Toggle:SetDescription("Updated description")
+		Toggle:SetDesc("Updated description")
 
 		assert(Toggle.Root.Size.Y.Offset == 58)
 
 		assert(
-			Toggle.Root.TextContainer.Description.Text
+			Toggle.Root.TextContainer.Desc.Text
 				== "Updated description"
 		)
 
-		Toggle:SetDescription(nil)
+		Toggle:SetDesc(nil)
 
 		assert(Toggle.Root.Size.Y.Offset == 42)
 
 		assert(
-			not Toggle.Root.TextContainer.Description.Visible
+			not Toggle.Root.TextContainer.Desc.Visible
 		)
 	end)
 
@@ -487,3 +487,4 @@ return function(Context)
 		assert(Library:GetWindowCount() == 0)
 	end)
 end
+

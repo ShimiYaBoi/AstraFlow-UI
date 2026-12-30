@@ -72,6 +72,10 @@ __modules["Components/BaseComponent"] = function()
     
     -- AstralFlow UI | Components/BaseComponent.lua
     
+    --Hi, Roblox Studio Test :DDD
+    
+    -- LETS GOOOOOOOOOOOOOOOOOOOO
+    
     local Animation = __require("Utilities/Tween")
     
     local Theme = __require("Core/Theme")
@@ -388,17 +392,17 @@ __modules["Components/Button"] = function()
     local Button = {}
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         Callback: (() -> ())?,
     }
     
     export type ButtonObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         SetName: (ButtonObject, string) -> (),
-        SetDescription: (ButtonObject, string?) -> (),
+        SetDesc: (ButtonObject, string?) -> (),
         SetIcon: (ButtonObject, string?) -> (),
         SetCallback: (ButtonObject, (() -> ())?) -> (),
         Fire: (ButtonObject) -> boolean,
@@ -420,9 +424,9 @@ __modules["Components/Button"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -526,17 +530,17 @@ __modules["Components/Button"] = function()
             Active = false,
         }, TextContainer) :: TextLabel
     
-        -- Description
+        -- Desc
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 29),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -590,7 +594,7 @@ __modules["Components/Button"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         local Callback = Config.Callback
@@ -607,9 +611,9 @@ __modules["Components/Button"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local HasIcon = Icon.Visible
     
@@ -619,7 +623,7 @@ __modules["Components/Button"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else (if Compact then 48 else 42)
+                if HasDesc then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -630,15 +634,15 @@ __modules["Components/Button"] = function()
                 1, 0
             )
     
-            Title.Position = if HasDescription
+            Title.Position = if HasDesc
                 then UDim2.fromOffset(0, 10)
                 else UDim2.fromOffset(0, 0)
     
-            Title.Size = if HasDescription
+            Title.Size = if HasDesc
                 then UDim2.new(1, 0, 0, 18)
                 else UDim2.fromScale(1, 1)
     
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Visual state management
@@ -695,7 +699,7 @@ __modules["Components/Button"] = function()
                     else Colors.Muted,
             })
     
-            Apply(Description, {
+            Apply(Desc, {
                 TextColor3 = Colors.Muted,
                 TextTransparency = if Enabled
                     then 0
@@ -735,17 +739,17 @@ __modules["Components/Button"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
     
             assert(
                 Value == nil or type(Value) == "string",
-                "[AstralFlow] Description must be a string"
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = Value
+            self.Desc = Value
     
-            Description.Text = Value or ""
+            Desc.Text = Value or ""
     
             UpdateLayout()
         end
@@ -911,7 +915,7 @@ __modules["Components/Button"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateVisual(false)
     
@@ -940,7 +944,7 @@ __modules["Components/ColorPicker"] = function()
     local InteractionManager=__require("Core/InteractionManager")
     export type Config = ValueModel.Config
     export type ColorPickerObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         GetValue: (ColorPickerObject) -> Color3,
         GetDefault: (ColorPickerObject) -> Color3,
@@ -957,7 +961,7 @@ __modules["Components/ColorPicker"] = function()
         Toggle: (ColorPickerObject) -> boolean,
         IsOpen: (ColorPickerObject) -> boolean,
         SetName: (ColorPickerObject, string) -> (),
-        SetDescription: (ColorPickerObject, string?) -> (),
+        SetDesc: (ColorPickerObject, string?) -> (),
         SetIcon: (ColorPickerObject, string?) -> (),
         SetCallback: (ColorPickerObject, ValueModel.Callback?) -> (),
     }
@@ -986,9 +990,9 @@ __modules["Components/ColorPicker"] = function()
         Title.Font=Enum.Font.GothamMedium
         Title.TextSize=13
         Title.TextXAlignment=Enum.TextXAlignment.Left
-        local Description=Text(Header,"Description",Config.Description or "",UDim2.fromOffset(12,29),UDim2.new(1,-104,0,18))
-        Description.TextSize=11
-        Description.TextXAlignment=Enum.TextXAlignment.Left
+        local Desc=Text(Header,"Desc",Config.Desc or "",UDim2.fromOffset(12,29),UDim2.new(1,-104,0,18))
+        Desc.TextSize=11
+        Desc.TextXAlignment=Enum.TextXAlignment.Left
         local Preview=UI.Create("Frame",{Name="Preview",Position=UDim2.new(1,-72,0.5,-13),
             Size=UDim2.fromOffset(42,26),BorderSizePixel=0},Header) :: Frame
         UI.Corner(Preview,5)
@@ -1053,7 +1057,7 @@ __modules["Components/ColorPicker"] = function()
             BorderSizePixel=0,AutoButtonColor=false},Panel) :: TextButton
         UI.Corner(Reset,5)
         local Object=BaseComponent.new(Config,"ColorPicker",Root,Palette) :: any
-        Object.Description=Config.Description
+        Object.Desc=Config.Desc
         Object.Icon=Config.Icon
         local Opened=false
         local Editing: TextBox?=nil
@@ -1086,8 +1090,8 @@ __modules["Components/ColorPicker"] = function()
         local CompactHost = UI.CompactHost(Parent)
         local function Layout(Animated: boolean)
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
-            local HasDescription=Object.Description~=nil and Object.Description~=""
-            HeaderHeight=if HasDescription then 58 else (if Compact then 48 else 42)
+            local HasDesc=Object.Desc~=nil and Object.Desc~=""
+            HeaderHeight=if HasDesc then 58 else (if Compact then 48 else 42)
             local PanelHeight=if Compact then 254 else PANEL_HEIGHT
             Panel.Size=UDim2.new(1,0,0,PanelHeight)
             SV.Size=UDim2.new(1,if Compact then -76 else -52,0,132)
@@ -1101,11 +1105,11 @@ __modules["Components/ColorPicker"] = function()
             Header.Size=UDim2.new(1,0,0,HeaderHeight)
             Panel.Position=UDim2.fromOffset(0,HeaderHeight)
             local Left=if Icon.Visible then 38 else 12
-            Title.Position=UDim2.fromOffset(Left,if HasDescription then 10 else 0)
-            Title.Size=UDim2.new(1,-Left-82,0,if HasDescription then 18 else HeaderHeight)
-            Description.Position=UDim2.fromOffset(Left,29)
-            Description.Size=UDim2.new(1,-Left-82,0,18)
-            Description.Visible=HasDescription
+            Title.Position=UDim2.fromOffset(Left,if HasDesc then 10 else 0)
+            Title.Size=UDim2.new(1,-Left-82,0,if HasDesc then 18 else HeaderHeight)
+            Desc.Position=UDim2.fromOffset(Left,29)
+            Desc.Size=UDim2.new(1,-Left-82,0,18)
+            Desc.Visible=HasDesc
             local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PanelHeight else 0))
             Animation.Cancel(Root)
             if Animated then Animation.Play(Root,{Size=Size},"Normal") else Root.Size=Size end
@@ -1135,7 +1139,7 @@ __modules["Components/ColorPicker"] = function()
             Stroke.Color=C.Border
             PreviewStroke.Color=C.Border
             Title.TextColor3=if Enabled then C.Text else C.Muted
-            Description.TextColor3=C.Muted
+            Desc.TextColor3=C.Muted
             Icon.ImageColor3=if Enabled then C.Accent else C.Muted
             Arrow.ImageColor3=C.Muted
             Divider.BackgroundColor3=C.Border
@@ -1284,10 +1288,10 @@ __modules["Components/ColorPicker"] = function()
             assert(type(Name)=="string" and #Name>0,"[AstralFlow] Invalid name")
             self.Name=Name; Root.Name=Name.."ColorPicker"; Title.Text=Name
         end
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
-            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
-            self.Description=Value; Description.Text=Value or ""; Layout(false)
+            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid Desc")
+            self.Desc=Value; Desc.Text=Value or ""; Layout(false)
         end
         function Object:SetIcon(Value: string?)
             if self:IsDestroyed() then return end
@@ -1803,7 +1807,7 @@ __modules["Components/Dropdown"] = function()
     export type Value = string | {string} | nil
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         Options: {string}?,
@@ -1820,7 +1824,7 @@ __modules["Components/Dropdown"] = function()
     }
     
     export type DropdownObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (DropdownObject) -> Value,
@@ -1845,7 +1849,7 @@ __modules["Components/Dropdown"] = function()
         SetPlaceholder: (DropdownObject, string) -> (),
     
         SetName: (DropdownObject, string) -> (),
-        SetDescription: (DropdownObject, string?) -> (),
+        SetDesc: (DropdownObject, string?) -> (),
         SetIcon: (DropdownObject, string?) -> (),
         SetCallback: (DropdownObject, ((Value) -> ())?) -> (),
     }
@@ -2017,7 +2021,7 @@ __modules["Components/Dropdown"] = function()
         )
     
         for _, Key in {
-            "Description",
+            "Desc",
             "Icon",
             "Placeholder",
         } do
@@ -2170,15 +2174,15 @@ __modules["Components/Dropdown"] = function()
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 19),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -2416,7 +2420,7 @@ __modules["Components/Dropdown"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Selection helpers
@@ -2494,9 +2498,9 @@ __modules["Components/Dropdown"] = function()
             Title.TextColor3 =
                 if Enabled then Colors.Text else Colors.Muted
     
-            Description.TextColor3 = Colors.Muted
+            Desc.TextColor3 = Colors.Muted
     
-            Description.TextTransparency =
+            Desc.TextTransparency =
                 if Enabled then 0 else 0.35
     
             Icon.ImageColor3 =
@@ -2548,12 +2552,12 @@ __modules["Components/Dropdown"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local BaseHeight =
-                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
+                (if HasDesc then 92 else 76) + (if Compact then 12 else 0)
     
             local TextOffset =
                 if Icon.Visible then 38 else 12
@@ -2564,7 +2568,7 @@ __modules["Components/Dropdown"] = function()
             TextContainer.Size =
                 UDim2.new(1, -TextOffset - 12, 0, 36)
     
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
     
             local FieldHeight = if Compact then 44 else 32
             local OptionHeight = if Compact then 44 else OPTION_HEIGHT
@@ -3163,21 +3167,21 @@ __modules["Components/Dropdown"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text =
-                NewDescription or ""
+            Desc.Text =
+                NewDesc or ""
     
             UpdateLayout()
         end
@@ -3386,7 +3390,7 @@ __modules["Components/Dropdown"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         RebuildRows()
     
@@ -3422,7 +3426,7 @@ __modules["Components/Input"] = function()
         "Submit" | "FocusLost" | "Changed"
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         Default: string?,
@@ -3438,7 +3442,7 @@ __modules["Components/Input"] = function()
     }
     
     export type InputObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (InputObject) -> string,
@@ -3455,7 +3459,7 @@ __modules["Components/Input"] = function()
         SetMaxLength: (InputObject, number?) -> (),
     
         SetName: (InputObject, string) -> (),
-        SetDescription: (InputObject, string?) -> (),
+        SetDesc: (InputObject, string?) -> (),
         SetIcon: (InputObject, string?) -> (),
         SetCallback: (InputObject, ((string) -> ())?) -> (),
     }
@@ -3554,9 +3558,9 @@ __modules["Components/Input"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -3716,15 +3720,15 @@ __modules["Components/Input"] = function()
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 19),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -3795,7 +3799,7 @@ __modules["Components/Input"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Layout management
@@ -3805,9 +3809,9 @@ __modules["Components/Input"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local TextOffset = if Icon.Visible
                 then 38
@@ -3815,7 +3819,7 @@ __modules["Components/Input"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
+                (if HasDesc then 92 else 76) + (if Compact then 12 else 0)
             )
     
             TextContainer.Position =
@@ -3827,7 +3831,7 @@ __modules["Components/Input"] = function()
             )
     
             Field.Size = UDim2.new(1, -24, 0, if Compact then 44 else 32)
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Appearance management
@@ -3851,9 +3855,9 @@ __modules["Components/Input"] = function()
             Title.TextColor3 =
                 if Enabled then Colors.Text else Colors.Muted
     
-            Description.TextColor3 = Colors.Muted
+            Desc.TextColor3 = Colors.Muted
     
-            Description.TextTransparency =
+            Desc.TextTransparency =
                 if Enabled then 0 else 0.35
     
             Icon.ImageColor3 =
@@ -4124,20 +4128,20 @@ __modules["Components/Input"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text = NewDescription or ""
+            Desc.Text = NewDesc or ""
     
             UpdateLayout()
         end
@@ -4383,7 +4387,7 @@ __modules["Components/Input"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateColors()
     
@@ -4414,7 +4418,7 @@ __modules["Components/Keybind"] = function()
     export type Config = ValueModel.Config
     export type Key = ValueModel.Key
     export type KeybindObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         GetValue: (KeybindObject) -> Key?,
         GetDefault: (KeybindObject) -> Key?,
@@ -4427,7 +4431,7 @@ __modules["Components/Keybind"] = function()
         CancelRecording: (KeybindObject) -> boolean,
         IsRecording: (KeybindObject) -> boolean,
         SetName: (KeybindObject, string) -> (),
-        SetDescription: (KeybindObject, string?) -> (),
+        SetDesc: (KeybindObject, string?) -> (),
         SetIcon: (KeybindObject, string?) -> (),
         SetCallback: (KeybindObject, ValueModel.ActivationCallback?) -> (),
         SetOnChanged: (KeybindObject, ValueModel.ChangedCallback?) -> (),
@@ -4481,10 +4485,10 @@ __modules["Components/Keybind"] = function()
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
         }, TextContainer) :: TextLabel
-        local Description = UI.Create("TextLabel", {
-            Name = "Description", Position = UDim2.fromOffset(0, 29),
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc", Position = UDim2.fromOffset(0, 29),
             Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1,
-            Text = Config.Description or "", TextColor3 = Palette.Muted,
+            Text = Config.Desc or "", TextColor3 = Palette.Muted,
             TextSize = 11, Font = Enum.Font.Gotham,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
@@ -4500,7 +4504,7 @@ __modules["Components/Keybind"] = function()
         UI.Corner(Display, 6)
         local DisplayStroke = UI.Stroke(Display, Palette.Border, 1, 0.15)
         local Object = BaseComponent.new(Config, "Keybind", Root, Palette) :: any
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         local Recording = false
@@ -4530,15 +4534,15 @@ __modules["Components/Keybind"] = function()
         local function UpdateLayout()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
-            local HasDescription = Object.Description ~= nil and Object.Description ~= ""
+            local HasDesc = Object.Desc ~= nil and Object.Desc ~= ""
             local Left = if Icon.Visible then 38 else 12
-            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else (if Compact then 48 else 42))
+            Root.Size = UDim2.new(1, 0, 0, if HasDesc then 58 else (if Compact then 48 else 42))
             Display.Size = UDim2.fromOffset(124, if Compact then 36 else 28)
             TextContainer.Position = UDim2.fromOffset(Left, 0)
             TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
-            Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
-            Title.Size = if HasDescription then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
-            Description.Visible = HasDescription
+            Title.Position = UDim2.fromOffset(0, if HasDesc then 10 else 0)
+            Title.Size = if HasDesc then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
+            Desc.Visible = HasDesc
         end
         local function Update(Animated: boolean)
             if Object:IsDestroyed() then return end
@@ -4550,7 +4554,7 @@ __modules["Components/Keybind"] = function()
             Apply(Root, {BackgroundColor3 = if Enabled and Hovered then Colors.Hover else Colors.Input}, Animated)
             Apply(Stroke, {Color = if Rejected then Colors.Error elseif Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
             Apply(Title, {TextColor3 = if Enabled then Colors.Text else Colors.Muted}, Animated)
-            Apply(Description, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
+            Apply(Desc, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
             Apply(Icon, {ImageColor3 = if Rejected then Colors.Error elseif Enabled then Colors.Accent else Colors.Muted}, Animated)
             Apply(Display, {
                 BackgroundColor3 = if Rejected then Colors.Error:Lerp(Colors.Surface, 0.85) elseif Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
@@ -4649,11 +4653,11 @@ __modules["Components/Keybind"] = function()
             Root.Name = Name .. "Keybind"
             Title.Text = Name
         end
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
-            assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid description")
-            self.Description = Value
-            Description.Text = Value or ""
+            assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid Desc")
+            self.Desc = Value
+            Desc.Text = Value or ""
             UpdateLayout()
         end
         function Object:SetIcon(Value: string?)
@@ -5506,7 +5510,7 @@ __modules["Components/ProgressBar"] = function()
     local ProgressBar={}
     export type Config=ValueModel.Config
     export type ProgressBarObject=BaseComponent.ComponentObject & {
-        Description: string?, Icon: string?,
+        Desc: string?, Icon: string?,
         GetValue: (ProgressBarObject)->number,
         GetDefault: (ProgressBarObject)->number,
         SetValue: (ProgressBarObject,number,boolean?)->boolean,
@@ -5532,7 +5536,7 @@ __modules["Components/ProgressBar"] = function()
         SetIndeterminate: (ProgressBarObject,boolean)->(),
         IsIndeterminate: (ProgressBarObject)->boolean,
         SetName: (ProgressBarObject,string)->(),
-        SetDescription: (ProgressBarObject,string?)->(),
+        SetDesc: (ProgressBarObject,string?)->(),
         SetIcon: (ProgressBarObject,string?)->(),
         SetCallback: (ProgressBarObject,ValueModel.Callback?)->(),
     }
@@ -5552,8 +5556,8 @@ __modules["Components/ProgressBar"] = function()
             Size=UDim2.new(1,-100,0,20),Text=Config.Name,Font=Enum.Font.GothamMedium,
             TextSize=13,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
             BackgroundTransparency=1},Root) :: TextLabel
-        local Description=UI.Create("TextLabel",{Name="Description",Position=UDim2.fromOffset(12,29),
-            Size=UDim2.new(1,-100,0,18),Text=Config.Description or "",Font=Enum.Font.Gotham,
+        local Desc=UI.Create("TextLabel",{Name="Desc",Position=UDim2.fromOffset(12,29),
+            Size=UDim2.new(1,-100,0,18),Text=Config.Desc or "",Font=Enum.Font.Gotham,
             TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
             BackgroundTransparency=1},Root) :: TextLabel
         local Display=UI.Create("TextLabel",{Name="Display",AnchorPoint=Vector2.new(1,0),
@@ -5573,7 +5577,7 @@ __modules["Components/ProgressBar"] = function()
             BorderSizePixel=0,Visible=false,Active=false},Track) :: Frame
         UI.Corner(Segment,4)
         local Object=BaseComponent.new(Config,"ProgressBar",Root,Palette) :: any
-        Object.Description=Config.Description
+        Object.Desc=Config.Desc
         Object.Icon=Config.Icon
         local Animated=Config.Animated~=false
         local Duration=Config.AnimationDuration or .25
@@ -5592,14 +5596,14 @@ __modules["Components/ProgressBar"] = function()
             return Animated and Duration>0 and Object:IsEnabled() and VisibleInTree()
         end
         local function Layout()
-            local HasDescription=Object.Description~=nil and Object.Description~=""
+            local HasDesc=Object.Desc~=nil and Object.Desc~=""
             local Left=if Icon.Visible then 38 else 12
-            Root.Size=UDim2.new(1,0,0,if HasDescription then 78 else 60)
+            Root.Size=UDim2.new(1,0,0,if HasDesc then 78 else 60)
             Title.Position=UDim2.fromOffset(Left,10)
             Title.Size=if Model:GetDisplayMode()=="None" then UDim2.new(1,-Left-12,0,20) else UDim2.new(.65,-Left-18,0,20)
-            Description.Position=UDim2.fromOffset(Left,29)
-            Description.Size=UDim2.new(1,-Left-12,0,18)
-            Description.Visible=HasDescription
+            Desc.Position=UDim2.fromOffset(Left,29)
+            Desc.Size=UDim2.new(1,-Left-12,0,18)
+            Desc.Visible=HasDesc
         end
         local function RefreshDisplay()
             Display.Text=if Indeterminate and Model:GetDisplayMode()~="None" then "Loading..." else Model:GetDisplayText()
@@ -5644,7 +5648,7 @@ __modules["Components/ProgressBar"] = function()
             Root.BackgroundColor3=C.Input
             Stroke.Color=C.Border
             Title.TextColor3=if Enabled then C.Text else C.Muted
-            Description.TextColor3=C.Muted
+            Desc.TextColor3=C.Muted
             local Effective=CustomColor or C.Accent
             Icon.ImageColor3=if Enabled then Effective else C.Muted
             Display.TextColor3=if Enabled then Effective else C.Muted
@@ -5736,10 +5740,10 @@ __modules["Components/ProgressBar"] = function()
             assert(type(Value)=="string" and #Value>0,"[AstralFlow] Invalid name")
             self.Name=Value; Root.Name=Value.."ProgressBar"; Title.Text=Value
         end
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
-            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
-            self.Description=Value; Description.Text=Value or ""; Layout()
+            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid Desc")
+            self.Desc=Value; Desc.Text=Value or ""; Layout()
         end
         function Object:SetIcon(Value: string?)
             if self:IsDestroyed() then return end
@@ -5815,7 +5819,7 @@ __modules["Components/Slider"] = function()
     local Slider = {}
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         Min: number?,
@@ -5829,7 +5833,7 @@ __modules["Components/Slider"] = function()
     }
     
     export type SliderObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (SliderObject) -> number,
@@ -5844,7 +5848,7 @@ __modules["Components/Slider"] = function()
         SetSuffix: (SliderObject, string) -> (),
     
         SetName: (SliderObject, string) -> (),
-        SetDescription: (SliderObject, string?) -> (),
+        SetDesc: (SliderObject, string?) -> (),
         SetIcon: (SliderObject, string?) -> (),
         SetCallback: (SliderObject, ((number) -> ())?) -> (),
     }
@@ -5955,9 +5959,9 @@ __modules["Components/Slider"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -6069,7 +6073,7 @@ __modules["Components/Slider"] = function()
             Active = false,
         }, Root) :: ImageLabel
     
-        -- Title and description
+        -- Title and Desc
     
         local TextContainer = UI.Create("Frame", {
             Name = "TextContainer",
@@ -6098,15 +6102,15 @@ __modules["Components/Slider"] = function()
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 19),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -6279,7 +6283,7 @@ __modules["Components/Slider"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Layout
@@ -6289,9 +6293,9 @@ __modules["Components/Slider"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local TextOffset = if Icon.Visible
                 then 38
@@ -6299,7 +6303,7 @@ __modules["Components/Slider"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                (if HasDescription then 86 else 70) + (if Compact then 38 else 0)
+                (if HasDesc then 86 else 70) + (if Compact then 38 else 0)
             )
     
             TextContainer.Position =
@@ -6314,7 +6318,7 @@ __modules["Components/Slider"] = function()
             ValueLabel.Size = UDim2.fromOffset(70, if Compact then 34 else 22)
             Track.Size = UDim2.new(1, -14, 0, if Compact then 8 else 6)
             Knob.Size = UDim2.fromOffset(if Compact then 20 else 14, if Compact then 20 else 14)
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Number formatting
@@ -6372,9 +6376,9 @@ __modules["Components/Slider"] = function()
                 then Colors.Text
                 else Colors.Muted
     
-            Description.TextColor3 = Colors.Muted
+            Desc.TextColor3 = Colors.Muted
     
-            Description.TextTransparency = if Enabled
+            Desc.TextTransparency = if Enabled
                 then 0
                 else 0.35
     
@@ -6524,20 +6528,20 @@ __modules["Components/Slider"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text = NewDescription or ""
+            Desc.Text = NewDesc or ""
     
             UpdateLayout()
         end
@@ -6846,7 +6850,7 @@ __modules["Components/Slider"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateColors()
         UpdateValueVisual()
@@ -6875,14 +6879,14 @@ __modules["Components/Toggle"] = function()
     local Toggle = {}
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         Default: boolean?,
         Callback: ((boolean) -> ())?,
     }
     
     export type ToggleObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (ToggleObject) -> boolean,
@@ -6890,7 +6894,7 @@ __modules["Components/Toggle"] = function()
         Toggle: (ToggleObject, boolean?) -> boolean,
     
         SetName: (ToggleObject, string) -> (),
-        SetDescription: (ToggleObject, string?) -> (),
+        SetDesc: (ToggleObject, string?) -> (),
         SetIcon: (ToggleObject, string?) -> (),
         SetCallback: (ToggleObject, ((boolean) -> ())?) -> (),
     }
@@ -6911,9 +6915,9 @@ __modules["Components/Toggle"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -7023,15 +7027,15 @@ __modules["Components/Toggle"] = function()
             Active = false,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 29),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -7087,7 +7091,7 @@ __modules["Components/Toggle"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Private state
@@ -7103,9 +7107,9 @@ __modules["Components/Toggle"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local TextOffset = if Icon.Visible
                 then 38
@@ -7113,7 +7117,7 @@ __modules["Components/Toggle"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else (if Compact then 48 else 42)
+                if HasDesc then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -7124,15 +7128,15 @@ __modules["Components/Toggle"] = function()
                 1, 0
             )
     
-            Title.Position = if HasDescription
+            Title.Position = if HasDesc
                 then UDim2.fromOffset(0, 10)
                 else UDim2.fromOffset(0, 0)
     
-            Title.Size = if HasDescription
+            Title.Size = if HasDesc
                 then UDim2.new(1, 0, 0, 18)
                 else UDim2.fromScale(1, 1)
     
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Animation helper
@@ -7183,7 +7187,7 @@ __modules["Components/Toggle"] = function()
                     else Colors.Muted,
             }, Animated)
     
-            Apply(Description, {
+            Apply(Desc, {
                 TextColor3 = Colors.Muted,
     
                 TextTransparency = if Enabled
@@ -7313,20 +7317,20 @@ __modules["Components/Toggle"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text = NewDescription or ""
+            Desc.Text = NewDesc or ""
     
             UpdateLayout()
         end
@@ -7444,7 +7448,7 @@ __modules["Components/Toggle"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateRow(false)
         UpdateSwitch(false)
@@ -7801,6 +7805,7 @@ __modules["Core/FloatingToggle"] = function()
         _destroyed: boolean,
         _onDestroyed: (() -> ())?,
         _host: ScreenGui,
+        _ownerRoot: GuiObject?,
         _connections: {RBXScriptConnection},
         _onToggle: () -> (),
         _canToggle: () -> boolean,
@@ -7862,7 +7867,7 @@ __modules["Core/FloatingToggle"] = function()
     end
     
     function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Theme.Palette,
-        OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?): FloatingToggleObject
+        OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?, OwnerRoot: GuiObject?): FloatingToggleObject
         local Root = UI.Create("TextButton", {
             Name = "FloatingToggle",
             AnchorPoint = Vector2.new(1, .5),
@@ -7875,7 +7880,8 @@ __modules["Core/FloatingToggle"] = function()
             Active = true,
             Interactable = true,
             Selectable = false,
-            ZIndex = 30,
+            -- Keep this whole sibling subtree below the owning window.
+            ZIndex = 1,
             ClipsDescendants = true,
         }, Parent) :: TextButton
         UI.Corner(Root, 22)
@@ -7888,7 +7894,7 @@ __modules["Core/FloatingToggle"] = function()
             Size = UDim2.fromOffset(28, 28),
             BorderSizePixel = 0,
             Active = false,
-            ZIndex = 31,
+            ZIndex = 2,
         }, Root) :: Frame
         UI.Corner(Badge, 14)
     
@@ -7905,7 +7911,7 @@ __modules["Core/FloatingToggle"] = function()
             Visible = Data ~= nil,
             ScaleType = Enum.ScaleType.Fit,
             Active = false,
-            ZIndex = 32,
+            ZIndex = 3,
         }, Badge) :: ImageLabel
     
         local Label = UI.Create("TextLabel", {
@@ -7919,7 +7925,7 @@ __modules["Core/FloatingToggle"] = function()
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Active = false,
-            ZIndex = 31,
+            ZIndex = 2,
         }, Root) :: TextLabel
     
         -- Put a dedicated transparent target above every decorative child.
@@ -7934,7 +7940,7 @@ __modules["Core/FloatingToggle"] = function()
             Active = true,
             Interactable = true,
             Selectable = false,
-            ZIndex = 33,
+            ZIndex = 4,
         }, Root) :: TextButton
     
         local Self = setmetatable({
@@ -7949,6 +7955,7 @@ __modules["Core/FloatingToggle"] = function()
             _destroyed = false,
             _onDestroyed = nil :: (() -> ())?,
             _host = Parent,
+            _ownerRoot = OwnerRoot,
             _connections = {} :: {RBXScriptConnection},
             _onToggle = OnToggle,
             _canToggle = CanToggle,
@@ -8158,11 +8165,30 @@ __modules["Core/FloatingToggle"] = function()
         return self:_endGesture(Input, MouseRelease, self:_inputPoint(Input))
     end
     
+    -- A covered pill must not receive a new press through its own window,
+    -- even if a lower GuiObject's input event is delivered. Let existing
+    -- drags finish normally so they can be moved under the window.
+    function FloatingToggle:_isCoveredAt(Position: Vector2): boolean
+        local Owner = self._ownerRoot
+        if not Owner or Owner.Parent ~= self._host or not Owner.Visible or not self._host.Enabled then
+            return false
+        end
+        local TopLeft, Size = Owner.AbsolutePosition, Owner.AbsoluteSize
+        return Size.X > 0 and Size.Y > 0
+            and Position.X >= TopLeft.X and Position.X < TopLeft.X + Size.X
+            and Position.Y >= TopLeft.Y and Position.Y < TopLeft.Y + Size.Y
+    end
+    
+    function FloatingToggle:_beginUncoveredInput(Input: InputObject): boolean
+        if self:_isCoveredAt(Point(Input)) then return false end
+        return self:_beginInput(Input)
+    end
+    
     function FloatingToggle:_bindInput()
         local function Connect(Signal: RBXScriptSignal, Callback: (...any) -> ())
             table.insert(self._connections, Signal:Connect(Callback))
         end
-        Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginInput(Input) end)
+        Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginUncoveredInput(Input) end)
         Connect(UserInputService.InputChanged, function(Input: InputObject) self:_moveInput(Input) end)
         Connect(UserInputService.InputEnded, function(Input: InputObject) self:_endInput(Input) end)
         Connect(self._host:GetPropertyChangedSignal("AbsoluteSize"), function() self:_refitViewport() end)
@@ -8237,6 +8263,7 @@ __modules["Core/FloatingToggle"] = function()
         for _, Connection in self._connections do Connection:Disconnect() end
         table.clear(self._connections)
         LayoutManager.Unregister(self)
+        self._ownerRoot = nil
         local OnDestroyed = self._onDestroyed
         self._onDestroyed = nil
         if OnDestroyed then OnDestroyed() end
@@ -8733,6 +8760,7 @@ __modules["Core/HomeTab"] = function()
         -- The banner receives the same resolved flags and retains them for life.
         local Anonymous, ShowAvatar = Settings.Anonymous, Settings.ShowAvatar
         local Object = Navigator:CreateTab({Name = Settings.Name, Icon = Settings.Icon})
+        Object:_disableEmptyState()
         Object:_setDescription(Settings.Desc)
         local Layout = Dashboard.new(Object.Page, Object._palette, Settings)
         local Pages = if #Settings.Pages > 0 then PageManager.new(Object, Settings.Pages, Object._palette) else nil
@@ -10561,9 +10589,11 @@ __modules["Core/NotificationManager"] = function()
     
         self._palette = table.clone(Palette)
     
-        -- Includes both visible and queued objects.
-    
-        for _, Object in self._notifications do
+        -- Includes both visible and queued objects. A synchronous UI/property
+        -- listener may destroy a toast during repaint, removing it from the live
+        -- registry. Snapshot the array so surviving entries cannot be skipped.
+        for _, Object in table.clone(self._notifications) do
+            if self._destroyed then break end
             Object:_applyTheme(self._palette)
         end
     end
@@ -10657,13 +10687,13 @@ __modules["Core/PopupManager"] = function()
         return Player:WaitForChild("PlayerGui")
     end
     
-    function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string): Popup.PopupObject
+    function PopupManager.Create(self: Manager, Config: Popup.Config?, DefaultTheme: string, InheritedAccent: Color3?): Popup.PopupObject
         assert(not self._destroying, "[AstralFlow] Cannot create a Popup during Popup cleanup")
         assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
         local Generation = self._generation
         local Settings: Popup.Config = table.clone(Config or {})
         if Settings.Theme == nil then Settings.Theme = DefaultTheme end
-        local Object = Popup.new(Settings)
+        local Object = Popup.new(Settings, InheritedAccent)
         local Parent = ResolveParent(Settings.Parent)
         -- PlayerGui can take time to appear. An intervening cleanup invalidates this creation.
         assert(
@@ -11431,6 +11461,9 @@ __modules["Core/Tab"] = function()
     
         _label: TextLabel,
         _description: TextLabel?,
+        _emptyState: Frame?,
+        _emptyIcon: ImageLabel?,
+        _emptyText: TextLabel?,
         _icon: ImageLabel,
         _indicator: Frame,
         _compact: boolean,
@@ -11572,6 +11605,51 @@ __modules["Core/Tab"] = function()
             SortOrder = Enum.SortOrder.LayoutOrder,
         })
     
+        -- A sibling of the scrolling page, not part of its UIListLayout/canvas.
+        -- Only the selected, structurally empty tab shows this noninteractive group.
+        local EmptyData = Icons.Get("inbox")
+        local EmptyState = UI.Create("Frame", {
+            Name = Config.Name .. "EmptyState",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(1, -24, 0, 84),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = false,
+            Visible = false,
+            ZIndex = 2,
+        }, Content) :: Frame
+        local EmptyIcon = UI.Create("ImageLabel", {
+            Name = "Icon",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.fromScale(0.5, 0),
+            Size = UDim2.fromOffset(34, 34),
+            BackgroundTransparency = 1,
+            Image = if EmptyData then EmptyData.Image else "",
+            ImageRectSize = if EmptyData then EmptyData.ImageRectSize else Vector2.zero,
+            ImageRectOffset = if EmptyData then EmptyData.ImageRectOffset else Vector2.zero,
+            ImageColor3 = Palette.Muted,
+            ScaleType = Enum.ScaleType.Fit,
+            Visible = EmptyData ~= nil,
+            Active = false,
+            ZIndex = 2,
+        }, EmptyState) :: ImageLabel
+        local EmptyText = UI.Create("TextLabel", {
+            Name = "Message",
+            Position = UDim2.fromOffset(0, 44),
+            Size = UDim2.new(1, 0, 0, 32),
+            BackgroundTransparency = 1,
+            Text = "This tab is empty",
+            TextColor3 = Palette.Muted,
+            TextSize = 14,
+            Font = Enum.Font.GothamMedium,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            Active = false,
+            ZIndex = 2,
+        }, EmptyState) :: TextLabel
+    
         local Self = setmetatable({
             Name = Config.Name,
             Icon = Config.Icon,
@@ -11582,6 +11660,9 @@ __modules["Core/Tab"] = function()
     
             _label = Label,
             _description = nil :: TextLabel?,
+            _emptyState = EmptyState :: Frame?,
+            _emptyIcon = EmptyIcon :: ImageLabel?,
+            _emptyText = EmptyText :: TextLabel?,
             _icon = Icon,
             _indicator = Indicator,
             _compact = false,
@@ -11620,13 +11701,39 @@ __modules["Core/Tab"] = function()
             end)
         )
     
+        table.insert(Self._connections, Page:GetPropertyChangedSignal("Visible"):Connect(function()
+            Self:_refreshEmptyState()
+        end))
+        table.insert(Self._connections, Page.Destroying:Connect(function()
+            Self:_disableEmptyState()
+        end))
         Self:_updateVisual(false)
+        Self:_refreshEmptyState()
     
         return Self
     end
     
+    function Tab:_refreshEmptyState()
+        local State = self._emptyState
+        if self._destroyed or not State then return end
+        State.Visible = self.IsSelected and self.Page.Visible
+            and #self._sections == 0 and #self._components == 0
+        local Icon, Text = self._emptyIcon, self._emptyText
+        if Icon then Icon.ImageColor3 = self._palette.Muted end
+        if Text then Text.TextColor3 = self._palette.Muted end
+    end
+    
+    -- Home owns its own dashboard, even if its stats and component lists are empty.
+    function Tab:_disableEmptyState()
+        local State = self._emptyState
+        self._emptyState = nil
+        self._emptyIcon = nil
+        self._emptyText = nil
+        if State then State:Destroy() end
+    end
+    
     -- Optional second line used by the built-in home tab only. Ordinary tabs
-    -- keep their exact existing dimensions, label positions and instance tree.
+    -- keep their existing navigation button dimensions and label positions.
     function Tab:_layoutLabels()
         local Left = if self._icon.Visible then 42 else 15
         local Description = self._description
@@ -11647,6 +11754,7 @@ __modules["Core/Tab"] = function()
         self.Name = Name
         self.NavigationButton.Name = Name .. "Tab"
         self.Page.Name = Name .. "Page"
+        if self._emptyState then self._emptyState.Name = Name .. "EmptyState" end
         self._label.Text = Name
     end
     
@@ -11783,6 +11891,7 @@ __modules["Core/Tab"] = function()
         self._palette = Palette
     
         self:_updateVisual(true)
+        self:_refreshEmptyState()
     
         Animation.Play(self.Page, {
             ScrollBarImageColor3 = Palette.Accent,
@@ -11812,6 +11921,7 @@ __modules["Core/Tab"] = function()
         self._palette = Palette
     
         self:_updateVisual(true)
+        self:_refreshEmptyState()
     end
     
     function Tab:_cleanupSections()
@@ -11856,7 +11966,9 @@ __modules["Core/Tab"] = function()
         Object._onDestroyed = function()
             local Index = table.find(self._sections, Object)
             if Index then table.remove(self._sections, Index) end
+            self:_refreshEmptyState()
         end
+        self:_refreshEmptyState()
     
         return Object
     end
@@ -11919,6 +12031,7 @@ __modules["Core/Tab"] = function()
         Object._onDestroyed = nil
     
         Object:Destroy()
+        self:_refreshEmptyState()
     
         return true
     end
@@ -11936,6 +12049,7 @@ __modules["Core/Tab"] = function()
         if #self._sections == 0 and #self._components == 0 then
             self._nextContentOrder = 0
         end
+        self:_refreshEmptyState()
     end
     
     -- Tab-owned components sit directly in Page, not in an invisible Section.
@@ -11980,6 +12094,7 @@ __modules["Core/Tab"] = function()
             self:_detachComponent(Object)
         end
         Object:_applyTheme(self._palette)
+        self:_refreshEmptyState()
         return Object
     end
     
@@ -11987,6 +12102,7 @@ __modules["Core/Tab"] = function()
         local Index = table.find(self._components, Object)
         if Index then table.remove(self._components, Index) end
         Object._onDestroyed = nil
+        self:_refreshEmptyState()
     end
     
     -- These methods intentionally inspect direct components only.
@@ -12028,6 +12144,7 @@ __modules["Core/Tab"] = function()
         if #self._sections == 0 and #self._components == 0 then
             self._nextContentOrder = 0
         end
+        self:_refreshEmptyState()
     end
     
     function Tab:IsDestroyed(): boolean
@@ -12066,6 +12183,7 @@ __modules["Core/Tab"] = function()
         Animation.Cancel(self._indicator)
         Animation.Cancel(self.Page)
     
+        self:_disableEmptyState()
         self.NavigationButton:Destroy()
         self.Page:Destroy()
     
@@ -12087,6 +12205,14 @@ __modules["Core/Theme"] = function()
     
     local Dark = __require("Themes/Dark")
     local Light = __require("Themes/Light")
+    local Midnight = __require("Themes/Midnight")
+    local AMOLED = __require("Themes/AMOLED")
+    local Nord = __require("Themes/Nord")
+    local Rose = __require("Themes/Rose")
+    local Ocean = __require("Themes/Ocean")
+    local Forest = __require("Themes/Forest")
+    local Obsidian = __require("Themes/Obsidian")
+    local ObsidianCyan = __require("Themes/ObsidianCyan")
     
     local Theme = {}
     
@@ -12094,17 +12220,95 @@ __modules["Core/Theme"] = function()
         [string]: Color3
     }
     
+    -- Canonical schema, independent of any particular built-in palette.
+    local Tokens: { [string]: boolean } = table.freeze({
+        Background = true,
+        Surface = true,
+        Header = true,
+        Border = true,
+        Text = true,
+        Muted = true,
+        Accent = true,
+        Hover = true,
+        Input = true,
+        AccentText = true,
+        Success = true,
+        Warning = true,
+        Error = true,
+    })
+    
+    local function IsFinite(Value: number): boolean
+        return Value == Value and math.abs(Value) < math.huge
+    end
+    
+    local function IsColor(Value: any): boolean
+        return typeof(Value) == "Color3"
+            and IsFinite(Value.R)
+            and IsFinite(Value.G)
+            and IsFinite(Value.B)
+    end
+    
+    local function ValidateColors(Colors: any, Complete: boolean, CopyInto: Palette?)
+        assert(type(Colors) == "table", "[AstralFlow] Colors must be a table")
+    
+        -- Read only stored entries and never invoke caller-defined metamethods.
+        -- In particular, formatting a non-string key with tostring could invoke
+        -- __tostring before validation rejects it.
+        for Key, Value in next, Colors do
+            assert(type(Key) == "string",
+                "[AstralFlow] Unknown theme token: non-string key (" .. type(Key) .. ")")
+            assert(Tokens[Key] == true, "[AstralFlow] Unknown theme token: " .. Key)
+            assert(IsColor(Value), "[AstralFlow] Invalid color: " .. Key)
+    
+            if CopyInto then
+                CopyInto[Key] = Value
+            end
+        end
+    
+        if Complete then
+            for Key in pairs(Tokens) do
+                assert(rawget(Colors, Key) ~= nil,
+                    "[AstralFlow] Missing theme token: " .. Key)
+            end
+        end
+    end
+    
+    local function IsName(Name: any): boolean
+        return type(Name) == "string" and string.find(Name, "%S") ~= nil
+    end
+    
+    -- Fail immediately if a built-in palette drifts from the shared schema.
+    ValidateColors(Dark, true)
+    ValidateColors(Light, true)
+    ValidateColors(Midnight, true)
+    ValidateColors(AMOLED, true)
+    ValidateColors(Nord, true)
+    ValidateColors(Rose, true)
+    ValidateColors(Ocean, true)
+    ValidateColors(Forest, true)
+    ValidateColors(Obsidian, true)
+    ValidateColors(ObsidianCyan, true)
+    
     local Registry: { [string]: Palette } = {
         Dark = Dark,
         Light = Light,
+        Midnight = Midnight,
+        AMOLED = AMOLED,
+        Nord = Nord,
+        Rose = Rose,
+        Ocean = Ocean,
+        Forest = Forest,
+        Obsidian = Obsidian,
+        ["Obsidian Cyan"] = ObsidianCyan,
     }
     
     function Theme.Exists(Name: string): boolean
-        return Registry[Name] ~= nil
+        return IsName(Name) and Registry[Name] ~= nil
     end
     
     function Theme.Get(Name: string?): Palette
-        local ThemeName = Name or "Dark"
+        local ThemeName = if Name == nil then "Dark" else Name
+        assert(IsName(ThemeName), "[AstralFlow] Invalid theme name")
         local Palette = Registry[ThemeName]
     
         assert(
@@ -12115,20 +12319,71 @@ __modules["Core/Theme"] = function()
         return table.clone(Palette)
     end
     
+    -- WCAG relative luminance for rendered sRGB colors. Existing Color3
+    -- validation permits finite channels outside [0,1]; clamp only for contrast
+    -- calculations, never mutate the caller's actual selected accent.
+    local function LinearChannel(Value: number): number
+        local Channel = math.clamp(Value, 0, 1)
+        if Channel <= 0.04045 then
+            return Channel / 12.92
+        end
+        return ((Channel + 0.055) / 1.055) ^ 2.4
+    end
+    
+    local function Luminance(Color: Color3): number
+        return 0.2126 * LinearChannel(Color.R)
+            + 0.7152 * LinearChannel(Color.G)
+            + 0.0722 * LinearChannel(Color.B)
+    end
+    
+    local function Contrast(A: number, B: number): number
+        return (math.max(A, B) + 0.05) / (math.min(A, B) + 0.05)
+    end
+    
+    local Black = Color3.new(0, 0, 0)
+    local White = Color3.new(1, 1, 1)
+    local MinimumContrast = 4.5
+    
+    local function ResolveAccentText(Accent: Color3, Original: Color3): Color3
+        local Background = Luminance(Accent)
+        if Contrast(Background, Luminance(Original)) >= MinimumContrast then
+            return Original
+        end
+    
+        -- Choose the stronger of the two neutral endpoints. Black wins ties.
+        return if Contrast(Background, 0) >= Contrast(Background, 1) then Black else White
+    end
+    
+    -- Internal semantic action foreground. Error fill is independent of the
+    -- selected Accent, so its foreground must never depend on AccentText.
+    -- Prefer white (the historical action foreground) when it is readable.
+    function Theme._resolveDangerText(Palette: Palette): Color3
+        return ResolveAccentText(Palette.Error, White)
+    end
+    
+    local function ValidateAccent(Accent: Color3?)
+        if Accent == nil then return end
+        assert(typeof(Accent) == "Color3", "[AstralFlow] Accent must be a Color3")
+        assert(IsColor(Accent), "[AstralFlow] Accent must contain finite color channels")
+    end
+    
+    -- Pure resolution: explicit object override > inherited library accent >
+    -- authored palette. The third argument is reserved for later integration;
+    -- there is no shared mutable accent state in this module.
     function Theme.Resolve(
         Name: string?,
-        Accent: Color3?
+        Accent: Color3?,
+        InheritedAccent: Color3?
     ): Palette
-    
         local Palette = Theme.Get(Name)
     
-        if Accent ~= nil then
-            assert(
-                typeof(Accent) == "Color3",
-                "[AstralFlow] Accent must be a Color3"
-            )
+        ValidateAccent(Accent)
+        ValidateAccent(InheritedAccent)
     
-            Palette.Accent = Accent
+        local EffectiveAccent = Accent or InheritedAccent
+        if EffectiveAccent ~= nil then
+            Palette.Accent = EffectiveAccent
+            Palette.AccentText = ResolveAccentText(EffectiveAccent, Palette.AccentText)
         end
     
         return Palette
@@ -12136,40 +12391,28 @@ __modules["Core/Theme"] = function()
     
     function Theme.Register(
         Name: string,
-        Colors: Palette
+        Colors: Palette,
+        BaseTheme: string?
     )
-        assert(
-            type(Name) == "string" and #Name > 0,
-            "[AstralFlow] Invalid theme name"
-        )
+        assert(IsName(Name), "[AstralFlow] Invalid theme name")
     
         assert(
             not Theme.Exists(Name),
             "[AstralFlow] Theme already exists: " .. Name
         )
     
-        assert(
-            type(Colors) == "table",
-            "[AstralFlow] Colors must be a table"
-        )
+        -- A parent must already exist. Resolve to a complete snapshot, not a
+        -- live parent reference, so inheritance cannot introduce a cycle.
+        local ParentName = if BaseTheme == nil then "Dark" else BaseTheme
+        assert(IsName(ParentName), "[AstralFlow] Invalid base theme name")
+        assert(ParentName ~= Name, "[AstralFlow] A theme cannot inherit from itself")
+        assert(Theme.Exists(ParentName), "[AstralFlow] Unknown base theme: " .. ParentName)
     
-        local Palette = Theme.Get("Dark")
-    
-        for Key, Value in pairs(Colors) do
-            assert(
-                Palette[Key] ~= nil,
-                "[AstralFlow] Unknown theme token: "
-                    .. tostring(Key)
-            )
-    
-            assert(
-                typeof(Value) == "Color3",
-                "[AstralFlow] Invalid color: " .. Key
-            )
-    
-            Palette[Key] = Value
-        end
-    
+        -- Validate and copy actual overrides into a private parent snapshot.
+        -- Publish only after every override and the complete palette are valid.
+        local Palette = Theme.Get(ParentName)
+        ValidateColors(Colors, false, Palette)
+        ValidateColors(Palette, true)
         Registry[Name] = table.freeze(Palette)
     end
     
@@ -12181,7 +12424,6 @@ __modules["Core/Theme"] = function()
         end
     
         table.sort(Names)
-    
         return Names
     end
     
@@ -12220,7 +12462,7 @@ __modules["Core/Window"] = function()
         Title: string?,
         Subtitle: string?,
         Icon: string?,
-        ToggleKey: Enum.KeyCode?,
+        ToggleKey: (Enum.KeyCode | string)?,
         Parent: Instance?,
         Size: Vector2?,
         MinSize: Vector2?,
@@ -12312,6 +12554,7 @@ __modules["Core/Window"] = function()
     	_themeName: string,
     	_palette: Theme.Palette,
     	_accentOverride: Color3?,
+    	_inheritedAccent: Color3?,
     
     	_rootStroke: UIStroke,
     	_headerBottom: Frame,
@@ -12605,11 +12848,11 @@ __modules["Core/Window"] = function()
         return self:_getHomeOption("Name")
     end
     
-    function Window:SetHomeDescription(Value: string): boolean
+    function Window:SetHomeDesc(Value: string): boolean
         return self:_setHomeOption("Desc", Value)
     end
     
-    function Window:GetHomeDescription(): string?
+    function Window:GetHomeDesc(): string?
         return self:_getHomeOption("Desc")
     end
     
@@ -12921,7 +13164,8 @@ __modules["Core/Window"] = function()
     
     	local palette = Theme.Resolve(
     		name,
-    		self._accentOverride
+    		self._accentOverride,
+    		self._inheritedAccent
     	)
     
     	self._themeName = name
@@ -12948,8 +13192,10 @@ __modules["Core/Window"] = function()
     		return
     	end
     
+    	-- Resolve and validate before changing the override or live palette.
+    	local palette = Theme.Resolve(self._themeName, accent, self._inheritedAccent)
     	self._accentOverride = accent
-    	self._palette.Accent = accent
+    	self._palette = palette
     
     	self:_applyTheme()
     end
@@ -12959,10 +13205,23 @@ __modules["Core/Window"] = function()
     		return
     	end
     
+    	local palette = Theme.Resolve(self._themeName, nil, self._inheritedAccent)
     	self._accentOverride = nil
-    	self._palette = Theme.Get(self._themeName)
+    	self._palette = palette
     
     	self:_applyTheme()
+    end
+    
+    -- Internal library hook. Record inherited state separately from the local
+    -- override so an eventual ResetAccent reveals the latest inherited value.
+    function Window:_setInheritedAccent(accent: Color3?)
+        if self.IsClosed then return end
+        local palette = Theme.Resolve(self._themeName, self._accentOverride, accent)
+        self._inheritedAccent = accent
+        if self._accentOverride == nil then
+            self._palette = palette
+            self:_applyTheme()
+        end
     end
     
     
@@ -12977,7 +13236,7 @@ __modules["Core/Window"] = function()
             function()
                 return not self.IsClosed and not self:_isModalLocked()
                     and not DialogOverlay._hasMountedModal() and not KeybindManager._isRecording()
-            end, self._savedFloatingTogglePosition)
+            end, self._savedFloatingTogglePosition, self.Root)
         self._floatingToggle = Pill
         Pill._onDestroyed = function()
             if self._floatingToggle == Pill then
@@ -13200,14 +13459,29 @@ __modules["Core/Window"] = function()
         return self:Show()
     end
     
+    -- Window toggle keys accept exact Enum.KeyCode names for concise configuration.
+    -- Normalize before the existing keyboard validation and conflict policies.
+    -- Component keybinds and the internal manager continue to use Enum.KeyCode.
+    local function ResolveToggleKey(Value: any): Enum.KeyCode?
+        if type(Value) == "string" then
+            for _, Key in Enum.KeyCode:GetEnumItems() do
+                if Key.Name == Value then
+                    return KeybindValue.ValidateKey(Key)
+                end
+            end
+            error("[AstralFlow] Unknown Window ToggleKey name: " .. Value, 2)
+        end
+        return KeybindValue.ValidateKey(Value)
+    end
+    
     -- nil clears the binding at runtime; omission in Config uses RightShift.
     function Window:GetToggleKey(): Enum.KeyCode?
         return self._toggleKey
     end
     
-    function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
+    function Window:SetToggleKey(Key: (Enum.KeyCode | string)?): boolean
         if self.IsClosed then return false end
-        local Validated = KeybindValue.ValidateKey(Key)
+        local Validated = ResolveToggleKey(Key)
         if self._toggleKey == Validated then return false end
         local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
         if not Allowed then return false end
@@ -13547,7 +13821,7 @@ __modules["Core/Window"] = function()
     
     Window.Destroy = Window.Close
     
-    function Window.new(config: Config, Notifications: NotificationAPI): WindowObject
+    function Window.new(config: Config, Notifications: NotificationAPI, InheritedAccent: Color3?): WindowObject
         config = config or {}
         local HomeSettings = HomeTab.ResolveConfig(config.Home, config.HomeTab)
         local LoadingSettings = LoadingConfiguration.Resolve(config.Loading, config.Title, config.Icon)
@@ -13558,10 +13832,10 @@ __modules["Core/Window"] = function()
         assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
     
         local FloatingSettings = FloatingToggle.ResolveConfig(config.FloatingToggle, UserInputService.TouchEnabled, config.Title, config.Icon)
-        local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
+        local ToggleKey = ResolveToggleKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
     
         local themeName = config.Theme or "Dark"
-        local palette = Theme.Resolve(themeName, config.Accent)
+        local palette = Theme.Resolve(themeName, config.Accent, InheritedAccent)
     	local requestedParent = config.Parent
     	if requestedParent == nil then
     		requestedParent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -13585,6 +13859,8 @@ __modules["Core/Window"] = function()
     	}, requestedParent) :: ScreenGui
     	local root = make("Frame", {
     		Name = "Window",
+            -- The floating toggle is a separate sibling below this subtree.
+            ZIndex = 5,
             Visible = LoadingSettings == nil,
             Interactable = LoadingSettings == nil,
     		AnchorPoint = Vector2.zero,
@@ -13761,6 +14037,7 @@ __modules["Core/Window"] = function()
     		_themeName = themeName,
     		_palette = palette,
     		_accentOverride = config.Accent,
+    		_inheritedAccent = InheritedAccent,
     
     		_rootStroke = rootStroke,
     		_headerBottom = headerBottom,
@@ -16413,6 +16690,7 @@ __modules["Home/Providers/Identity"] = function()
     -- Local identity and optional Roblox headshot. Anonymous mode does not read
     -- the local player or request a thumbnail. No third-party requests.
     local ProviderManager = __require("Home/ProviderManager")
+    local SharedLookup = __require("Home/Providers/SharedLookup")
     
     local Identity = {}
     
@@ -16421,21 +16699,44 @@ __modules["Home/Providers/Identity"] = function()
         GetThumbnail: (UserId: number) -> (string?, boolean),
     }
     
-    local function Defaults(): Dependencies
-        return {
-            GetPlayer = function()
-                return game:GetService("Players").LocalPlayer
-            end,
-            GetThumbnail = function(UserId)
-                return game:GetService("Players"):GetUserThumbnailAsync(
-                    UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
-                )
-            end,
-        }
-    end
-    
     local function NonBlank(Value: any): boolean
         return type(Value) == "string" and string.find(Value, "%S") ~= nil
+    end
+    
+    function Identity.IsImage(Value: any): boolean
+        -- Roblox returns a content URL; keep the check independent of its
+        -- particular CDN URL format. Never accept empty/invalid/control text.
+        if type(Value) ~= "string" or #Value > 2048
+            or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
+        local Ok, Length = pcall(utf8.len, Value)
+        return Ok and Length ~= nil
+    end
+    
+    -- A resolver retains at most one successful headshot, keyed by UserId.
+    -- A not-ready thumbnail or error is never cached. This seam accepts the
+    -- same tuple as Roblox's thumbnail API and returns the same tuple shape.
+    function Identity.NewLookup(Fetch: (number) -> (string?, boolean)): (number) -> (string?, boolean)
+        local Resolve = SharedLookup.new(function(UserId): string?
+            local Image, Ready = Fetch(UserId)
+            return if Ready == true and Identity.IsImage(Image) then Image else nil
+        end)
+        return function(UserId)
+            local Image = Resolve(UserId)
+            return Image, Image ~= nil
+        end
+    end
+    
+    local GetThumbnail = Identity.NewLookup(function(UserId)
+        return game:GetService("Players"):GetUserThumbnailAsync(
+            UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150
+        )
+    end)
+    
+    local function Defaults(): Dependencies
+        return {
+            GetPlayer = function() return game:GetService("Players").LocalPlayer end,
+            GetThumbnail = GetThumbnail,
+        }
     end
     
     -- Resolve synchronously before any GUI can display a name. In anonymous
@@ -16454,15 +16755,6 @@ __modules["Home/Providers/Identity"] = function()
         return if Ok and type(Name) == "string" then Name else "Player"
     end
     
-    function Identity.IsImage(Value: any): boolean
-        -- Roblox returns a content URL; keep the check independent of its
-        -- particular CDN URL format. Never accept empty/invalid/control text.
-        if type(Value) ~= "string" or #Value > 2048
-            or string.find(Value, "%S") == nil or string.find(Value, "%c") ~= nil then return false end
-        local Ok, Length = pcall(utf8.len, Value)
-        return Ok and Length ~= nil
-    end
-    
     -- Only normal, avatar-enabled Home panels start this provider. Recheck the
     -- privacy and lifecycle gates before reading the player, then before and
     -- after the yielding thumbnail call. Publishing nil retains the placeholder.
@@ -16474,7 +16766,7 @@ __modules["Home/Providers/Identity"] = function()
             return if Player then Player.UserId else nil
         end)
         if not Context.IsActive() then return end
-        if not Ok or type(UserId) ~= "number" or UserId <= 0 or UserId % 1 ~= 0 or UserId == math.huge then
+        if not Ok or not SharedLookup.IsValidId(UserId) then
             Context.Publish(nil)
             return
         end
@@ -19492,7 +19784,8 @@ __modules["Overlays/Dialog"] = function()
     		Bind(function(P)
     			Action.BackgroundColor3 = if Button.Style == "Danger" then P.Error
     				elseif Button.Style == "Primary" then P.Accent else P.Input
-    			Label.TextColor3 = if Button.Style == "Secondary" then P.Text else P.AccentText
+    			Label.TextColor3 = if Button.Style == "Secondary" then P.Text
+                    elseif Button.Style == "Danger" then Theme._resolveDangerText(P) else P.AccentText
     			ActionIcon.ImageColor3 = Label.TextColor3
     			local Disabled = Button.Disabled == true
     			if (Config.Style == "Input" or Config.Style == "Options") and Index == 2 then
@@ -22015,6 +22308,7 @@ __modules["Overlays/Popup"] = function()
     export type PopupObject = typeof(setmetatable({} :: {
         _settings: Settings,
         _palette: Theme.Palette,
+        _inheritedAccent: Color3?,
         _state: State,
         _view: PopupView?,
         _actionBusy: boolean,
@@ -22095,7 +22389,7 @@ __modules["Overlays/Popup"] = function()
         return Result
     end
     
-    function Popup.new(Config: Config?): PopupObject
+    function Popup.new(Config: Config?, InheritedAccent: Color3?): PopupObject
         assert(Config == nil or type(Config) == "table", "[AstralFlow] Popup config must be a table")
         local Input: Config = Config or {}
         local Title = if Input.Title == nil then "Popup" else Input.Title
@@ -22117,7 +22411,7 @@ __modules["Overlays/Popup"] = function()
         CheckOptionalType(Input.OnClose, "function", "OnClose")
     
         local Name = Input.Theme or "Dark"
-        local Palette = Theme.Resolve(Name, Input.Accent)
+        local Palette = Theme.Resolve(Name, Input.Accent, InheritedAccent)
         local MinSize = if Input.MinSize == nil then DEFAULT_MIN_SIZE else CheckVector(Input.MinSize, "MinSize", true)
         local MaxSize = if Input.MaxSize == nil then nil else CheckVector(Input.MaxSize, "MaxSize", true)
         assert(MaxSize == nil or Fits(MinSize, MaxSize), "[AstralFlow] Popup MaxSize must not be smaller than MinSize")
@@ -22158,6 +22452,7 @@ __modules["Overlays/Popup"] = function()
         local Self: PopupObject = setmetatable({
             _settings = Resolved,
             _palette = Palette,
+            _inheritedAccent = InheritedAccent,
             _state = "Visible" :: State,
             _view = nil,
             _actionBusy = false,
@@ -22209,6 +22504,7 @@ __modules["Overlays/Popup"] = function()
                 TextColor = Palette.Text
             elseif Button.Style == "Danger" then
                 Fill = Palette.Error
+                TextColor = Theme._resolveDangerText(Palette)
             end
             Action.Button.BackgroundColor3 = Fill
             Action.Label.TextColor3 = TextColor
@@ -22916,20 +23212,36 @@ __modules["Overlays/Popup"] = function()
         if self:IsDestroyed() or type(Name) ~= "string" or not Theme.Exists(Name) then
             return false
         end
-        self._palette = Theme.Resolve(Name, self._settings.Accent)
+        self._palette = Theme.Resolve(Name, self._settings.Accent, self._inheritedAccent)
         self._settings.Theme = Name
         Paint(self)
         return true
     end
     
-    -- Passing nil removes the override and restores the current theme's accent.
+    -- Passing nil removes the local override, revealing inherited or authored accent.
     function Popup.SetAccent(self: PopupObject, Accent: Color3?): boolean
         if self:IsDestroyed() or (Accent ~= nil and typeof(Accent) ~= "Color3") then
             return false
         end
-        self._palette = Theme.Resolve(self._settings.Theme, Accent)
+        -- Preserve the boolean failure contract, including non-finite Color3s.
+        local Ok, Palette = pcall(Theme.Resolve, self._settings.Theme, Accent, self._inheritedAccent)
+        if not Ok then return false end
+        self._palette = Palette
         self._settings.Accent = Accent
         Paint(self)
+        return true
+    end
+    
+    -- Internal library hook. A global accent never overwrites a popup's own.
+    function Popup._setInheritedAccent(self: PopupObject, Accent: Color3?): boolean
+        if self:IsDestroyed() then return false end
+        local Ok, Palette = pcall(Theme.Resolve, self._settings.Theme, self._settings.Accent, Accent)
+        if not Ok then return false end
+        self._inheritedAccent = Accent
+        if self._settings.Accent == nil then
+            self._palette = Palette
+            Paint(self)
+        end
         return true
     end
     
@@ -23018,6 +23330,33 @@ __modules["Overlays/Popup"] = function()
     return Popup
 end
 
+-- Module: Themes/AMOLED
+__modules["Themes/AMOLED"] = function()
+    
+    -- AstralFlow UI | Themes/AMOLED.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(0, 0, 0),
+        Surface = Color3.fromRGB(13, 13, 13),
+        Header = Color3.fromRGB(20, 20, 20),
+    
+        Border = Color3.fromRGB(37, 37, 37),
+    
+        Text = Color3.fromRGB(255, 255, 255),
+        Muted = Color3.fromRGB(161, 161, 170),
+    
+        Accent = Color3.fromRGB(167, 139, 250),
+        Hover = Color3.fromRGB(31, 31, 31),
+    
+        Input = Color3.fromRGB(23, 23, 23),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(250, 204, 21),
+        Error = Color3.fromRGB(248, 113, 113),
+    })
+end
+
 -- Module: Themes/Dark
 __modules["Themes/Dark"] = function()
     
@@ -23045,6 +23384,33 @@ __modules["Themes/Dark"] = function()
     })
 end
 
+-- Module: Themes/Forest
+__modules["Themes/Forest"] = function()
+    
+    -- AstralFlow UI | Themes/Forest.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(16, 28, 22),
+        Surface = Color3.fromRGB(25, 43, 33),
+        Header = Color3.fromRGB(32, 56, 42),
+    
+        Border = Color3.fromRGB(48, 75, 57),
+    
+        Text = Color3.fromRGB(236, 253, 245),
+        Muted = Color3.fromRGB(147, 181, 160),
+    
+        Accent = Color3.fromRGB(74, 222, 128),
+        Hover = Color3.fromRGB(44, 71, 55),
+    
+        Input = Color3.fromRGB(33, 57, 44),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(134, 239, 172),
+        Warning = Color3.fromRGB(252, 211, 77),
+        Error = Color3.fromRGB(253, 164, 175),
+    })
+end
+
 -- Module: Themes/Light
 __modules["Themes/Light"] = function()
     
@@ -23069,6 +23435,168 @@ __modules["Themes/Light"] = function()
         Success = Color3.fromRGB(39, 174, 96),
         Warning = Color3.fromRGB(211, 154, 0),
         Error = Color3.fromRGB(192, 57, 43),
+    })
+end
+
+-- Module: Themes/Midnight
+__modules["Themes/Midnight"] = function()
+    
+    -- AstralFlow UI | Themes/Midnight.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(13, 17, 32),
+        Surface = Color3.fromRGB(22, 29, 50),
+        Header = Color3.fromRGB(28, 36, 64),
+    
+        Border = Color3.fromRGB(41, 52, 78),
+    
+        Text = Color3.fromRGB(224, 231, 255),
+        Muted = Color3.fromRGB(146, 157, 192),
+    
+        Accent = Color3.fromRGB(129, 140, 248),
+        Hover = Color3.fromRGB(40, 54, 84),
+    
+        Input = Color3.fromRGB(32, 41, 67),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(251, 191, 36),
+        Error = Color3.fromRGB(251, 113, 133),
+    })
+end
+
+-- Module: Themes/Nord
+__modules["Themes/Nord"] = function()
+    
+    -- AstralFlow UI | Themes/Nord.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(46, 52, 64),
+        Surface = Color3.fromRGB(59, 66, 82),
+        Header = Color3.fromRGB(52, 60, 75),
+    
+        Border = Color3.fromRGB(76, 86, 106),
+    
+        Text = Color3.fromRGB(236, 239, 244),
+        Muted = Color3.fromRGB(174, 189, 206),
+    
+        Accent = Color3.fromRGB(136, 192, 208),
+        Hover = Color3.fromRGB(69, 79, 99),
+    
+        Input = Color3.fromRGB(54, 62, 78),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(163, 190, 140),
+        Warning = Color3.fromRGB(235, 203, 139),
+        Error = Color3.fromRGB(242, 156, 163),
+    })
+end
+
+-- Module: Themes/Obsidian
+__modules["Themes/Obsidian"] = function()
+    
+    -- AstralFlow UI | Themes/Obsidian.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(15, 15, 18),
+        Surface = Color3.fromRGB(23, 23, 28),
+        Header = Color3.fromRGB(28, 28, 34),
+    
+        Border = Color3.fromRGB(49, 49, 58),
+    
+        Text = Color3.fromRGB(245, 245, 250),
+        Muted = Color3.fromRGB(160, 160, 175),
+    
+        Accent = Color3.fromRGB(245, 158, 11),
+        Hover = Color3.fromRGB(44, 44, 54),
+    
+        Input = Color3.fromRGB(32, 32, 40),
+        AccentText = Color3.fromRGB(15, 15, 18),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(250, 204, 21),
+        Error = Color3.fromRGB(248, 113, 113),
+    })
+end
+
+-- Module: Themes/ObsidianCyan
+__modules["Themes/ObsidianCyan"] = function()
+    
+    -- AstralFlow UI | Themes/ObsidianCyan.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(15, 15, 18),
+        Surface = Color3.fromRGB(23, 23, 28),
+        Header = Color3.fromRGB(20, 36, 45),
+    
+        Border = Color3.fromRGB(49, 49, 58),
+    
+        Text = Color3.fromRGB(245, 245, 250),
+        Muted = Color3.fromRGB(160, 160, 175),
+    
+        Accent = Color3.fromRGB(34, 211, 238),
+        Hover = Color3.fromRGB(44, 44, 54),
+    
+        Input = Color3.fromRGB(32, 32, 40),
+        AccentText = Color3.fromRGB(15, 15, 18),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(250, 204, 21),
+        Error = Color3.fromRGB(248, 113, 113),
+    })
+end
+
+-- Module: Themes/Ocean
+__modules["Themes/Ocean"] = function()
+    
+    -- AstralFlow UI | Themes/Ocean.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(8, 27, 41),
+        Surface = Color3.fromRGB(16, 43, 60),
+        Header = Color3.fromRGB(18, 51, 72),
+    
+        Border = Color3.fromRGB(32, 69, 87),
+    
+        Text = Color3.fromRGB(224, 242, 254),
+        Muted = Color3.fromRGB(139, 174, 191),
+    
+        Accent = Color3.fromRGB(34, 211, 238),
+        Hover = Color3.fromRGB(32, 69, 87),
+    
+        Input = Color3.fromRGB(23, 55, 74),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(74, 222, 128),
+        Warning = Color3.fromRGB(251, 191, 36),
+        Error = Color3.fromRGB(251, 113, 133),
+    })
+end
+
+-- Module: Themes/Rose
+__modules["Themes/Rose"] = function()
+    
+    -- AstralFlow UI | Themes/Rose.lua
+    
+    return table.freeze({
+        Background = Color3.fromRGB(30, 19, 27),
+        Surface = Color3.fromRGB(44, 27, 40),
+        Header = Color3.fromRGB(54, 32, 49),
+    
+        Border = Color3.fromRGB(81, 48, 68),
+    
+        Text = Color3.fromRGB(252, 231, 243),
+        Muted = Color3.fromRGB(189, 160, 177),
+    
+        Accent = Color3.fromRGB(244, 114, 168),
+        Hover = Color3.fromRGB(66, 41, 59),
+    
+        Input = Color3.fromRGB(53, 35, 52),
+        AccentText = Color3.fromRGB(16, 16, 24),
+    
+        Success = Color3.fromRGB(134, 239, 172),
+        Warning = Color3.fromRGB(252, 211, 77),
+        Error = Color3.fromRGB(253, 164, 175),
     })
 end
 
@@ -24925,17 +25453,28 @@ __modules["init"] = function()
     }
     
     local GlobalThemeOverride: string? = nil
-    local GlobalAccentOverride: Color3? = nil
+    local GlobalAccentOverride: Color3? = nil -- notification-specific override
+    local LibraryAccentOverride: Color3? = nil
+    local AccentRevision = 0
+    local AppliedAccentRevision = 0
+    local ApplyingAccent = false
     local Windows: { WindowObject } = {}
     local DefaultTheme = "Dark"
+    local AppliedNotificationTheme = DefaultTheme
     local Popups = PopupManager.new()
     local GlobalNotifications = GlobalNotificationManager.new(Theme.Get(DefaultTheme))
     local DestroyingAll = false
     local DestroyGeneration = 0
     local SharedNotificationAPI: Window.NotificationAPI
     
-    local function ResolveGlobalPalette(): Palette
-        return Theme.Resolve(GlobalThemeOverride or DefaultTheme, GlobalAccentOverride)
+    local function ApplyNotificationPalette(Name: string, Palette: Palette)
+        AppliedNotificationTheme = Name
+        GlobalNotifications:SetPalette(Palette)
+    end
+    
+    local function RefreshNotificationPalette()
+        local Name = GlobalThemeOverride or DefaultTheme
+        ApplyNotificationPalette(Name, Theme.Resolve(Name, GlobalAccentOverride, LibraryAccentOverride))
     end
     
     local function RemoveWindow(Object: WindowObject)
@@ -24975,7 +25514,8 @@ __modules["init"] = function()
             NotificationManager.ResolveCapacity(RequestedCapacity)
         end
     
-        local Object = Window.new(Settings, SharedNotificationAPI)
+        local InheritedAccent = LibraryAccentOverride
+        local Object = Window.new(Settings, SharedNotificationAPI, InheritedAccent)
         if Generation ~= DestroyGeneration or DestroyingAll or Object.IsClosed then
             Object:Close()
             error("[AstralFlow] Window creation was interrupted by library cleanup", 2)
@@ -24991,6 +25531,11 @@ __modules["init"] = function()
                 Object:Close()
             end
         end)
+    
+        -- A constructor can wait for PlayerGui; reconcile a change made while it was in flight.
+        if InheritedAccent ~= LibraryAccentOverride then
+            Object:_setInheritedAccent(LibraryAccentOverride)
+        end
     
         if RequestedCapacity ~= nil then
             self:SetMaxVisibleNotifications(RequestedCapacity)
@@ -25055,7 +25600,7 @@ __modules["init"] = function()
     function Library:Notify(Config: NotificationConfig?): NotificationObject
         assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot create a notification during cleanup")
         if GlobalNotifications:GetNotificationCount() == 0 then
-            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+            RefreshNotificationPalette()
         end
         return GlobalNotifications:Notify(Config)
     end
@@ -25127,12 +25672,13 @@ __modules["init"] = function()
         end
     
         local ChangesPalette = Config.Theme ~= nil or Config.Accent ~= nil
-        local NextPalette = Theme.Resolve(NextTheme or DefaultTheme, NextAccent)
+        local NextName = NextTheme or DefaultTheme
+        local NextPalette = Theme.Resolve(NextName, NextAccent, LibraryAccentOverride)
         GlobalThemeOverride = NextTheme
         GlobalAccentOverride = NextAccent
     
         -- Recolor queued objects before a capacity increase promotes them.
-        if ChangesPalette then GlobalNotifications:SetPalette(NextPalette) end
+        if ChangesPalette then ApplyNotificationPalette(NextName, NextPalette) end
         if Config.MaxVisibleNotifications ~= nil then
             GlobalNotifications:SetMaxVisibleNotifications(NextCapacity)
         end
@@ -25150,7 +25696,7 @@ __modules["init"] = function()
         assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot configure notifications during notification cleanup")
         GlobalThemeOverride = nil
         GlobalAccentOverride = nil
-        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        RefreshNotificationPalette()
         GlobalNotifications:SetMaxVisibleNotifications(NotificationManager.ResolveCapacity(nil))
     end
     
@@ -25192,7 +25738,12 @@ __modules["init"] = function()
     
     function Library:CreatePopup(Config: PopupConfig?): PopupObject
         assert(not DestroyingAll, "[AstralFlow] Cannot create a Popup during library cleanup")
-        return Popups:Create(Config, DefaultTheme)
+        local InheritedAccent = LibraryAccentOverride
+        local Object = Popups:Create(Config, DefaultTheme, InheritedAccent)
+        if InheritedAccent ~= LibraryAccentOverride then
+            Object:_setInheritedAccent(LibraryAccentOverride)
+        end
+        return Object
     end
     
     -- Concise overlay factory; shares the existing validation, registry and cleanup.
@@ -25243,9 +25794,10 @@ __modules["init"] = function()
     
     function Library:RegisterTheme(
         Name: string,
-        Colors: Palette
+        Colors: Palette,
+        BaseTheme: string?
     )
-        Theme.Register(Name, Colors)
+        Theme.Register(Name, Colors, BaseTheme)
     end
     
     function Library:GetThemes(): { string }
@@ -25253,19 +25805,19 @@ __modules["init"] = function()
     end
     
     function Library:GetTheme(Name: string?): Palette
-        return Theme.Get(Name or DefaultTheme)
+        return Theme.Get(if Name == nil then DefaultTheme else Name)
     end
     
     function Library:SetDefaultTheme(Name: string)
         assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change theme during cleanup")
         assert(
             Theme.Exists(Name),
-            "[AstralFlow] Unknown theme: " .. Name
+            "[AstralFlow] Unknown theme: " .. tostring(Name)
         )
     
         DefaultTheme = Name
         if GlobalNotifications:GetNotificationCount() == 0 then
-            GlobalNotifications:SetPalette(ResolveGlobalPalette())
+            RefreshNotificationPalette()
         end
     end
     
@@ -25275,7 +25827,7 @@ __modules["init"] = function()
     
     function Library:SetTheme(Name: string)
         self:SetDefaultTheme(Name)
-        GlobalNotifications:SetPalette(ResolveGlobalPalette())
+        RefreshNotificationPalette()
     
         for _, Object in self:GetWindows() do
             Object:SetTheme(Name)
@@ -25283,6 +25835,72 @@ __modules["init"] = function()
         for _, Object in self:GetPopups() do
             Object:SetTheme(Name)
         end
+    end
+    
+    -- Global accent preference is separate from theme registration, local object
+    -- overrides and notification configuration. It survives DestroyAll.
+    local function SetLibraryAccent(Accent: Color3?)
+        assert(not DestroyingAll and not GlobalNotifications:IsCleaningUp(), "[AstralFlow] Cannot change accent during cleanup")
+    
+        -- Validate before publishing even when notifications are explicitly overridden.
+        Theme.Resolve(DefaultTheme, nil, Accent)
+        if LibraryAccentOverride ~= Accent then
+            local NotificationTheme = if GlobalNotifications:GetNotificationCount() > 0
+                then AppliedNotificationTheme else (GlobalThemeOverride or DefaultTheme)
+            Theme.Resolve(NotificationTheme, GlobalAccentOverride, Accent)
+            LibraryAccentOverride = Accent
+            AccentRevision += 1
+        elseif AppliedAccentRevision == AccentRevision then
+            return
+        end
+    
+        -- A synchronous UI listener can call SetAccent/ResetAccent during painting.
+        -- Publish the newest preference immediately, but let the active pass unwind.
+        -- Restart from fresh snapshots, including the object that was mid-repaint,
+        -- so a stale outer paint cannot win over a nested change.
+        if ApplyingAccent then return end
+        ApplyingAccent = true
+    
+        local Ok, Problem = pcall(function()
+            repeat
+                local Revision = AccentRevision
+                local Current = LibraryAccentOverride
+                -- Default-theme changes are future-only while the queue is active.
+                local NotificationTheme = if GlobalNotifications:GetNotificationCount() > 0
+                    then AppliedNotificationTheme else (GlobalThemeOverride or DefaultTheme)
+                local NotificationPalette = Theme.Resolve(NotificationTheme, GlobalAccentOverride, Current)
+                local CurrentWindows = Library:GetWindows()
+                local CurrentPopups = Library:GetPopups()
+    
+                ApplyNotificationPalette(NotificationTheme, NotificationPalette)
+                for _, Object in CurrentWindows do
+                    if Revision ~= AccentRevision then break end
+                    Object:_setInheritedAccent(Current)
+                end
+                for _, Object in CurrentPopups do
+                    if Revision ~= AccentRevision then break end
+                    Object:_setInheritedAccent(Current)
+                end
+    
+                if Revision == AccentRevision then AppliedAccentRevision = Revision end
+            until AppliedAccentRevision == AccentRevision
+        end)
+    
+        ApplyingAccent = false
+        if not Ok then error(Problem, 2) end
+    end
+    
+    function Library:SetAccent(Color: Color3)
+        assert(typeof(Color) == "Color3", "[AstralFlow] Accent must be a Color3")
+        SetLibraryAccent(Color)
+    end
+    
+    function Library:GetAccent(): Color3
+        return LibraryAccentOverride or Theme.Get(DefaultTheme).Accent
+    end
+    
+    function Library:ResetAccent()
+        SetLibraryAccent(nil)
     end
     
     -- Library information

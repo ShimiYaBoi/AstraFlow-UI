@@ -14,7 +14,7 @@ return function(Context)
         local P=S:CreateColorPicker(Config or {Name="Color"})
         P:Open()
         local Deadline=os.clock()+2
-        repeat task.wait() until P.Root.Panel.SaturationValue.AbsoluteSize.X>0 and P.Root.Size.Y.Offset==(if P.Description and P.Description~="" then 276 else 260) or os.clock()>=Deadline
+        repeat task.wait() until P.Root.Panel.SaturationValue.AbsoluteSize.X>0 and P.Root.Size.Y.Offset==(if P.Desc and P.Desc~="" then 276 else 260) or os.clock()>=Deadline
         return P
     end
     local function Point(P,K,X,Y)
@@ -70,3 +70,4 @@ return function(Context)
     Test("Hue preserved at black",function() local P=New(); P:SetHSV(.2,.8,0); Begin(P,"Hue",.5,.7); HSV(P,.7,.8,0); P:_endColorDrag(Owner,true); Begin(P,"SV",.8,0); HSV(P,.7,.8,1) end)
     Test("Scroll state restored",function() local P=New(); local A=P.Root.Parent; while A and not A:IsA("ScrollingFrame") do A=A.Parent end; assert(A,"No scroll ancestor"); local Before=A.ScrollingEnabled; Begin(P,"SV",.5,.5); assert(not A.ScrollingEnabled); P:_endColorDrag(Owner,true); assert(A.ScrollingEnabled==Before) end)
 end
+

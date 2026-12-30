@@ -5,7 +5,6 @@ local Runner = require(script.Parent.TestRunner).new()
 local Suites = script.Parent.Suites
 
 local Mode = "Both"
-
 local OnlySuites = {}
 
 assert(
@@ -197,6 +196,39 @@ for _, Entry in {
 	{"HomeIdentityPolicy", 25, true, true},
 	{"LoadingPublicAPI", 30, false, true},
 	{"PublicAPIRefinementIntegration", 35, false, true},
+	-- Stage 13.1 theme architecture regression
+	{"ThemeSchema", 30, true, true},
+	{"ThemeInheritance", 30, true, true},
+	{"ThemeRegistry", 30, false, true},
+
+	-- Stage 13.2 built-in theme palettes and portable integration.
+	{"BuiltInMidnightAMOLED", 30, true, true},
+	{"BuiltInNordRose", 30, true, true},
+	{"BuiltInOceanForest", 30, true, true},
+	{"BuiltInThemeIntegration", 48, false, true},
+
+	-- Stage 13.3 custom themes, Obsidian and empty-tab lifecycle.
+	{"CustomPaletteValidation", 30, false, true},
+	{"CustomThemePublicAPI", 30, false, true},
+	{"BuiltInObsidian", 30, true, true},
+	{"EmptyTabState", 30, false, true},
+
+	-- Stage 13.4: pure resolver + portable live accent management.
+	{"AccentResolution", 30, true, true},
+	{"AccentManagement", 30, false, true},
+	{"GlobalAccentManagement", 30, false, true},
+	{"AccentColorPickerIntegration", 30, false, true},
+	{"AccentEdgeCases", 30, false, true},
+
+	-- Stage 13.7: final theme integration and approved UI refinements.
+	{"WindowComponentThemeIntegration", 30, false, true},
+	{"OverlayThemeIntegration", 30, false, true},
+	{"HomeLoadingMobileThemeIntegration", 30, false, true},
+	{"FloatingToggleLayerIntegration", 10, false, true},
+	{"WindowToggleKeyString", 26, false, true},
+	{"WindowToggleKeyStringInput", 4, true, true},
+	{"CrossSystemThemeIntegration", 24, false, true},
+	{"CrossSystemThemeInput", 6, true, true},
 
 	} do
 	if #OnlySuites > 0 and not table.find(OnlySuites, Entry[1]) then continue end
@@ -237,3 +269,4 @@ assert(
 	Runner:Run(Distributions).Success,
 	"Regression failed"
 )
+

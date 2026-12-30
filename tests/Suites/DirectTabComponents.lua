@@ -69,7 +69,7 @@ return function(Context)
         assert(T:GetSectionCount()==0 and T:GetComponentCount()==1 and A.Root.Parent==T.Page)
         assert(T:GetComponent("Direct")==A and T.Page:FindFirstChild(A.Root.Name)==A.Root)
     end)
-    Test("03 | Button parity",function() Pair("Button",{Description="Test"}) end)
+    Test("03 | Button parity",function() Pair("Button",{Desc="Test"}) end)
     Test("04 | Toggle parity",function() Pair("Toggle",{Default=true},function(C) assert(C:GetValue()) end) end)
     Test("05 | Slider parity",function() Pair("Slider",{Min=0,Max=100,Default=25},function(C) assert(C:GetValue()==25) end) end)
     Test("06 | Input parity",function() Pair("Input",{Default="Input"},function(C) assert(C:GetValue()=="Input") end) end)
@@ -252,3 +252,4 @@ return function(Context)
         assert(not D:Open() and P:Select(1) and D:Open() and D:Close())
     end)
 end
+

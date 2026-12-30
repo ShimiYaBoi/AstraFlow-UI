@@ -39,7 +39,7 @@ return function(Context)
 
 	local Slider = Section:CreateSlider({
 		Name = "Test Slider",
-		Description = "Test description",
+		Desc = "Test description",
 		Icon = "gauge",
 
 		Min = 0,
@@ -310,10 +310,10 @@ return function(Context)
 			Section:GetComponent("Renamed Slider") == Slider
 		)
 
-		Slider:SetDescription("Updated description")
+		Slider:SetDesc("Updated description")
 		assert(Slider.Root.Size.Y.Offset == 86)
 
-		Slider:SetDescription(nil)
+		Slider:SetDesc(nil)
 		assert(Slider.Root.Size.Y.Offset == 70)
 
 		Slider:SetIcon("settings")
@@ -549,3 +549,4 @@ return function(Context)
 		assert(Library:GetWindowCount() == 0)
 	end)
 end
+
