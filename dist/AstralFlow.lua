@@ -392,17 +392,17 @@ __modules["Components/Button"] = function()
     local Button = {}
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         Callback: (() -> ())?,
     }
     
     export type ButtonObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         SetName: (ButtonObject, string) -> (),
-        SetDescription: (ButtonObject, string?) -> (),
+        SetDesc: (ButtonObject, string?) -> (),
         SetIcon: (ButtonObject, string?) -> (),
         SetCallback: (ButtonObject, (() -> ())?) -> (),
         Fire: (ButtonObject) -> boolean,
@@ -424,9 +424,9 @@ __modules["Components/Button"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -530,17 +530,17 @@ __modules["Components/Button"] = function()
             Active = false,
         }, TextContainer) :: TextLabel
     
-        -- Description
+        -- Desc
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 29),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -594,7 +594,7 @@ __modules["Components/Button"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         local Callback = Config.Callback
@@ -611,9 +611,9 @@ __modules["Components/Button"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local HasIcon = Icon.Visible
     
@@ -623,7 +623,7 @@ __modules["Components/Button"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else (if Compact then 48 else 42)
+                if HasDesc then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -634,15 +634,15 @@ __modules["Components/Button"] = function()
                 1, 0
             )
     
-            Title.Position = if HasDescription
+            Title.Position = if HasDesc
                 then UDim2.fromOffset(0, 10)
                 else UDim2.fromOffset(0, 0)
     
-            Title.Size = if HasDescription
+            Title.Size = if HasDesc
                 then UDim2.new(1, 0, 0, 18)
                 else UDim2.fromScale(1, 1)
     
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Visual state management
@@ -699,7 +699,7 @@ __modules["Components/Button"] = function()
                     else Colors.Muted,
             })
     
-            Apply(Description, {
+            Apply(Desc, {
                 TextColor3 = Colors.Muted,
                 TextTransparency = if Enabled
                     then 0
@@ -739,17 +739,17 @@ __modules["Components/Button"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
     
             assert(
                 Value == nil or type(Value) == "string",
-                "[AstralFlow] Description must be a string"
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = Value
+            self.Desc = Value
     
-            Description.Text = Value or ""
+            Desc.Text = Value or ""
     
             UpdateLayout()
         end
@@ -915,7 +915,7 @@ __modules["Components/Button"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateVisual(false)
     
@@ -944,7 +944,7 @@ __modules["Components/ColorPicker"] = function()
     local InteractionManager=__require("Core/InteractionManager")
     export type Config = ValueModel.Config
     export type ColorPickerObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         GetValue: (ColorPickerObject) -> Color3,
         GetDefault: (ColorPickerObject) -> Color3,
@@ -961,7 +961,7 @@ __modules["Components/ColorPicker"] = function()
         Toggle: (ColorPickerObject) -> boolean,
         IsOpen: (ColorPickerObject) -> boolean,
         SetName: (ColorPickerObject, string) -> (),
-        SetDescription: (ColorPickerObject, string?) -> (),
+        SetDesc: (ColorPickerObject, string?) -> (),
         SetIcon: (ColorPickerObject, string?) -> (),
         SetCallback: (ColorPickerObject, ValueModel.Callback?) -> (),
     }
@@ -990,9 +990,9 @@ __modules["Components/ColorPicker"] = function()
         Title.Font=Enum.Font.GothamMedium
         Title.TextSize=13
         Title.TextXAlignment=Enum.TextXAlignment.Left
-        local Description=Text(Header,"Description",Config.Description or "",UDim2.fromOffset(12,29),UDim2.new(1,-104,0,18))
-        Description.TextSize=11
-        Description.TextXAlignment=Enum.TextXAlignment.Left
+        local Desc=Text(Header,"Desc",Config.Desc or "",UDim2.fromOffset(12,29),UDim2.new(1,-104,0,18))
+        Desc.TextSize=11
+        Desc.TextXAlignment=Enum.TextXAlignment.Left
         local Preview=UI.Create("Frame",{Name="Preview",Position=UDim2.new(1,-72,0.5,-13),
             Size=UDim2.fromOffset(42,26),BorderSizePixel=0},Header) :: Frame
         UI.Corner(Preview,5)
@@ -1057,7 +1057,7 @@ __modules["Components/ColorPicker"] = function()
             BorderSizePixel=0,AutoButtonColor=false},Panel) :: TextButton
         UI.Corner(Reset,5)
         local Object=BaseComponent.new(Config,"ColorPicker",Root,Palette) :: any
-        Object.Description=Config.Description
+        Object.Desc=Config.Desc
         Object.Icon=Config.Icon
         local Opened=false
         local Editing: TextBox?=nil
@@ -1090,8 +1090,8 @@ __modules["Components/ColorPicker"] = function()
         local CompactHost = UI.CompactHost(Parent)
         local function Layout(Animated: boolean)
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
-            local HasDescription=Object.Description~=nil and Object.Description~=""
-            HeaderHeight=if HasDescription then 58 else (if Compact then 48 else 42)
+            local HasDesc=Object.Desc~=nil and Object.Desc~=""
+            HeaderHeight=if HasDesc then 58 else (if Compact then 48 else 42)
             local PanelHeight=if Compact then 254 else PANEL_HEIGHT
             Panel.Size=UDim2.new(1,0,0,PanelHeight)
             SV.Size=UDim2.new(1,if Compact then -76 else -52,0,132)
@@ -1105,11 +1105,11 @@ __modules["Components/ColorPicker"] = function()
             Header.Size=UDim2.new(1,0,0,HeaderHeight)
             Panel.Position=UDim2.fromOffset(0,HeaderHeight)
             local Left=if Icon.Visible then 38 else 12
-            Title.Position=UDim2.fromOffset(Left,if HasDescription then 10 else 0)
-            Title.Size=UDim2.new(1,-Left-82,0,if HasDescription then 18 else HeaderHeight)
-            Description.Position=UDim2.fromOffset(Left,29)
-            Description.Size=UDim2.new(1,-Left-82,0,18)
-            Description.Visible=HasDescription
+            Title.Position=UDim2.fromOffset(Left,if HasDesc then 10 else 0)
+            Title.Size=UDim2.new(1,-Left-82,0,if HasDesc then 18 else HeaderHeight)
+            Desc.Position=UDim2.fromOffset(Left,29)
+            Desc.Size=UDim2.new(1,-Left-82,0,18)
+            Desc.Visible=HasDesc
             local Size=UDim2.new(1,0,0,HeaderHeight+(if Opened then PanelHeight else 0))
             Animation.Cancel(Root)
             if Animated then Animation.Play(Root,{Size=Size},"Normal") else Root.Size=Size end
@@ -1139,7 +1139,7 @@ __modules["Components/ColorPicker"] = function()
             Stroke.Color=C.Border
             PreviewStroke.Color=C.Border
             Title.TextColor3=if Enabled then C.Text else C.Muted
-            Description.TextColor3=C.Muted
+            Desc.TextColor3=C.Muted
             Icon.ImageColor3=if Enabled then C.Accent else C.Muted
             Arrow.ImageColor3=C.Muted
             Divider.BackgroundColor3=C.Border
@@ -1288,10 +1288,10 @@ __modules["Components/ColorPicker"] = function()
             assert(type(Name)=="string" and #Name>0,"[AstralFlow] Invalid name")
             self.Name=Name; Root.Name=Name.."ColorPicker"; Title.Text=Name
         end
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
-            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
-            self.Description=Value; Description.Text=Value or ""; Layout(false)
+            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid Desc")
+            self.Desc=Value; Desc.Text=Value or ""; Layout(false)
         end
         function Object:SetIcon(Value: string?)
             if self:IsDestroyed() then return end
@@ -1807,7 +1807,7 @@ __modules["Components/Dropdown"] = function()
     export type Value = string | {string} | nil
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         Options: {string}?,
@@ -1824,7 +1824,7 @@ __modules["Components/Dropdown"] = function()
     }
     
     export type DropdownObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (DropdownObject) -> Value,
@@ -1849,7 +1849,7 @@ __modules["Components/Dropdown"] = function()
         SetPlaceholder: (DropdownObject, string) -> (),
     
         SetName: (DropdownObject, string) -> (),
-        SetDescription: (DropdownObject, string?) -> (),
+        SetDesc: (DropdownObject, string?) -> (),
         SetIcon: (DropdownObject, string?) -> (),
         SetCallback: (DropdownObject, ((Value) -> ())?) -> (),
     }
@@ -2021,7 +2021,7 @@ __modules["Components/Dropdown"] = function()
         )
     
         for _, Key in {
-            "Description",
+            "Desc",
             "Icon",
             "Placeholder",
         } do
@@ -2174,15 +2174,15 @@ __modules["Components/Dropdown"] = function()
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 19),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -2420,7 +2420,7 @@ __modules["Components/Dropdown"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Selection helpers
@@ -2498,9 +2498,9 @@ __modules["Components/Dropdown"] = function()
             Title.TextColor3 =
                 if Enabled then Colors.Text else Colors.Muted
     
-            Description.TextColor3 = Colors.Muted
+            Desc.TextColor3 = Colors.Muted
     
-            Description.TextTransparency =
+            Desc.TextTransparency =
                 if Enabled then 0 else 0.35
     
             Icon.ImageColor3 =
@@ -2552,12 +2552,12 @@ __modules["Components/Dropdown"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local BaseHeight =
-                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
+                (if HasDesc then 92 else 76) + (if Compact then 12 else 0)
     
             local TextOffset =
                 if Icon.Visible then 38 else 12
@@ -2568,7 +2568,7 @@ __modules["Components/Dropdown"] = function()
             TextContainer.Size =
                 UDim2.new(1, -TextOffset - 12, 0, 36)
     
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
     
             local FieldHeight = if Compact then 44 else 32
             local OptionHeight = if Compact then 44 else OPTION_HEIGHT
@@ -3167,21 +3167,21 @@ __modules["Components/Dropdown"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text =
-                NewDescription or ""
+            Desc.Text =
+                NewDesc or ""
     
             UpdateLayout()
         end
@@ -3390,7 +3390,7 @@ __modules["Components/Dropdown"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         RebuildRows()
     
@@ -3426,7 +3426,7 @@ __modules["Components/Input"] = function()
         "Submit" | "FocusLost" | "Changed"
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         Default: string?,
@@ -3442,7 +3442,7 @@ __modules["Components/Input"] = function()
     }
     
     export type InputObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (InputObject) -> string,
@@ -3459,7 +3459,7 @@ __modules["Components/Input"] = function()
         SetMaxLength: (InputObject, number?) -> (),
     
         SetName: (InputObject, string) -> (),
-        SetDescription: (InputObject, string?) -> (),
+        SetDesc: (InputObject, string?) -> (),
         SetIcon: (InputObject, string?) -> (),
         SetCallback: (InputObject, ((string) -> ())?) -> (),
     }
@@ -3558,9 +3558,9 @@ __modules["Components/Input"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -3720,15 +3720,15 @@ __modules["Components/Input"] = function()
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 19),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -3799,7 +3799,7 @@ __modules["Components/Input"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Layout management
@@ -3809,9 +3809,9 @@ __modules["Components/Input"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local TextOffset = if Icon.Visible
                 then 38
@@ -3819,7 +3819,7 @@ __modules["Components/Input"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                (if HasDescription then 92 else 76) + (if Compact then 12 else 0)
+                (if HasDesc then 92 else 76) + (if Compact then 12 else 0)
             )
     
             TextContainer.Position =
@@ -3831,7 +3831,7 @@ __modules["Components/Input"] = function()
             )
     
             Field.Size = UDim2.new(1, -24, 0, if Compact then 44 else 32)
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Appearance management
@@ -3855,9 +3855,9 @@ __modules["Components/Input"] = function()
             Title.TextColor3 =
                 if Enabled then Colors.Text else Colors.Muted
     
-            Description.TextColor3 = Colors.Muted
+            Desc.TextColor3 = Colors.Muted
     
-            Description.TextTransparency =
+            Desc.TextTransparency =
                 if Enabled then 0 else 0.35
     
             Icon.ImageColor3 =
@@ -4128,20 +4128,20 @@ __modules["Components/Input"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text = NewDescription or ""
+            Desc.Text = NewDesc or ""
     
             UpdateLayout()
         end
@@ -4387,7 +4387,7 @@ __modules["Components/Input"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateColors()
     
@@ -4418,7 +4418,7 @@ __modules["Components/Keybind"] = function()
     export type Config = ValueModel.Config
     export type Key = ValueModel.Key
     export type KeybindObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         GetValue: (KeybindObject) -> Key?,
         GetDefault: (KeybindObject) -> Key?,
@@ -4431,7 +4431,7 @@ __modules["Components/Keybind"] = function()
         CancelRecording: (KeybindObject) -> boolean,
         IsRecording: (KeybindObject) -> boolean,
         SetName: (KeybindObject, string) -> (),
-        SetDescription: (KeybindObject, string?) -> (),
+        SetDesc: (KeybindObject, string?) -> (),
         SetIcon: (KeybindObject, string?) -> (),
         SetCallback: (KeybindObject, ValueModel.ActivationCallback?) -> (),
         SetOnChanged: (KeybindObject, ValueModel.ChangedCallback?) -> (),
@@ -4485,10 +4485,10 @@ __modules["Components/Keybind"] = function()
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
         }, TextContainer) :: TextLabel
-        local Description = UI.Create("TextLabel", {
-            Name = "Description", Position = UDim2.fromOffset(0, 29),
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc", Position = UDim2.fromOffset(0, 29),
             Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1,
-            Text = Config.Description or "", TextColor3 = Palette.Muted,
+            Text = Config.Desc or "", TextColor3 = Palette.Muted,
             TextSize = 11, Font = Enum.Font.Gotham,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd, Active = false,
@@ -4504,7 +4504,7 @@ __modules["Components/Keybind"] = function()
         UI.Corner(Display, 6)
         local DisplayStroke = UI.Stroke(Display, Palette.Border, 1, 0.15)
         local Object = BaseComponent.new(Config, "Keybind", Root, Palette) :: any
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         local Recording = false
@@ -4534,15 +4534,15 @@ __modules["Components/Keybind"] = function()
         local function UpdateLayout()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
-            local HasDescription = Object.Description ~= nil and Object.Description ~= ""
+            local HasDesc = Object.Desc ~= nil and Object.Desc ~= ""
             local Left = if Icon.Visible then 38 else 12
-            Root.Size = UDim2.new(1, 0, 0, if HasDescription then 58 else (if Compact then 48 else 42))
+            Root.Size = UDim2.new(1, 0, 0, if HasDesc then 58 else (if Compact then 48 else 42))
             Display.Size = UDim2.fromOffset(124, if Compact then 36 else 28)
             TextContainer.Position = UDim2.fromOffset(Left, 0)
             TextContainer.Size = UDim2.new(1, -Left - 148, 1, 0)
-            Title.Position = UDim2.fromOffset(0, if HasDescription then 10 else 0)
-            Title.Size = if HasDescription then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
-            Description.Visible = HasDescription
+            Title.Position = UDim2.fromOffset(0, if HasDesc then 10 else 0)
+            Title.Size = if HasDesc then UDim2.new(1, 0, 0, 18) else UDim2.fromScale(1, 1)
+            Desc.Visible = HasDesc
         end
         local function Update(Animated: boolean)
             if Object:IsDestroyed() then return end
@@ -4554,7 +4554,7 @@ __modules["Components/Keybind"] = function()
             Apply(Root, {BackgroundColor3 = if Enabled and Hovered then Colors.Hover else Colors.Input}, Animated)
             Apply(Stroke, {Color = if Rejected then Colors.Error elseif Enabled and (Hovered or Recording) then Colors.Accent:Lerp(Colors.Border, 0.45) else Colors.Border}, Animated)
             Apply(Title, {TextColor3 = if Enabled then Colors.Text else Colors.Muted}, Animated)
-            Apply(Description, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
+            Apply(Desc, {TextColor3 = Colors.Muted, TextTransparency = if Enabled then 0 else 0.35}, Animated)
             Apply(Icon, {ImageColor3 = if Rejected then Colors.Error elseif Enabled then Colors.Accent else Colors.Muted}, Animated)
             Apply(Display, {
                 BackgroundColor3 = if Rejected then Colors.Error:Lerp(Colors.Surface, 0.85) elseif Recording then Colors.Accent:Lerp(Colors.Surface, 0.75) else Colors.Surface,
@@ -4653,11 +4653,11 @@ __modules["Components/Keybind"] = function()
             Root.Name = Name .. "Keybind"
             Title.Text = Name
         end
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
-            assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid description")
-            self.Description = Value
-            Description.Text = Value or ""
+            assert(Value == nil or type(Value) == "string", "[AstralFlow] Invalid Desc")
+            self.Desc = Value
+            Desc.Text = Value or ""
             UpdateLayout()
         end
         function Object:SetIcon(Value: string?)
@@ -5510,7 +5510,7 @@ __modules["Components/ProgressBar"] = function()
     local ProgressBar={}
     export type Config=ValueModel.Config
     export type ProgressBarObject=BaseComponent.ComponentObject & {
-        Description: string?, Icon: string?,
+        Desc: string?, Icon: string?,
         GetValue: (ProgressBarObject)->number,
         GetDefault: (ProgressBarObject)->number,
         SetValue: (ProgressBarObject,number,boolean?)->boolean,
@@ -5536,7 +5536,7 @@ __modules["Components/ProgressBar"] = function()
         SetIndeterminate: (ProgressBarObject,boolean)->(),
         IsIndeterminate: (ProgressBarObject)->boolean,
         SetName: (ProgressBarObject,string)->(),
-        SetDescription: (ProgressBarObject,string?)->(),
+        SetDesc: (ProgressBarObject,string?)->(),
         SetIcon: (ProgressBarObject,string?)->(),
         SetCallback: (ProgressBarObject,ValueModel.Callback?)->(),
     }
@@ -5556,8 +5556,8 @@ __modules["Components/ProgressBar"] = function()
             Size=UDim2.new(1,-100,0,20),Text=Config.Name,Font=Enum.Font.GothamMedium,
             TextSize=13,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
             BackgroundTransparency=1},Root) :: TextLabel
-        local Description=UI.Create("TextLabel",{Name="Description",Position=UDim2.fromOffset(12,29),
-            Size=UDim2.new(1,-100,0,18),Text=Config.Description or "",Font=Enum.Font.Gotham,
+        local Desc=UI.Create("TextLabel",{Name="Desc",Position=UDim2.fromOffset(12,29),
+            Size=UDim2.new(1,-100,0,18),Text=Config.Desc or "",Font=Enum.Font.Gotham,
             TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,
             BackgroundTransparency=1},Root) :: TextLabel
         local Display=UI.Create("TextLabel",{Name="Display",AnchorPoint=Vector2.new(1,0),
@@ -5577,7 +5577,7 @@ __modules["Components/ProgressBar"] = function()
             BorderSizePixel=0,Visible=false,Active=false},Track) :: Frame
         UI.Corner(Segment,4)
         local Object=BaseComponent.new(Config,"ProgressBar",Root,Palette) :: any
-        Object.Description=Config.Description
+        Object.Desc=Config.Desc
         Object.Icon=Config.Icon
         local Animated=Config.Animated~=false
         local Duration=Config.AnimationDuration or .25
@@ -5596,14 +5596,14 @@ __modules["Components/ProgressBar"] = function()
             return Animated and Duration>0 and Object:IsEnabled() and VisibleInTree()
         end
         local function Layout()
-            local HasDescription=Object.Description~=nil and Object.Description~=""
+            local HasDesc=Object.Desc~=nil and Object.Desc~=""
             local Left=if Icon.Visible then 38 else 12
-            Root.Size=UDim2.new(1,0,0,if HasDescription then 78 else 60)
+            Root.Size=UDim2.new(1,0,0,if HasDesc then 78 else 60)
             Title.Position=UDim2.fromOffset(Left,10)
             Title.Size=if Model:GetDisplayMode()=="None" then UDim2.new(1,-Left-12,0,20) else UDim2.new(.65,-Left-18,0,20)
-            Description.Position=UDim2.fromOffset(Left,29)
-            Description.Size=UDim2.new(1,-Left-12,0,18)
-            Description.Visible=HasDescription
+            Desc.Position=UDim2.fromOffset(Left,29)
+            Desc.Size=UDim2.new(1,-Left-12,0,18)
+            Desc.Visible=HasDesc
         end
         local function RefreshDisplay()
             Display.Text=if Indeterminate and Model:GetDisplayMode()~="None" then "Loading..." else Model:GetDisplayText()
@@ -5648,7 +5648,7 @@ __modules["Components/ProgressBar"] = function()
             Root.BackgroundColor3=C.Input
             Stroke.Color=C.Border
             Title.TextColor3=if Enabled then C.Text else C.Muted
-            Description.TextColor3=C.Muted
+            Desc.TextColor3=C.Muted
             local Effective=CustomColor or C.Accent
             Icon.ImageColor3=if Enabled then Effective else C.Muted
             Display.TextColor3=if Enabled then Effective else C.Muted
@@ -5740,10 +5740,10 @@ __modules["Components/ProgressBar"] = function()
             assert(type(Value)=="string" and #Value>0,"[AstralFlow] Invalid name")
             self.Name=Value; Root.Name=Value.."ProgressBar"; Title.Text=Value
         end
-        function Object:SetDescription(Value: string?)
+        function Object:SetDesc(Value: string?)
             if self:IsDestroyed() then return end
-            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid description")
-            self.Description=Value; Description.Text=Value or ""; Layout()
+            assert(Value==nil or type(Value)=="string","[AstralFlow] Invalid Desc")
+            self.Desc=Value; Desc.Text=Value or ""; Layout()
         end
         function Object:SetIcon(Value: string?)
             if self:IsDestroyed() then return end
@@ -5819,7 +5819,7 @@ __modules["Components/Slider"] = function()
     local Slider = {}
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         Min: number?,
@@ -5833,7 +5833,7 @@ __modules["Components/Slider"] = function()
     }
     
     export type SliderObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (SliderObject) -> number,
@@ -5848,7 +5848,7 @@ __modules["Components/Slider"] = function()
         SetSuffix: (SliderObject, string) -> (),
     
         SetName: (SliderObject, string) -> (),
-        SetDescription: (SliderObject, string?) -> (),
+        SetDesc: (SliderObject, string?) -> (),
         SetIcon: (SliderObject, string?) -> (),
         SetCallback: (SliderObject, ((number) -> ())?) -> (),
     }
@@ -5959,9 +5959,9 @@ __modules["Components/Slider"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -6073,7 +6073,7 @@ __modules["Components/Slider"] = function()
             Active = false,
         }, Root) :: ImageLabel
     
-        -- Title and description
+        -- Title and Desc
     
         local TextContainer = UI.Create("Frame", {
             Name = "TextContainer",
@@ -6102,15 +6102,15 @@ __modules["Components/Slider"] = function()
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 19),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -6283,7 +6283,7 @@ __modules["Components/Slider"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Layout
@@ -6293,9 +6293,9 @@ __modules["Components/Slider"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local TextOffset = if Icon.Visible
                 then 38
@@ -6303,7 +6303,7 @@ __modules["Components/Slider"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                (if HasDescription then 86 else 70) + (if Compact then 38 else 0)
+                (if HasDesc then 86 else 70) + (if Compact then 38 else 0)
             )
     
             TextContainer.Position =
@@ -6318,7 +6318,7 @@ __modules["Components/Slider"] = function()
             ValueLabel.Size = UDim2.fromOffset(70, if Compact then 34 else 22)
             Track.Size = UDim2.new(1, -14, 0, if Compact then 8 else 6)
             Knob.Size = UDim2.fromOffset(if Compact then 20 else 14, if Compact then 20 else 14)
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Number formatting
@@ -6376,9 +6376,9 @@ __modules["Components/Slider"] = function()
                 then Colors.Text
                 else Colors.Muted
     
-            Description.TextColor3 = Colors.Muted
+            Desc.TextColor3 = Colors.Muted
     
-            Description.TextTransparency = if Enabled
+            Desc.TextTransparency = if Enabled
                 then 0
                 else 0.35
     
@@ -6528,20 +6528,20 @@ __modules["Components/Slider"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text = NewDescription or ""
+            Desc.Text = NewDesc or ""
     
             UpdateLayout()
         end
@@ -6850,7 +6850,7 @@ __modules["Components/Slider"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateColors()
         UpdateValueVisual()
@@ -6879,14 +6879,14 @@ __modules["Components/Toggle"] = function()
     local Toggle = {}
     
     export type Config = BaseComponent.Config & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
         Default: boolean?,
         Callback: ((boolean) -> ())?,
     }
     
     export type ToggleObject = BaseComponent.ComponentObject & {
-        Description: string?,
+        Desc: string?,
         Icon: string?,
     
         GetValue: (ToggleObject) -> boolean,
@@ -6894,7 +6894,7 @@ __modules["Components/Toggle"] = function()
         Toggle: (ToggleObject, boolean?) -> boolean,
     
         SetName: (ToggleObject, string) -> (),
-        SetDescription: (ToggleObject, string?) -> (),
+        SetDesc: (ToggleObject, string?) -> (),
         SetIcon: (ToggleObject, string?) -> (),
         SetCallback: (ToggleObject, ((boolean) -> ())?) -> (),
     }
@@ -6915,9 +6915,9 @@ __modules["Components/Toggle"] = function()
         )
     
         assert(
-            Config.Description == nil
-                or type(Config.Description) == "string",
-            "[AstralFlow] Description must be a string"
+            Config.Desc == nil
+                or type(Config.Desc) == "string",
+            "[AstralFlow] Desc must be a string"
         )
     
         assert(
@@ -7027,15 +7027,15 @@ __modules["Components/Toggle"] = function()
             Active = false,
         }, TextContainer) :: TextLabel
     
-        local Description = UI.Create("TextLabel", {
-            Name = "Description",
+        local Desc = UI.Create("TextLabel", {
+            Name = "Desc",
     
             Position = UDim2.fromOffset(0, 29),
             Size = UDim2.new(1, 0, 0, 16),
     
             BackgroundTransparency = 1,
     
-            Text = Config.Description or "",
+            Text = Config.Desc or "",
             TextColor3 = Palette.Muted,
             TextSize = 11,
     
@@ -7091,7 +7091,7 @@ __modules["Components/Toggle"] = function()
             Palette
         ) :: any
     
-        Object.Description = Config.Description
+        Object.Desc = Config.Desc
         Object.Icon = Config.Icon
     
         -- Private state
@@ -7107,9 +7107,9 @@ __modules["Components/Toggle"] = function()
             local Compact = CompactHost ~= nil and CompactHost:GetAttribute("AstralFlowCompact") == true
             if Object:IsDestroyed() then return end
     
-            local HasDescription =
-                Object.Description ~= nil
-                and Object.Description ~= ""
+            local HasDesc =
+                Object.Desc ~= nil
+                and Object.Desc ~= ""
     
             local TextOffset = if Icon.Visible
                 then 38
@@ -7117,7 +7117,7 @@ __modules["Components/Toggle"] = function()
     
             Root.Size = UDim2.new(
                 1, 0, 0,
-                if HasDescription then 58 else (if Compact then 48 else 42)
+                if HasDesc then 58 else (if Compact then 48 else 42)
             )
     
             TextContainer.Position =
@@ -7128,15 +7128,15 @@ __modules["Components/Toggle"] = function()
                 1, 0
             )
     
-            Title.Position = if HasDescription
+            Title.Position = if HasDesc
                 then UDim2.fromOffset(0, 10)
                 else UDim2.fromOffset(0, 0)
     
-            Title.Size = if HasDescription
+            Title.Size = if HasDesc
                 then UDim2.new(1, 0, 0, 18)
                 else UDim2.fromScale(1, 1)
     
-            Description.Visible = HasDescription
+            Desc.Visible = HasDesc
         end
     
         -- Animation helper
@@ -7187,7 +7187,7 @@ __modules["Components/Toggle"] = function()
                     else Colors.Muted,
             }, Animated)
     
-            Apply(Description, {
+            Apply(Desc, {
                 TextColor3 = Colors.Muted,
     
                 TextTransparency = if Enabled
@@ -7317,20 +7317,20 @@ __modules["Components/Toggle"] = function()
             Title.Text = Name
         end
     
-        function Object:SetDescription(
-            NewDescription: string?
+        function Object:SetDesc(
+            NewDesc: string?
         )
             if self:IsDestroyed() then return end
     
             assert(
-                NewDescription == nil
-                    or type(NewDescription) == "string",
-                "[AstralFlow] Description must be a string"
+                NewDesc == nil
+                    or type(NewDesc) == "string",
+                "[AstralFlow] Desc must be a string"
             )
     
-            self.Description = NewDescription
+            self.Desc = NewDesc
     
-            Description.Text = NewDescription or ""
+            Desc.Text = NewDesc or ""
     
             UpdateLayout()
         end
@@ -7448,7 +7448,7 @@ __modules["Components/Toggle"] = function()
             end))
         end
         Object:SetIcon(Config.Icon)
-        Object:SetDescription(Config.Description)
+        Object:SetDesc(Config.Desc)
     
         UpdateRow(false)
         UpdateSwitch(false)
@@ -7805,6 +7805,7 @@ __modules["Core/FloatingToggle"] = function()
         _destroyed: boolean,
         _onDestroyed: (() -> ())?,
         _host: ScreenGui,
+        _ownerRoot: GuiObject?,
         _connections: {RBXScriptConnection},
         _onToggle: () -> (),
         _canToggle: () -> boolean,
@@ -7866,7 +7867,7 @@ __modules["Core/FloatingToggle"] = function()
     end
     
     function FloatingToggle.new(Parent: ScreenGui, Settings: Settings, Palette: Theme.Palette,
-        OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?): FloatingToggleObject
+        OnToggle: () -> (), CanToggle: () -> boolean, PreferredPosition: Vector2?, OwnerRoot: GuiObject?): FloatingToggleObject
         local Root = UI.Create("TextButton", {
             Name = "FloatingToggle",
             AnchorPoint = Vector2.new(1, .5),
@@ -7879,7 +7880,8 @@ __modules["Core/FloatingToggle"] = function()
             Active = true,
             Interactable = true,
             Selectable = false,
-            ZIndex = 30,
+            -- Keep this whole sibling subtree below the owning window.
+            ZIndex = 1,
             ClipsDescendants = true,
         }, Parent) :: TextButton
         UI.Corner(Root, 22)
@@ -7892,7 +7894,7 @@ __modules["Core/FloatingToggle"] = function()
             Size = UDim2.fromOffset(28, 28),
             BorderSizePixel = 0,
             Active = false,
-            ZIndex = 31,
+            ZIndex = 2,
         }, Root) :: Frame
         UI.Corner(Badge, 14)
     
@@ -7909,7 +7911,7 @@ __modules["Core/FloatingToggle"] = function()
             Visible = Data ~= nil,
             ScaleType = Enum.ScaleType.Fit,
             Active = false,
-            ZIndex = 32,
+            ZIndex = 3,
         }, Badge) :: ImageLabel
     
         local Label = UI.Create("TextLabel", {
@@ -7923,7 +7925,7 @@ __modules["Core/FloatingToggle"] = function()
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Active = false,
-            ZIndex = 31,
+            ZIndex = 2,
         }, Root) :: TextLabel
     
         -- Put a dedicated transparent target above every decorative child.
@@ -7938,7 +7940,7 @@ __modules["Core/FloatingToggle"] = function()
             Active = true,
             Interactable = true,
             Selectable = false,
-            ZIndex = 33,
+            ZIndex = 4,
         }, Root) :: TextButton
     
         local Self = setmetatable({
@@ -7953,6 +7955,7 @@ __modules["Core/FloatingToggle"] = function()
             _destroyed = false,
             _onDestroyed = nil :: (() -> ())?,
             _host = Parent,
+            _ownerRoot = OwnerRoot,
             _connections = {} :: {RBXScriptConnection},
             _onToggle = OnToggle,
             _canToggle = CanToggle,
@@ -8162,11 +8165,30 @@ __modules["Core/FloatingToggle"] = function()
         return self:_endGesture(Input, MouseRelease, self:_inputPoint(Input))
     end
     
+    -- A covered pill must not receive a new press through its own window,
+    -- even if a lower GuiObject's input event is delivered. Let existing
+    -- drags finish normally so they can be moved under the window.
+    function FloatingToggle:_isCoveredAt(Position: Vector2): boolean
+        local Owner = self._ownerRoot
+        if not Owner or Owner.Parent ~= self._host or not Owner.Visible or not self._host.Enabled then
+            return false
+        end
+        local TopLeft, Size = Owner.AbsolutePosition, Owner.AbsoluteSize
+        return Size.X > 0 and Size.Y > 0
+            and Position.X >= TopLeft.X and Position.X < TopLeft.X + Size.X
+            and Position.Y >= TopLeft.Y and Position.Y < TopLeft.Y + Size.Y
+    end
+    
+    function FloatingToggle:_beginUncoveredInput(Input: InputObject): boolean
+        if self:_isCoveredAt(Point(Input)) then return false end
+        return self:_beginInput(Input)
+    end
+    
     function FloatingToggle:_bindInput()
         local function Connect(Signal: RBXScriptSignal, Callback: (...any) -> ())
             table.insert(self._connections, Signal:Connect(Callback))
         end
-        Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginInput(Input) end)
+        Connect(self._hitbox.InputBegan, function(Input: InputObject) self:_beginUncoveredInput(Input) end)
         Connect(UserInputService.InputChanged, function(Input: InputObject) self:_moveInput(Input) end)
         Connect(UserInputService.InputEnded, function(Input: InputObject) self:_endInput(Input) end)
         Connect(self._host:GetPropertyChangedSignal("AbsoluteSize"), function() self:_refitViewport() end)
@@ -8241,6 +8263,7 @@ __modules["Core/FloatingToggle"] = function()
         for _, Connection in self._connections do Connection:Disconnect() end
         table.clear(self._connections)
         LayoutManager.Unregister(self)
+        self._ownerRoot = nil
         local OnDestroyed = self._onDestroyed
         self._onDestroyed = nil
         if OnDestroyed then OnDestroyed() end
@@ -12439,7 +12462,7 @@ __modules["Core/Window"] = function()
         Title: string?,
         Subtitle: string?,
         Icon: string?,
-        ToggleKey: Enum.KeyCode?,
+        ToggleKey: (Enum.KeyCode | string)?,
         Parent: Instance?,
         Size: Vector2?,
         MinSize: Vector2?,
@@ -12825,11 +12848,11 @@ __modules["Core/Window"] = function()
         return self:_getHomeOption("Name")
     end
     
-    function Window:SetHomeDescription(Value: string): boolean
+    function Window:SetHomeDesc(Value: string): boolean
         return self:_setHomeOption("Desc", Value)
     end
     
-    function Window:GetHomeDescription(): string?
+    function Window:GetHomeDesc(): string?
         return self:_getHomeOption("Desc")
     end
     
@@ -13213,7 +13236,7 @@ __modules["Core/Window"] = function()
             function()
                 return not self.IsClosed and not self:_isModalLocked()
                     and not DialogOverlay._hasMountedModal() and not KeybindManager._isRecording()
-            end, self._savedFloatingTogglePosition)
+            end, self._savedFloatingTogglePosition, self.Root)
         self._floatingToggle = Pill
         Pill._onDestroyed = function()
             if self._floatingToggle == Pill then
@@ -13436,14 +13459,29 @@ __modules["Core/Window"] = function()
         return self:Show()
     end
     
+    -- Window toggle keys accept exact Enum.KeyCode names for concise configuration.
+    -- Normalize before the existing keyboard validation and conflict policies.
+    -- Component keybinds and the internal manager continue to use Enum.KeyCode.
+    local function ResolveToggleKey(Value: any): Enum.KeyCode?
+        if type(Value) == "string" then
+            for _, Key in Enum.KeyCode:GetEnumItems() do
+                if Key.Name == Value then
+                    return KeybindValue.ValidateKey(Key)
+                end
+            end
+            error("[AstralFlow] Unknown Window ToggleKey name: " .. Value, 2)
+        end
+        return KeybindValue.ValidateKey(Value)
+    end
+    
     -- nil clears the binding at runtime; omission in Config uses RightShift.
     function Window:GetToggleKey(): Enum.KeyCode?
         return self._toggleKey
     end
     
-    function Window:SetToggleKey(Key: Enum.KeyCode?): boolean
+    function Window:SetToggleKey(Key: (Enum.KeyCode | string)?): boolean
         if self.IsClosed then return false end
-        local Validated = KeybindValue.ValidateKey(Key)
+        local Validated = ResolveToggleKey(Key)
         if self._toggleKey == Validated then return false end
         local Allowed, Conflicts = KeybindManager._planAssignment(Validated, self)
         if not Allowed then return false end
@@ -13794,7 +13832,7 @@ __modules["Core/Window"] = function()
         assert(config.Icon == nil or type(config.Icon) == "string", "[AstralFlow] Window Icon must be a string or nil")
     
         local FloatingSettings = FloatingToggle.ResolveConfig(config.FloatingToggle, UserInputService.TouchEnabled, config.Title, config.Icon)
-        local ToggleKey = KeybindValue.ValidateKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
+        local ToggleKey = ResolveToggleKey(if config.ToggleKey == nil then Enum.KeyCode.RightShift else config.ToggleKey)
     
         local themeName = config.Theme or "Dark"
         local palette = Theme.Resolve(themeName, config.Accent, InheritedAccent)
@@ -13821,6 +13859,8 @@ __modules["Core/Window"] = function()
     	}, requestedParent) :: ScreenGui
     	local root = make("Frame", {
     		Name = "Window",
+            -- The floating toggle is a separate sibling below this subtree.
+            ZIndex = 5,
             Visible = LoadingSettings == nil,
             Interactable = LoadingSettings == nil,
     		AnchorPoint = Vector2.zero,
